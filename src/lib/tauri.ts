@@ -1,0 +1,69 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type AgentStatus = "working" | "blocked" | "done" | "idle";
+
+export interface DetectedCli {
+  id: "claude" | "codex";
+  name: string;
+  command: string;
+  installed: boolean;
+  path: string | null;
+}
+
+export interface ChangedFile {
+  path: string;
+  status: string;
+}
+
+export interface GitStatusSummary {
+  is_repo: boolean;
+  branch: string | null;
+  files: ChangedFile[];
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export async function detectClis(): Promise<DetectedCli[]> {
+  if (!isTauriRuntime()) {
+    return [
+      { id: "claude", name: "Claude Code", command: "claude", installed: true, path: "/usr/local/bin/claude" },
+      { id: "codex", name: "Codex CLI", command: "codex", installed: true, path: "/usr/local/bin/codex" },
+    ];
+  }
+  return invoke<DetectedCli[]>("detect_clis");
+}
+
+export async function getGitStatus(projectDir: string): Promise<GitStatusSummary> {
+  if (!isTauriRuntime()) {
+    return { is_repo: true, branch: "main", files: [] };
+  }
+  return invoke<GitStatusSummary>("git_status", { projectDir });
+}
+
+export async function spawnSession(args: {
+  sessionId: string;
+  cwd: string;
+  command?: string;
+  cols: number;
+  rows: number;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("spawn_session", args);
+}
+
+export async function writeSession(sessionId: string, data: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("write_session", { sessionId, data });
+}
+
+export async function resizeSession(sessionId: string, cols: number, rows: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("resize_session", { sessionId, cols, rows });
+}
+
+export async function killSession(sessionId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("kill_session", { sessionId });
+}
