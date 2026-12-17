@@ -1,5 +1,5 @@
 use crate::osc::{parse_osc_7501, StatusUpdate};
-use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, State};
 struct PtyHandle {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
 #[derive(Default)]
@@ -16,21 +17,32 @@ pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, PtyHandle>>>,
 }
 
-#[derive(Clone, Serialize)]
-struct PtyOutputEvent {
-    session_id: String,
-    data: String,
+impl Drop for PtyManager {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.sessions.lock() {
+            for (_, mut handle) in guard.drain() {
+                let _ = handle.killer.kill();
+            }
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
-struct PtyStatusEvent {
-    session_id: String,
-    update: StatusUpdate,
+pub struct PtyOutputEvent {
+    pub session_id: String,
+    pub data: String,
 }
 
 #[derive(Clone, Serialize)]
-struct PtyExitEvent {
-    session_id: String,
+pub struct PtyStatusEvent {
+    pub session_id: String,
+    pub update: StatusUpdate,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PtyExitEvent {
+    pub session_id: String,
+    pub code: Option<u32>,
 }
 
 fn default_shell() -> String {
@@ -42,6 +54,57 @@ fn default_shell() -> String {
     {
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string())
     }
+}
+
+/// Decode complete UTF-8 sequences from `pending`, preserving any incomplete
+/// trailing multi-byte sequence (e.g. a split 3-byte Hangul character) for the next read.
+pub fn drain_valid_utf8(pending: &mut Vec<u8>) -> String {
+    let mut out = String::new();
+    loop {
+        match std::str::from_utf8(pending) {
+            Ok(valid) => {
+                out.push_str(valid);
+                pending.clear();
+                break;
+            }
+            Err(err) => {
+                let valid_up_to = err.valid_up_to();
+                if valid_up_to > 0 {
+                    // Safety: `valid_up_to` is guaranteed to be valid UTF-8.
+                    out.push_str(std::str::from_utf8(&pending[..valid_up_to]).unwrap_or_default());
+                }
+                match err.error_len() {
+                    Some(invalid_len) => {
+                        out.push('\u{FFFD}');
+                        pending.drain(..valid_up_to + invalid_len);
+                    }
+                    None => {
+                        // Incomplete UTF-8 sequence at the end; keep for the next chunk.
+                        if valid_up_to > 0 {
+                            pending.drain(..valid_up_to);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub fn get_default_cwd() -> String {
+    #[cfg(target_os = "windows")]
+    let home = std::env::var("USERPROFILE").ok();
+    #[cfg(not(target_os = "windows"))]
+    let home = std::env::var("HOME").ok();
+
+    home.or_else(|| {
+        std::env::current_dir()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .unwrap_or_else(|| ".".to_string())
 }
 
 #[tauri::command]
@@ -64,14 +127,27 @@ pub fn spawn_session(
         })
         .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-    let program = command.unwrap_or_else(default_shell);
+    let program = command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(default_shell);
+
     let mut cmd = CommandBuilder::new(program);
     cmd.cwd(cwd);
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    #[cfg(not(target_os = "windows"))]
+    if std::env::var("LANG").is_err() {
+        cmd.env("LANG", "en_US.UTF-8");
+    }
 
     let mut child = pair
         .slave
         .spawn_command(cmd)
         .map_err(|e| format!("Failed to spawn session process: {e}"))?;
+    let killer = child.clone_killer();
 
     let mut reader = pair
         .master
@@ -84,23 +160,31 @@ pub fn spawn_session(
 
     {
         let mut sessions = manager.sessions.lock().map_err(|e| e.to_string())?;
-        sessions.insert(
+        if let Some(mut old) = sessions.insert(
             session_id.clone(),
             PtyHandle {
                 master: pair.master,
                 writer,
+                killer,
             },
-        );
+        ) {
+            let _ = old.killer.kill();
+        }
     }
 
     let sessions_ref = Arc::clone(&manager.sessions);
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
+        let mut pending = Vec::with_capacity(4096);
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    let chunk = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    pending.extend_from_slice(&buf[..n]);
+                    let chunk = drain_valid_utf8(&mut pending);
+                    if chunk.is_empty() {
+                        continue;
+                    }
                     for update in parse_osc_7501(&chunk) {
                         let _ = app.emit(
                             "pty-status",
@@ -121,11 +205,21 @@ pub fn spawn_session(
                 Err(_) => break,
             }
         }
-        let _ = child.wait();
+        if !pending.is_empty() {
+            let tail = String::from_utf8_lossy(&pending).into_owned();
+            let _ = app.emit(
+                "pty-output",
+                PtyOutputEvent {
+                    session_id: session_id.clone(),
+                    data: tail,
+                },
+            );
+        }
+        let code = child.wait().ok().map(|s| s.exit_code());
         if let Ok(mut guard) = sessions_ref.lock() {
             guard.remove(&session_id);
         }
-        let _ = app.emit("pty-exit", PtyExitEvent { session_id });
+        let _ = app.emit("pty-exit", PtyExitEvent { session_id, code });
     });
 
     Ok(())
@@ -178,6 +272,73 @@ pub fn resize_session(
 #[tauri::command]
 pub fn kill_session(manager: State<'_, PtyManager>, session_id: String) -> Result<(), String> {
     let mut sessions = manager.sessions.lock().map_err(|e| e.to_string())?;
-    sessions.remove(&session_id);
+    if let Some(mut handle) = sessions.remove(&session_id) {
+        let _ = handle.killer.kill();
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_split_korean_utf8_across_chunks() {
+        let hangul = "한글 테스트".as_bytes();
+        let mut pending = Vec::new();
+        // Split right in the middle of the first 3-byte Hangul character '한'
+        pending.extend_from_slice(&hangul[..2]);
+        assert_eq!(drain_valid_utf8(&mut pending), "");
+        assert_eq!(pending.len(), 2);
+
+        pending.extend_from_slice(&hangul[2..]);
+        assert_eq!(drain_valid_utf8(&mut pending), "한글 테스트");
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn spawns_and_reads_from_native_pty() {
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("openpty");
+
+        #[cfg(target_os = "windows")]
+        let cmd = {
+            let mut c = CommandBuilder::new("cmd.exe");
+            c.args(["/C", "echo kitdeck-pty-ok"]);
+            c
+        };
+        #[cfg(not(target_os = "windows"))]
+        let cmd = {
+            let mut c = CommandBuilder::new("/bin/sh");
+            c.args(["-c", "printf 'kitdeck-한글-ok\\n'"]);
+            c
+        };
+
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn");
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().expect("reader");
+        drop(pair.master);
+
+        let mut output = String::new();
+        let mut buf = [0u8; 1024];
+        let mut pending = Vec::new();
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            pending.extend_from_slice(&buf[..n]);
+            output.push_str(&drain_valid_utf8(&mut pending));
+        }
+        let status = child.wait().expect("wait");
+        assert!(status.success());
+        assert!(output.contains("kitdeck-"));
+        assert!(output.contains("-ok"));
+    }
 }

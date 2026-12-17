@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
+
+export interface StatusUpdate {
+  status: AgentStatus;
+  message: string | null;
+}
 
 export interface DetectedCli {
   id: "claude" | "codex";
@@ -21,8 +28,33 @@ export interface GitStatusSummary {
   files: ChangedFile[];
 }
 
-function isTauriRuntime(): boolean {
+export interface PtyOutputPayload {
+  session_id: string;
+  data: string;
+}
+
+export interface PtyStatusPayload {
+  session_id: string;
+  update: StatusUpdate;
+}
+
+export interface PtyExitPayload {
+  session_id: string;
+  code: number | null;
+}
+
+export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function isMacOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+}
+
+export async function getDefaultCwd(): Promise<string> {
+  if (!isTauriRuntime()) return "~/workspace/demo";
+  return invoke<string>("get_default_cwd");
 }
 
 export async function detectClis(): Promise<DetectedCli[]> {
@@ -66,4 +98,27 @@ export async function resizeSession(sessionId: string, cols: number, rows: numbe
 export async function killSession(sessionId: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("kill_session", { sessionId });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await openUrl(url);
+}
+
+export async function onPtyOutput(handler: (payload: PtyOutputPayload) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<PtyOutputPayload>("pty-output", (e) => handler(e.payload));
+}
+
+export async function onPtyStatus(handler: (payload: PtyStatusPayload) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<PtyStatusPayload>("pty-status", (e) => handler(e.payload));
+}
+
+export async function onPtyExit(handler: (payload: PtyExitPayload) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<PtyExitPayload>("pty-exit", (e) => handler(e.payload));
 }

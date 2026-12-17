@@ -13,6 +13,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             cli::detect_clis,
             git::git_status,
+            pty::get_default_cwd,
             pty::spawn_session,
             pty::write_session,
             pty::resize_session,

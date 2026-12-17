@@ -1,0 +1,347 @@
+import { useEffect, useRef, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import {
+  isMacOS,
+  isTauriRuntime,
+  killSession,
+  onPtyExit,
+  onPtyOutput,
+  onPtyStatus,
+  openExternalUrl,
+  resizeSession,
+  spawnSession,
+  writeSession,
+  type StatusUpdate,
+} from "../lib/tauri";
+
+export interface TerminalPaneProps {
+  sessionId: string;
+  cwd: string;
+  command?: string;
+  fontSize?: number;
+  visible?: boolean;
+  onStatusChange?: (update: StatusUpdate) => void;
+  onExit?: (code: number | null) => void;
+}
+
+export function TerminalPane({
+  sessionId,
+  cwd,
+  command,
+  fontSize = 13,
+  visible = true,
+  onStatusChange,
+  onExit,
+}: TerminalPaneProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const searchRef = useRef<SearchAddon | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const onStatusRef = useRef(onStatusChange);
+  const onExitRef = useRef(onExit);
+  onStatusRef.current = onStatusChange;
+  onExitRef.current = onExit;
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [exitedCode, setExitedCode] = useState<number | null | undefined>(undefined);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const term = new Terminal({
+      fontFamily:
+        '"JetBrains Mono", "SF Mono", "Cascadia Code", "D2Coding", Menlo, Consolas, monospace',
+      fontSize,
+      lineHeight: 1.35,
+      cursorBlink: true,
+      scrollback: 5000,
+      convertEol: false,
+      theme: {
+        background: "#09090b",
+        foreground: "#f4f4f5",
+        cursor: "#60a5fa",
+        selectionBackground: "#2563eb55",
+      },
+    });
+
+    const fitAddon = new FitAddon();
+    const searchAddon = new SearchAddon();
+    const webLinksAddon = new WebLinksAddon((_event, uri) => {
+      void openExternalUrl(uri);
+    });
+
+    term.loadAddon(fitAddon);
+    term.loadAddon(searchAddon);
+    term.loadAddon(webLinksAddon);
+    term.open(container);
+
+    termRef.current = term;
+    fitRef.current = fitAddon;
+    searchRef.current = searchAddon;
+
+    const mac = isMacOS();
+
+    // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
+    term.attachCustomKeyEventHandler((ev) => {
+      // Never intercept active IME composition (e.g. Korean Hangul jamo assembly).
+      if (ev.isComposing || ev.keyCode === 229) {
+        return true;
+      }
+      if (ev.type !== "keydown") {
+        return true;
+      }
+
+      const key = ev.key.toLowerCase();
+      const isCopy = mac
+        ? ev.metaKey && !ev.ctrlKey && !ev.altKey && key === "c"
+        : ev.ctrlKey && !ev.altKey && key === "c" && (ev.shiftKey || term.hasSelection());
+      const isPaste = mac
+        ? ev.metaKey && !ev.ctrlKey && !ev.altKey && key === "v"
+        : ev.ctrlKey && ev.shiftKey && !ev.altKey && key === "v";
+      const isFind = mac
+        ? ev.metaKey && !ev.ctrlKey && !ev.altKey && key === "f"
+        : ev.ctrlKey && ev.shiftKey && !ev.altKey && key === "f";
+
+      if (isCopy && term.hasSelection()) {
+        const selection = term.getSelection();
+        if (selection) {
+          void navigator.clipboard.writeText(selection);
+        }
+        return false;
+      }
+
+      if (isPaste) {
+        void navigator.clipboard.readText().then((text) => {
+          if (!text) return;
+          if (isTauriRuntime()) {
+            void writeSession(sessionId, text);
+          } else {
+            term.write(text);
+          }
+        });
+        return false;
+      }
+
+      if (isFind) {
+        ev.preventDefault();
+        setSearchOpen(true);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+        return false;
+      }
+
+      return true;
+    });
+
+    const dataDisposable = term.onData((data) => {
+      if (isTauriRuntime()) {
+        void writeSession(sessionId, data);
+      } else {
+        // Browser-only dev preview echo
+        if (data === "\r") {
+          term.write("\r\n$ ");
+        } else if (data === "\x7f") {
+          term.write("\b \b");
+        } else {
+          term.write(data);
+        }
+      }
+    });
+
+    let disposed = false;
+    let unlistenOutput: (() => void) | null = null;
+    let unlistenStatus: (() => void) | null = null;
+    let unlistenExit: (() => void) | null = null;
+
+    const syncResize = () => {
+      if (disposed || !container.offsetWidth || !container.offsetHeight) return;
+      try {
+        fitAddon.fit();
+        if (isTauriRuntime()) {
+          void resizeSession(sessionId, term.cols, term.rows);
+        }
+      } catch {
+        // Ignore transient layout measurements while hidden
+      }
+    };
+
+    let rafId = 0;
+    const resizeObserver = new ResizeObserver(() => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(syncResize);
+    });
+    resizeObserver.observe(container);
+
+    const start = async () => {
+      syncResize();
+      if (!isTauriRuntime()) {
+        term.writeln("\x1b[90m[Kitdeck 브라우저 미리보기 모드]\x1b[0m");
+        term.writeln(
+          `실제 PTY 터미널은 \x1b[36mnpm run tauri:dev\x1b[0m 에서 실행됩니다. (cwd: ${cwd})`
+        );
+        term.write("$ ");
+        return;
+      }
+
+      unlistenOutput = await onPtyOutput((payload) => {
+        if (payload.session_id === sessionId) {
+          term.write(payload.data);
+        }
+      });
+
+      unlistenStatus = await onPtyStatus((payload) => {
+        if (payload.session_id === sessionId) {
+          onStatusRef.current?.(payload.update);
+        }
+      });
+
+      unlistenExit = await onPtyExit((payload) => {
+        if (payload.session_id === sessionId) {
+          setExitedCode(payload.code);
+          term.writeln(
+            `\r\n\x1b[90m[프로세스가 종료되었습니다${payload.code !== null ? ` (exit ${payload.code})` : ""}]\x1b[0m`
+          );
+          onExitRef.current?.(payload.code);
+        }
+      });
+
+      if (disposed) return;
+
+      try {
+        await spawnSession({
+          sessionId,
+          cwd,
+          command,
+          cols: term.cols || 80,
+          rows: term.rows || 24,
+        });
+      } catch (err) {
+        term.writeln(`\x1b[31m[터미널 시작 실패] ${String(err)}\x1b[0m`);
+      }
+    };
+
+    void start();
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      dataDisposable.dispose();
+      unlistenOutput?.();
+      unlistenStatus?.();
+      unlistenExit?.();
+      if (isTauriRuntime()) {
+        void killSession(sessionId);
+      }
+      term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
+      searchRef.current = null;
+    };
+  }, [sessionId, cwd, command]);
+
+  // Update font size live without restarting the PTY session
+  useEffect(() => {
+    if (!termRef.current || !fitRef.current) return;
+    termRef.current.options.fontSize = fontSize;
+    fitRef.current.fit();
+    if (isTauriRuntime()) {
+      void resizeSession(sessionId, termRef.current.cols, termRef.current.rows);
+    }
+  }, [fontSize, sessionId]);
+
+  // Refit & focus when pane becomes visible again
+  useEffect(() => {
+    if (!visible || !termRef.current || !fitRef.current) return;
+    requestAnimationFrame(() => {
+      fitRef.current?.fit();
+      if (isTauriRuntime() && termRef.current) {
+        void resizeSession(sessionId, termRef.current.cols, termRef.current.rows);
+      }
+      termRef.current?.focus();
+    });
+  }, [visible, sessionId]);
+
+  const handleFind = (direction: "next" | "prev") => {
+    if (!searchQuery) return;
+    if (direction === "next") {
+      searchRef.current?.findNext(searchQuery);
+    } else {
+      searchRef.current?.findPrevious(searchQuery);
+    }
+  };
+
+  return (
+    <div className="relative flex-1 min-h-0 min-w-0 bg-zinc-950 flex flex-col">
+      {searchOpen && (
+        <div className="absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              if (e.target.value) searchRef.current?.findNext(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleFind(e.shiftKey ? "prev" : "next");
+              } else if (e.key === "Escape") {
+                setSearchOpen(false);
+                termRef.current?.focus();
+              }
+            }}
+            placeholder="터미널 검색…"
+            className="w-40 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => handleFind("prev")}
+            className="px-1.5 py-0.5 rounded text-xs text-zinc-300 hover:bg-zinc-800"
+            title="이전 결과"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            onClick={() => handleFind("next")}
+            className="px-1.5 py-0.5 rounded text-xs text-zinc-300 hover:bg-zinc-800"
+            title="다음 결과"
+          >
+            ↓
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen(false);
+              termRef.current?.focus();
+            }}
+            className="px-1.5 py-0.5 rounded text-xs text-zinc-400 hover:text-zinc-100"
+            title="닫기"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      <div
+        ref={containerRef}
+        className="flex-1 min-h-0 min-w-0 p-2 overflow-hidden"
+        onClick={() => termRef.current?.focus()}
+      />
+
+      {exitedCode !== undefined && (
+        <div className="shrink-0 px-3 py-1.5 border-t border-zinc-800 bg-zinc-900 text-xs text-zinc-400 flex items-center justify-between">
+          <span>세션이 종료되었습니다{exitedCode !== null ? ` (코드 ${exitedCode})` : ""}.</span>
+        </div>
+      )}
+    </div>
+  );
+}
