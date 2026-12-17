@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
@@ -55,6 +56,19 @@ export function isMacOS(): boolean {
 export async function getDefaultCwd(): Promise<string> {
   if (!isTauriRuntime()) return "~/workspace/demo";
   return invoke<string>("get_default_cwd");
+}
+
+export async function pickProjectDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    const entered = window.prompt("추가할 프로젝트 폴더 경로를 입력하세요 (브라우저 미리보기):", "/Users/me/projects/my-app");
+    return entered ? entered.trim() : null;
+  }
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "프로젝트 폴더 선택",
+  });
+  return typeof selected === "string" ? selected : null;
 }
 
 export async function detectClis(): Promise<DetectedCli[]> {
