@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SessionKindIcon } from "./Icons";
 import type { CustomPreset } from "../lib/presets";
 import type { Project } from "../lib/projects";
 import type { UiLanguage } from "../lib/settings";
@@ -46,6 +47,7 @@ export function NewSessionModal({
   onRemoveCustomPreset,
 }: NewSessionModalProps) {
   const isKo = lang === "ko";
+  const [selectedSingle, setSelectedSingle] = useState<"claude" | "codex" | "shell">("claude");
   const [devCommand, setDevCommand] = useState("npm run dev");
   const [isolated, setIsolated] = useState(false);
   const [taskName, setTaskName] = useState("");
@@ -54,6 +56,16 @@ export function NewSessionModal({
   const [presetName, setPresetName] = useState("");
   const [presetPrimaryTool, setPresetPrimaryTool] = useState<"claude" | "codex" | "shell">("claude");
   const [presetSecondaryCmd, setPresetSecondaryCmd] = useState("npm run dev");
+
+  const claude = clis.find((c) => c.id === "claude");
+  const codex = clis.find((c) => c.id === "codex");
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedSingle(
+      claude?.installed ? "claude" : codex?.installed ? "codex" : "shell"
+    );
+  }, [open, claude?.installed, codex?.installed]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,9 +78,6 @@ export function NewSessionModal({
 
   if (!open || !project) return null;
 
-  const claude = clis.find((c) => c.id === "claude");
-  const codex = clis.find((c) => c.id === "codex");
-
   const launchOpts = (): LaunchOptions | undefined =>
     isolated && project.isGitRepo
       ? { isolated: true, taskName: taskName.trim() || undefined, copyEnv }
@@ -78,6 +87,26 @@ export function NewSessionModal({
     setTaskName("");
     onClose();
   };
+
+  const handleLaunchSelectedSingle = () => {
+    if (selectedSingle === "claude" && claude?.installed) {
+      onLaunch("Claude Code", claude.command, undefined, launchOpts());
+    } else if (selectedSingle === "codex" && codex?.installed) {
+      onLaunch("Codex CLI", codex.command, undefined, launchOpts());
+    } else {
+      onLaunch(isKo ? "일반 셸" : "Shell", undefined, undefined, launchOpts());
+    }
+    finishClose();
+  };
+
+  const selectedLabel =
+    selectedSingle === "claude"
+      ? "Claude Code"
+      : selectedSingle === "codex"
+        ? "Codex CLI"
+        : isKo
+          ? "일반 터미널 (Shell)"
+          : "Terminal (Shell)";
 
   return (
     <div
@@ -159,75 +188,118 @@ export function NewSessionModal({
             </div>
           )}
 
-          {/* Single session launchers */}
+          {/* Single session selector */}
           <div className="space-y-2">
-            <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-              {isKo ? "단일 작업" : "Single Session"}
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+                {isKo ? "단일 작업" : "Single Session"}
+              </div>
+              <span className="text-[11px] text-zinc-500">
+                {isKo ? "도구 선택 후 하단에서 시작" : "Select a tool, then click Start"}
+              </span>
             </div>
 
             <button
               type="button"
               disabled={!claude?.installed}
-              onClick={() => {
-                onLaunch("Claude Code", claude?.command ?? "claude", undefined, launchOpts());
-                finishClose();
-              }}
-              className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2"
+              onClick={() => setSelectedSingle("claude")}
+              className={`w-full text-left p-3 rounded-lg border disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2 ${
+                selectedSingle === "claude"
+                  ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/60"
+                  : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600"
+              }`}
             >
-              <div>
-                <div className="text-xs font-semibold text-zinc-100">Claude Code</div>
-                <div className="text-xs text-zinc-400 mt-0.5">
-                  {isKo ? "설계·구현·리팩토링 에이전트 시작" : "Launch design, coding & refactoring agent"}
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="mt-0.5">
+                  <SessionKindIcon command="claude" title="Claude Code" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-zinc-100">Claude Code</div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    {isKo ? "설계·구현·리팩토링 에이전트 시작" : "Launch design, coding & refactoring agent"}
+                  </div>
                 </div>
               </div>
-              <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 shrink-0">
-                {claude?.installed
+              <span
+                className={`text-xs px-2 py-0.5 rounded shrink-0 ${
+                  selectedSingle === "claude"
+                    ? "bg-blue-600 text-white font-medium"
+                    : "bg-zinc-800 text-zinc-300"
+                }`}
+              >
+                {!claude?.installed
                   ? isKo
-                    ? "추천"
-                    : "Recommended"
-                  : isKo
                     ? "미설치"
-                    : "Not installed"}
+                    : "Not installed"
+                  : selectedSingle === "claude"
+                    ? isKo
+                      ? "✓ 선택됨"
+                      : "✓ Selected"
+                    : isKo
+                      ? "추천"
+                      : "Recommended"}
               </span>
             </button>
 
             <button
               type="button"
               disabled={!codex?.installed}
-              onClick={() => {
-                onLaunch("Codex CLI", codex?.command ?? "codex", undefined, launchOpts());
-                finishClose();
-              }}
-              className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2"
+              onClick={() => setSelectedSingle("codex")}
+              className={`w-full text-left p-3 rounded-lg border disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2 ${
+                selectedSingle === "codex"
+                  ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/60"
+                  : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600"
+              }`}
             >
-              <div>
-                <div className="text-xs font-semibold text-zinc-100">Codex CLI</div>
-                <div className="text-xs text-zinc-400 mt-0.5">
-                  {isKo ? "병렬 테스트·코드 리뷰·보조 에이전트 시작" : "Parallel testing, code review & companion agent"}
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="mt-0.5">
+                  <SessionKindIcon command="codex" title="Codex CLI" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-zinc-100">Codex CLI</div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    {isKo ? "병렬 테스트·코드 리뷰·보조 에이전트 시작" : "Parallel testing, code review & companion agent"}
+                  </div>
                 </div>
               </div>
-              <span className="text-xs text-zinc-400 shrink-0">
-                {codex?.installed ? "→" : isKo ? "미설치" : "Not installed"}
-              </span>
+              {selectedSingle === "codex" ? (
+                <span className="text-xs px-2 py-0.5 rounded bg-blue-600 text-white font-medium shrink-0">
+                  {isKo ? "✓ 선택됨" : "✓ Selected"}
+                </span>
+              ) : !codex?.installed ? (
+                <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0">
+                  {isKo ? "미설치" : "Not installed"}
+                </span>
+              ) : null}
             </button>
 
             <button
               type="button"
-              onClick={() => {
-                onLaunch(isKo ? "일반 셸" : "Shell", undefined, undefined, launchOpts());
-                finishClose();
-              }}
-              className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 transition flex items-center justify-between gap-2"
+              onClick={() => setSelectedSingle("shell")}
+              className={`w-full text-left p-3 rounded-lg border transition flex items-center justify-between gap-2 ${
+                selectedSingle === "shell"
+                  ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/60"
+                  : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600"
+              }`}
             >
-              <div>
-                <div className="text-xs font-semibold text-zinc-100">
-                  {isKo ? "일반 터미널 (Shell)" : "Terminal (Shell)"}
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="mt-0.5">
+                  <SessionKindIcon title="Shell" />
                 </div>
-                <div className="text-xs text-zinc-400 mt-0.5">
-                  {isKo ? "Dev 서버 실행이나 직접 명령어 입력용" : "Run dev servers or custom shell commands"}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-zinc-100">
+                    {isKo ? "일반 터미널 (Shell)" : "Terminal (Shell)"}
+                  </div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    {isKo ? "Dev 서버 실행이나 직접 명령어 입력용" : "Run dev servers or custom shell commands"}
+                  </div>
                 </div>
               </div>
-              <span className="text-xs text-zinc-400 shrink-0">→</span>
+              {selectedSingle === "shell" && (
+                <span className="text-xs px-2 py-0.5 rounded bg-blue-600 text-white font-medium shrink-0">
+                  {isKo ? "✓ 선택됨" : "✓ Selected"}
+                </span>
+              )}
             </button>
           </div>
 
@@ -282,17 +354,7 @@ export function NewSessionModal({
             </div>
 
             {claude?.installed && codex?.installed && (
-              <button
-                type="button"
-                onClick={() => {
-                  onLaunchPreset({
-                    primary: { title: "Claude Code", command: claude.command },
-                    secondary: { title: "Codex CLI", command: codex.command },
-                  });
-                  finishClose();
-                }}
-                className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 transition flex items-center justify-between gap-2"
-              >
+              <div className="w-full p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-zinc-100">
                     {isKo ? "⚡ 병렬 에이전트 프리셋 (2분할)" : "⚡ Dual Agents Preset (2-Pane)"}
@@ -303,8 +365,20 @@ export function NewSessionModal({
                       : "Run Claude Code and Codex CLI side by side"}
                   </div>
                 </div>
-                <span className="text-xs text-zinc-400 shrink-0">→</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLaunchPreset({
+                      primary: { title: "Claude Code", command: claude.command },
+                      secondary: { title: "Codex CLI", command: codex.command },
+                    });
+                    finishClose();
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0 transition"
+                >
+                  {isKo ? "실행" : "Launch"}
+                </button>
+              </div>
             )}
 
             {/* Per-Project Custom Presets */}
@@ -446,6 +520,38 @@ export function NewSessionModal({
                 </div>
               )}
             </div>
+          </div>
+        </div>
+
+        {/* Sticky Footer: Confirm & Launch selected single session */}
+        <div className="px-4 py-3 border-t border-zinc-800 bg-zinc-950/80 flex items-center justify-between gap-3">
+          <div className="min-w-0 flex items-center gap-1.5 text-xs text-zinc-300 truncate">
+            <SessionKindIcon
+              command={selectedSingle === "shell" ? undefined : selectedSingle}
+              title={selectedLabel}
+            />
+            <span className="font-medium truncate">{selectedLabel}</span>
+            {isolated && project.isGitRepo && (
+              <span className="text-[11px] px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-500/40 text-violet-300 shrink-0">
+                🌿 {isKo ? "독립 공간" : "Worktree"}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={finishClose}
+              className="px-3 py-1.5 rounded-md border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800 transition"
+            >
+              {isKo ? "취소" : "Cancel"}
+            </button>
+            <button
+              type="button"
+              onClick={handleLaunchSelectedSingle}
+              className="px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+            >
+              {isKo ? "작업 시작" : "Start Task"}
+            </button>
           </div>
         </div>
       </div>

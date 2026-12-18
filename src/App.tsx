@@ -792,11 +792,33 @@ export default function App() {
         e.preventDefault();
         setRightTab("preview");
         setRightOpen((v) => (rightTab === "preview" ? !v : true));
+      } else if (
+        e.key === "=" ||
+        e.key === "+" ||
+        e.code === "Equal" ||
+        e.code === "NumpadAdd"
+      ) {
+        e.preventDefault();
+        setFontSize((n) => Math.min(22, n + 1));
+      } else if (
+        e.key === "-" ||
+        e.key === "_" ||
+        e.code === "Minus" ||
+        e.code === "NumpadSubtract"
+      ) {
+        e.preventDefault();
+        setFontSize((n) => Math.max(10, n - 1));
+      } else if (
+        !e.shiftKey &&
+        (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0")
+      ) {
+        e.preventDefault();
+        setFontSize(() => 13);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mac, activeProject, rightTab]);
+  }, [mac, activeProject, rightTab, setFontSize]);
 
   const paletteItems = useMemo<CommandPaletteItem[]>(() => {
     const isKo = settings.language === "ko";
@@ -1044,16 +1066,35 @@ export default function App() {
               type="button"
               onClick={() => setFontSize((n) => Math.max(10, n - 1))}
               className="px-2 py-1 text-zinc-300 hover:bg-zinc-800"
-              title="글꼴 작게"
+              title={
+                settings.language === "ko"
+                  ? `글꼴 작게 (${modSymbol}-)`
+                  : `Zoom out (${modSymbol}-)`
+              }
             >
               A-
             </button>
-            <span className="px-1.5 text-zinc-500 font-mono">{fontSize}</span>
+            <button
+              type="button"
+              onClick={() => setFontSize(() => 13)}
+              className="px-1.5 py-1 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 font-mono transition"
+              title={
+                settings.language === "ko"
+                  ? `기본 크기로 복원 (${modSymbol}0)`
+                  : `Reset zoom (${modSymbol}0)`
+              }
+            >
+              {fontSize}
+            </button>
             <button
               type="button"
               onClick={() => setFontSize((n) => Math.min(22, n + 1))}
               className="px-2 py-1 text-zinc-300 hover:bg-zinc-800"
-              title="글꼴 크게"
+              title={
+                settings.language === "ko"
+                  ? `글꼴 크게 (${modSymbol}+)`
+                  : `Zoom in (${modSymbol}+)`
+              }
             >
               A+
             </button>

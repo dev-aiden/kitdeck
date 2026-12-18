@@ -191,6 +191,25 @@ export function TerminalPane({
         return false;
       }
 
+      const isZoom =
+        (mac ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey) &&
+        !ev.altKey &&
+        (ev.key === "=" ||
+          ev.key === "+" ||
+          ev.key === "-" ||
+          ev.key === "_" ||
+          ev.key === "0" ||
+          ev.code === "Equal" ||
+          ev.code === "Minus" ||
+          ev.code === "Digit0" ||
+          ev.code === "NumpadAdd" ||
+          ev.code === "NumpadSubtract" ||
+          ev.code === "Numpad0");
+
+      if (isZoom) {
+        return false;
+      }
+
       return true;
     });
 
