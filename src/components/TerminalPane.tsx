@@ -73,6 +73,14 @@ const LIGHT_XTERM_THEME = {
 const DEFAULT_FONT_FAMILY =
   'Menlo, "SFMono-Regular", ui-monospace, "JetBrains Mono", "Cascadia Code", "D2Coding", Consolas, monospace';
 
+const ANSI_ESCAPE_RE =
+  // eslint-disable-next-line no-control-regex
+  /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+
+function hasVisibleTerminalText(raw: string): boolean {
+  return raw.replace(ANSI_ESCAPE_RE, "").trim().length > 0;
+}
+
 export function TerminalPane({
   sessionId,
   projectId,
@@ -97,6 +105,8 @@ export function TerminalPane({
   const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+  const suppressHeuristicUntilRef = useRef<number>(0);
 
   const onStatusRef = useRef(onStatusChange);
   const onUrlRef = useRef(onUrlDetected);
@@ -271,8 +281,14 @@ export function TerminalPane({
       if (disposed || !container.offsetWidth || !container.offsetHeight) return;
       try {
         fitAddon.fit();
+        const cols = term.cols;
+        const rows = term.rows;
+        const prev = lastSentSizeRef.current;
+        if (prev && prev.cols === cols && prev.rows === rows) return;
+        lastSentSizeRef.current = { cols, rows };
+        suppressHeuristicUntilRef.current = Date.now() + 1000;
         if (isTauriRuntime()) {
-          void resizeSession(sessionId, term.cols, term.rows);
+          void resizeSession(sessionId, cols, rows);
         }
       } catch {
         // Ignore transient layout measurements while hidden
@@ -300,7 +316,13 @@ export function TerminalPane({
       unlistenOutput = await onPtyOutput((payload) => {
         if (payload.session_id !== sessionId) return;
         term.write(payload.data);
-        if (!oscSupported && payload.data.trim().length > 0 && heuristicState !== "blocked") {
+        const suppressed = Date.now() < suppressHeuristicUntilRef.current;
+        if (
+          !oscSupported &&
+          !suppressed &&
+          heuristicState !== "blocked" &&
+          hasVisibleTerminalText(payload.data)
+        ) {
           if (heuristicState !== "working") {
             heuristicState = "working";
             onStatusRef.current?.({
@@ -407,8 +429,15 @@ export function TerminalPane({
     termRef.current.options.fontSize = fontSize;
     termRef.current.options.fontFamily = fontFamily;
     fitRef.current.fit();
-    if (isTauriRuntime()) {
-      void resizeSession(sessionId, termRef.current.cols, termRef.current.rows);
+    const cols = termRef.current.cols;
+    const rows = termRef.current.rows;
+    const prev = lastSentSizeRef.current;
+    if (!prev || prev.cols !== cols || prev.rows !== rows) {
+      lastSentSizeRef.current = { cols, rows };
+      suppressHeuristicUntilRef.current = Date.now() + 1000;
+      if (isTauriRuntime()) {
+        void resizeSession(sessionId, cols, rows);
+      }
     }
   }, [fontSize, fontFamily, sessionId]);
 
@@ -419,14 +448,22 @@ export function TerminalPane({
       themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
   }, [themeMode]);
 
-  // Refit & focus when pane becomes visible or split/panel layout changes
+  // Refit when pane becomes visible or split/panel layout changes — without firing redundant SIGWINCH
   useEffect(() => {
     if (!visible || !termRef.current || !fitRef.current) return;
+    suppressHeuristicUntilRef.current = Date.now() + 800;
     const raf = requestAnimationFrame(() => {
       try {
         fitRef.current?.fit();
         if (isTauriRuntime() && termRef.current) {
-          void resizeSession(sessionId, termRef.current.cols, termRef.current.rows);
+          const cols = termRef.current.cols;
+          const rows = termRef.current.rows;
+          const prev = lastSentSizeRef.current;
+          if (!prev || prev.cols !== cols || prev.rows !== rows) {
+            lastSentSizeRef.current = { cols, rows };
+            suppressHeuristicUntilRef.current = Date.now() + 1000;
+            void resizeSession(sessionId, cols, rows);
+          }
         }
       } catch {
         // Ignore transient layout measurements

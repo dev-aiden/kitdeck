@@ -188,19 +188,35 @@ export function SettingsModal({
                 {isKo ? "시스템에 설치된 모노스페이스 글꼴" : "Installed monospace font"}
               </div>
             </div>
-            <select
-              value={settings.fontFamily}
-              onChange={(e) =>
-                onChange({ ...settings, fontFamily: e.target.value as AppSettings["fontFamily"] })
-              }
-              className="max-w-[180px] px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 text-xs text-zinc-100 focus:outline-none focus:border-blue-500"
-            >
-              {TERMINAL_FONT_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {isKo ? preset.labelKo : preset.labelEn}
-                </option>
-              ))}
-            </select>
+            <div className="relative shrink-0">
+              <select
+                value={settings.fontFamily}
+                onChange={(e) =>
+                  onChange({ ...settings, fontFamily: e.target.value as AppSettings["fontFamily"] })
+                }
+                className="appearance-none w-52 pl-2.5 pr-7 py-1.5 rounded-md border border-zinc-700 bg-zinc-950 text-xs text-zinc-100 hover:border-zinc-500 focus:outline-none focus:border-blue-500 cursor-pointer transition"
+              >
+                {TERMINAL_FONT_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {isKo ? preset.labelKo : preset.labelEn}
+                  </option>
+                ))}
+              </select>
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4.5 6.25 8 9.75l3.5-3.5"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
           </div>
 
           {/* Terminal Font Size */}
@@ -211,16 +227,18 @@ export function SettingsModal({
               </div>
               <div className="text-zinc-400 font-mono">{settings.fontSize}px</div>
             </div>
-            <input
-              type="range"
-              min={10}
-              max={22}
-              value={settings.fontSize}
-              onChange={(e) =>
-                onChange({ ...settings, fontSize: Number.parseInt(e.target.value, 10) })
-              }
-              className="w-32 accent-blue-500"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={10}
+                max={22}
+                value={settings.fontSize}
+                onChange={(e) =>
+                  onChange({ ...settings, fontSize: Number.parseInt(e.target.value, 10) })
+                }
+                className="w-32 h-1.5 rounded-full bg-zinc-700 accent-blue-500 cursor-pointer"
+              />
+            </div>
           </div>
 
           {/* Update check */}
