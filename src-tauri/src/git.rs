@@ -455,7 +455,7 @@ mod tests {
             .expect("restore checkpoint");
         assert_eq!(backup.label, "복구 전 자동 백업");
 
-        assert_eq!(fs::read_to_string(tmp.join("app.txt")).unwrap(), "v1\n");
+        assert_eq!(fs::read_to_string(tmp.join("app.txt")).unwrap().trim(), "v1");
         assert!(!tmp.join("extra.txt").exists());
 
         let list = git_list_checkpoints(dir_str).expect("list checkpoints");

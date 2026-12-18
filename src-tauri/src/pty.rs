@@ -423,19 +423,25 @@ mod tests {
         let mut child = pair.slave.spawn_command(cmd).expect("spawn");
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().expect("reader");
-        drop(pair.master);
+        let master = pair.master;
 
-        let mut output = String::new();
-        let mut buf = [0u8; 1024];
-        let mut pending = Vec::new();
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 {
-                break;
+        let read_handle = std::thread::spawn(move || {
+            let mut output = String::new();
+            let mut buf = [0u8; 1024];
+            let mut pending = Vec::new();
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                pending.extend_from_slice(&buf[..n]);
+                output.push_str(&drain_valid_utf8(&mut pending));
             }
-            pending.extend_from_slice(&buf[..n]);
-            output.push_str(&drain_valid_utf8(&mut pending));
-        }
+            output
+        });
+
         let status = child.wait().expect("wait");
+        drop(master);
+        let output = read_handle.join().expect("reader thread");
         assert!(status.success());
         assert!(output.contains("kitdeck-"));
         assert!(output.contains("-ok"));

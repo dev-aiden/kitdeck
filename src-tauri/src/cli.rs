@@ -2,6 +2,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
 use std::sync::OnceLock;
 
