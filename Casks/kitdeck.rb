@@ -1,9 +1,9 @@
 cask "kitdeck" do
   arch arm: "aarch64", intel: "x64"
 
-  version "0.4.1"
-  sha256 arm:   "eb252bc7b9d306280c64c5f4b921fc3982bbe7054f5b04222c753632de1fb51b",
-         intel: "f175711498ebc24872593fd95fe8eebac18c3a89b5860de3342e7641f390e3ff"
+  version "0.4.2"
+  sha256 arm:   "225cb90d1bb9207e2f5baa1dcd0b7a0b23ffa4def7ea0ac5a6320ba695c8b730",
+         intel: "279b490d2b9773b66c2269993e07af20d416d53ce526f81ba586a2026a617bdc"
 
   url "https://github.com/dev-aiden/kitdeck/releases/download/v#{version}/Kitdeck_#{version}_#{arch}.dmg"
   name "Kitdeck"
