@@ -1,4 +1,6 @@
-use crate::cli::{resolve_command, resolved_path};
+#[cfg(target_os = "windows")]
+use crate::cli::resolve_command;
+use crate::cli::resolved_path;
 use crate::osc::{detect_heuristic_prompt, extract_local_url, parse_osc_7501, StatusUpdate};
 use crate::pty::drain_valid_utf8;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
@@ -214,12 +216,9 @@ fn send_json_line(stream: &mut TcpStream, msg: &DaemonResponse) -> std::io::Resu
     stream.flush()
 }
 
-#[cfg(not(target_os = "windows"))]
-fn shell_single_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-fn build_session_command(command: Option<&str>) -> CommandBuilder {
+/// Returns `(CommandBuilder, Option<String>)` where the optional string is an
+/// initial command line to send into the interactive login shell once it starts.
+fn build_session_command(command: Option<&str>) -> (CommandBuilder, Option<String>) {
     let trimmed = command.map(str::trim).filter(|s| !s.is_empty());
 
     #[cfg(target_os = "windows")]
@@ -227,7 +226,7 @@ fn build_session_command(command: Option<&str>) -> CommandBuilder {
         let program = trimmed.map(resolve_command).unwrap_or_else(|| {
             std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
         });
-        CommandBuilder::new(program)
+        (CommandBuilder::new(program), None)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -235,33 +234,18 @@ fn build_session_command(command: Option<&str>) -> CommandBuilder {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
         match trimmed {
             None => {
-                // Login shell inside a real PTY runs both ~/.zprofile and ~/.zshrc (like iTerm2).
                 let mut cmd = CommandBuilder::new(&shell);
                 cmd.arg("-l");
-                cmd
+                (cmd, None)
             }
-            Some("/bin/sh") => CommandBuilder::new("/bin/sh"),
+            Some("/bin/sh") => (CommandBuilder::new("/bin/sh"), None),
             Some(raw) => {
-                // Run CLI commands through the user's login + interactive shell so company
-                // tokens, proxy vars, aliases, and functions from ~/.zprofile / ~/.zshrc
-                // are inherited automatically without requiring re-login.
-                let resolved = resolve_command(raw);
-                let script = if shell.ends_with("fish") {
-                    raw.to_string()
-                } else if raw
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
-                {
-                    format!(
-                        "if type {raw} >/dev/null 2>&1; then {raw}; else {}; fi",
-                        shell_single_quote(&resolved)
-                    )
-                } else {
-                    shell_single_quote(&resolved)
-                };
+                // Start the exact same interactive login shell as a normal terminal so
+                // ~/.zprofile, ~/.zshrc, precmd/direnv hooks, aliases, and company token
+                // loaders initialize identically to iTerm2, then send the CLI command.
                 let mut cmd = CommandBuilder::new(&shell);
-                cmd.args(["-l", "-i", "-c", &script]);
-                cmd
+                cmd.arg("-l");
+                (cmd, Some(format!("{raw}\r")))
             }
         }
     }
@@ -283,7 +267,7 @@ fn spawn_in_daemon(
         })
         .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-    let mut cmd = build_session_command(req.command.as_deref());
+    let (mut cmd, initial_command) = build_session_command(req.command.as_deref());
     cmd.cwd(&req.cwd);
     cmd.env("PATH", resolved_path());
     cmd.env("TERM", "xterm-256color");
@@ -323,6 +307,20 @@ fn spawn_in_daemon(
         ) {
             let _ = old.killer.kill();
         }
+    }
+
+    if let Some(boot_cmd) = initial_command {
+        let boot_state = Arc::clone(&state);
+        let boot_sid = session_id.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if let Ok(mut guard) = boot_state.lock() {
+                if let Some(sess) = guard.sessions.get_mut(&boot_sid) {
+                    let _ = sess.writer.write_all(boot_cmd.as_bytes());
+                    let _ = sess.writer.flush();
+                }
+            }
+        });
     }
 
     let state_ref = Arc::clone(&state);
@@ -819,11 +817,11 @@ mod tests {
 
     #[cfg(not(target_os = "windows"))]
     #[test]
-    fn quotes_shell_paths_safely() {
-        assert_eq!(
-            shell_single_quote("/opt/homebrew/bin/claude"),
-            "'/opt/homebrew/bin/claude'"
-        );
-        assert_eq!(shell_single_quote("it's/bin"), "'it'\\''s/bin'");
+    fn unix_cli_uses_interactive_shell_with_boot_command() {
+        let (_cmd, boot) = build_session_command(Some("claude"));
+        assert_eq!(boot.as_deref(), Some("claude\r"));
+
+        let (_shell_cmd, no_boot) = build_session_command(None);
+        assert!(no_boot.is_none());
     }
 }
