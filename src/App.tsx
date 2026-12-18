@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
 import {
@@ -30,6 +31,7 @@ import {
   createGitWorktree,
   detectClis,
   getGitStatus,
+  isMacOS,
   killSession,
   listSessions,
   mergeGitWorktree,
@@ -86,6 +88,7 @@ export default function App() {
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
 
@@ -591,6 +594,196 @@ export default function App() {
 
   const modalProject = projects.find((p) => p.id === modalProjectId) ?? null;
 
+  const mac = isMacOS();
+  const modSymbol = mac ? "⌘" : "Ctrl+";
+
+  // Global keyboard shortcuts (⌘K / Ctrl+K command palette, split, new task, preview, settings)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!mod || e.altKey) return;
+
+      const key = e.key.toLowerCase();
+      if (key === "k" && !e.shiftKey) {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (key === "n" && (mac ? !e.shiftKey : e.shiftKey)) {
+        if (activeProject) {
+          e.preventDefault();
+          setModalProjectId(activeProject.id);
+        }
+      } else if (e.key === "\\" && !e.shiftKey) {
+        e.preventDefault();
+        setSplitOpen((v) => !v);
+      } else if (e.key === "," && !e.shiftKey) {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+      } else if (key === "p" && e.shiftKey) {
+        e.preventDefault();
+        setRightTab("preview");
+        setRightOpen((v) => (rightTab === "preview" ? !v : true));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mac, activeProject, rightTab]);
+
+  const paletteItems = useMemo<CommandPaletteItem[]>(() => {
+    const isKo = settings.language === "ko";
+    const items: CommandPaletteItem[] = [];
+
+    if (activeProject) {
+      items.push({
+        id: "act-new-session",
+        group: isKo ? "빠른 실행" : "Quick Actions",
+        label: isKo ? "새 작업 시작" : "Start new task",
+        detail: activeProject.name,
+        shortcut: mac ? "⌘N" : "Ctrl+Shift+N",
+        keywords: "new task claude codex terminal session",
+        onSelect: () => setModalProjectId(activeProject.id),
+      });
+    }
+
+    items.push({
+      id: "act-add-project",
+      group: isKo ? "빠른 실행" : "Quick Actions",
+      label: isKo ? "프로젝트 폴더 추가" : "Add project folder",
+      keywords: "add folder open project",
+      onSelect: () => void handleAddProject(),
+    });
+
+    items.push({
+      id: "act-toggle-split",
+      group: isKo ? "빠른 실행" : "Quick Actions",
+      label: isKo ? (splitOpen ? "2분할 닫기" : "2분할 열기") : splitOpen ? "Close split view" : "Open 2-pane split",
+      shortcut: `${modSymbol}\\`,
+      keywords: "split pane two",
+      onSelect: () => setSplitOpen((v) => !v),
+    });
+
+    items.push({
+      id: "act-toggle-preview",
+      group: isKo ? "빠른 실행" : "Quick Actions",
+      label: isKo ? "앱 내 localhost 미리보기 전환" : "Toggle localhost mini preview",
+      shortcut: mac ? "⌘⇧P" : "Ctrl+Shift+P",
+      keywords: "preview localhost web browser",
+      onSelect: () => {
+        if (rightOpen && rightTab === "preview") {
+          setRightOpen(false);
+        } else {
+          setRightTab("preview");
+          setRightOpen(true);
+        }
+      },
+    });
+
+    items.push({
+      id: "act-toggle-git",
+      group: isKo ? "빠른 실행" : "Quick Actions",
+      label: isKo ? "변경·체크포인트 패널 전환" : "Toggle Git safety panel",
+      keywords: "git diff checkpoint changes",
+      onSelect: () => {
+        if (rightOpen && rightTab === "git") {
+          setRightOpen(false);
+        } else {
+          setRightTab("git");
+          setRightOpen(true);
+        }
+      },
+    });
+
+    if (activeProject && activeProject.isGitRepo) {
+      items.push({
+        id: "act-checkpoint",
+        group: isKo ? "빠른 실행" : "Quick Actions",
+        label: isKo ? "현재 상태 Git 체크포인트 저장" : "Save Git checkpoint now",
+        detail: activeProject.name,
+        keywords: "checkpoint snapshot backup git",
+        onSelect: () => {
+          void createGitCheckpoint(activeProject.path).then((cp) => {
+            setGitRefreshTick((n) => n + 1);
+            const toastId = `toast-${Date.now()}`;
+            setToasts((list) => [
+              ...list.slice(-3),
+              {
+                id: toastId,
+                projectId: activeProject.id,
+                sessionId: activeSessionId ?? "",
+                title: "Git 체크포인트 저장됨",
+                body: `${activeProject.name} · "${cp.label}" (${cp.commit})`,
+                kind: "done",
+              },
+            ]);
+            setTimeout(() => {
+              setToasts((list) => list.filter((t) => t.id !== toastId));
+            }, 4500);
+          });
+        },
+      });
+    }
+
+    items.push({
+      id: "act-settings",
+      group: isKo ? "빠른 실행" : "Quick Actions",
+      label: isKo ? "설정 열기" : "Open settings",
+      shortcut: `${modSymbol},`,
+      keywords: "settings theme language cli daemon",
+      onSelect: () => setSettingsOpen(true),
+    });
+
+    if (sessions.length > 0) {
+      items.push({
+        id: "act-stop-daemon",
+        group: isKo ? "빠른 실행" : "Quick Actions",
+        label: isKo ? "모든 백그라운드 세션·데몬 종료" : "Stop all sessions & daemon",
+        keywords: "daemon kill stop background",
+        onSelect: handleShutdownDaemon,
+      });
+    }
+
+    for (const proj of projects) {
+      items.push({
+        id: `proj-${proj.id}`,
+        group: isKo ? "프로젝트 전환" : "Switch Project",
+        label: proj.name,
+        detail: proj.branch ? `${proj.path} (${proj.branch})` : proj.path,
+        keywords: "project switch",
+        onSelect: () => setActiveProjectId(proj.id),
+      });
+    }
+
+    for (const sess of sessions) {
+      const projName = projects.find((p) => p.id === sess.projectId)?.name ?? "";
+      items.push({
+        id: `sess-${sess.id}`,
+        group: isKo ? "실행 중인 세션" : "Active Sessions",
+        label: `${sess.title} · ${STATUS_BADGE[sess.status].label}`,
+        detail: projName ? `${projName} — ${sess.cwd}` : sess.cwd,
+        keywords: `session ${sess.command ?? "shell"} ${projName}`,
+        onSelect: () => {
+          setActiveProjectId(sess.projectId);
+          setActiveSessionByProject((prev) => ({ ...prev, [sess.projectId]: sess.id }));
+        },
+      });
+    }
+
+    return items;
+  }, [
+    settings.language,
+    activeProject,
+    activeSessionId,
+    mac,
+    modSymbol,
+    splitOpen,
+    rightOpen,
+    rightTab,
+    projects,
+    sessions,
+    handleAddProject,
+    handleShutdownDaemon,
+  ]);
+
   return (
     <div className="h-full flex flex-col bg-zinc-950 text-zinc-100 kitdeck-chrome">
       {/* Top Bar */}
@@ -782,6 +975,14 @@ export default function App() {
                 {changedCount}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 text-xs font-mono transition"
+            title={`커맨드 팔레트 (${modSymbol}K)`}
+          >
+            {modSymbol}K
           </button>
           <button
             type="button"
@@ -1341,6 +1542,14 @@ export default function App() {
             launchPreset(modalProject.id, preset);
           }
         }}
+      />
+
+      {/* Command Palette (⌘K / Ctrl+K) */}
+      <CommandPalette
+        open={paletteOpen}
+        isKo={settings.language === "ko"}
+        items={paletteItems}
+        onClose={() => setPaletteOpen(false)}
       />
 
       {/* Settings Modal */}
