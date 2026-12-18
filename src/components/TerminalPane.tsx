@@ -10,6 +10,7 @@ import {
   onPtyExit,
   onPtyOutput,
   onPtyStatus,
+  onPtyUrl,
   openExternalUrl,
   resizeSession,
   spawnSession,
@@ -26,6 +27,7 @@ export interface TerminalPaneProps {
   visible?: boolean;
   layoutKey?: string;
   onStatusChange?: (update: StatusUpdate) => void;
+  onUrlDetected?: (url: string) => void;
   onExit?: (code: number | null) => void;
 }
 
@@ -38,6 +40,7 @@ export function TerminalPane({
   visible = true,
   layoutKey,
   onStatusChange,
+  onUrlDetected,
   onExit,
 }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -47,8 +50,10 @@ export function TerminalPane({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const onStatusRef = useRef(onStatusChange);
+  const onUrlRef = useRef(onUrlDetected);
   const onExitRef = useRef(onExit);
   onStatusRef.current = onStatusChange;
+  onUrlRef.current = onUrlDetected;
   onExitRef.current = onExit;
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -149,6 +154,7 @@ export function TerminalPane({
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let unlistenOutput: (() => void) | null = null;
     let unlistenStatus: (() => void) | null = null;
+    let unlistenUrl: (() => void) | null = null;
     let unlistenExit: (() => void) | null = null;
 
     const clearIdleTimer = () => {
@@ -254,6 +260,12 @@ export function TerminalPane({
         onStatusRef.current?.(payload.update);
       });
 
+      unlistenUrl = await onPtyUrl((payload) => {
+        if (payload.session_id === sessionId) {
+          onUrlRef.current?.(payload.url);
+        }
+      });
+
       unlistenExit = await onPtyExit((payload) => {
         if (payload.session_id === sessionId) {
           clearIdleTimer();
@@ -297,6 +309,7 @@ export function TerminalPane({
       dataDisposable.dispose();
       unlistenOutput?.();
       unlistenStatus?.();
+      unlistenUrl?.();
       unlistenExit?.();
       if (isTauriRuntime()) {
         void killSession(sessionId);

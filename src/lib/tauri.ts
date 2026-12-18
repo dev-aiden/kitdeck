@@ -203,6 +203,16 @@ export async function onPtyExit(handler: (payload: PtyExitPayload) => void): Pro
   return listen<PtyExitPayload>("pty-exit", (e) => handler(e.payload));
 }
 
+export interface PtyUrlPayload {
+  session_id: string;
+  url: string;
+}
+
+export async function onPtyUrl(handler: (payload: PtyUrlPayload) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<PtyUrlPayload>("pty-url", (e) => handler(e.payload));
+}
+
 let notificationPermissionChecked = false;
 let notificationAllowed = false;
 

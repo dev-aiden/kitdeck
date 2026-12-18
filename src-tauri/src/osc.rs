@@ -161,6 +161,69 @@ pub fn detect_heuristic_prompt(chunk: &str) -> Option<StatusUpdate> {
     None
 }
 
+/// Extract a local dev server URL (localhost / 127.0.0.1 / 0.0.0.0 / [::1] with port)
+/// from a PTY output chunk. Normalizes `0.0.0.0` to `localhost` for browser opening.
+pub fn extract_local_url(chunk: &str) -> Option<String> {
+    let plain = strip_ansi(chunk);
+    for scheme in ["http://", "https://"] {
+        let mut search = plain.as_str();
+        while let Some(idx) = search.find(scheme) {
+            let candidate = &search[idx..];
+            let token: String = candidate
+                .chars()
+                .take_while(|c| {
+                    !c.is_whitespace()
+                        && !matches!(
+                            c,
+                            '"' | '\'' | '`' | '<' | '>' | ')' | ']' | ',' | ';'
+                        )
+                })
+                .collect();
+
+            if let Some(normalized) = normalize_local_url(&token) {
+                return Some(normalized);
+            }
+            search = &candidate[scheme.len()..];
+        }
+    }
+    None
+}
+
+fn normalize_local_url(url: &str) -> Option<String> {
+    let (scheme, rest) = if let Some(r) = url.strip_prefix("http://") {
+        ("http://", r)
+    } else if let Some(r) = url.strip_prefix("https://") {
+        ("https://", r)
+    } else {
+        return None;
+    };
+
+    let (host, after_host) = if let Some(r) = rest.strip_prefix("localhost:") {
+        ("localhost", r)
+    } else if let Some(r) = rest.strip_prefix("127.0.0.1:") {
+        ("127.0.0.1", r)
+    } else if let Some(r) = rest.strip_prefix("0.0.0.0:") {
+        ("localhost", r)
+    } else if let Some(r) = rest.strip_prefix("[::1]:") {
+        ("localhost", r)
+    } else {
+        return None;
+    };
+
+    let port: String = after_host
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let port_num: u16 = port.parse().ok()?;
+    if port_num == 0 {
+        return None;
+    }
+
+    let suffix = &after_host[port.len()..];
+    let clean_suffix = suffix.trim_end_matches(['.', ')']);
+    Some(format!("{scheme}{host}:{port_num}{clean_suffix}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +272,22 @@ mod tests {
     fn ignores_normal_output_in_heuristic() {
         let input = "\x1b[32m✓ 12 tests passed in 0.4s\x1b[0m\n";
         assert!(detect_heuristic_prompt(input).is_none());
+    }
+
+    #[test]
+    fn extracts_vite_and_zero_host_urls() {
+        let vite = "  \x1b[32m➜\x1b[0m  \x1b[1mLocal:\x1b[0m   \x1b[36mhttp://localhost:5173/\x1b[0m\r\n";
+        assert_eq!(
+            extract_local_url(vite).as_deref(),
+            Some("http://localhost:5173/")
+        );
+
+        let next = "Ready on http://0.0.0.0:3000.\n";
+        assert_eq!(
+            extract_local_url(next).as_deref(),
+            Some("http://localhost:3000")
+        );
+
+        assert!(extract_local_url("See https://example.com for docs").is_none());
     }
 }

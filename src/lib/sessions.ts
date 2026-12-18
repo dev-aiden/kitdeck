@@ -7,6 +7,7 @@ export interface TerminalSession {
   cwd: string;
   command?: string;
   initialInput?: string;
+  detectedUrl?: string;
   status: AgentStatus;
   statusMessage: string | null;
 }

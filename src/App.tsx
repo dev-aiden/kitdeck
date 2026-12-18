@@ -17,6 +17,7 @@ import {
   createGitCheckpoint,
   detectClis,
   getGitStatus,
+  openExternalUrl,
   pickProjectDirectory,
   sendOsNotification,
   type DetectedCli,
@@ -348,6 +349,18 @@ export default function App() {
   if (effectiveSecondaryId) nextVisible.add(effectiveSecondaryId);
   visibleIdsRef.current = nextVisible;
 
+  const handleUrlDetected = useCallback((sessionId: string, url: string) => {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === sessionId ? { ...s, detectedUrl: url } : s))
+    );
+  }, []);
+
+  const activeProjectUrl =
+    activeProjectSessions
+      .slice()
+      .reverse()
+      .find((s) => Boolean(s.detectedUrl))?.detectedUrl ?? null;
+
   const modalProject = projects.find((p) => p.id === modalProjectId) ?? null;
 
   return (
@@ -375,6 +388,20 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {activeProjectUrl && (
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(activeProjectUrl)}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-950/30 hover:border-emerald-400 text-xs text-emerald-300 transition"
+              title={`브라우저에서 열기: ${activeProjectUrl}`}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="font-mono">
+                {activeProjectUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+              </span>
+              <span>↗</span>
+            </button>
+          )}
           {activeProject && (
             <button
               type="button"
@@ -637,6 +664,7 @@ export default function App() {
                   visible={isVisible}
                   layoutKey={`${splitOpen}-${rightOpen}-${effectiveSecondaryId ?? ""}`}
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
+                  onUrlDetected={(url) => handleUrlDetected(s.id, url)}
                 />
               </div>
             );

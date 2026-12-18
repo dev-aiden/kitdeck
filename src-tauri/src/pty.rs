@@ -1,4 +1,5 @@
-use crate::osc::{detect_heuristic_prompt, parse_osc_7501, StatusUpdate};
+use crate::cli::resolved_path;
+use crate::osc::{detect_heuristic_prompt, extract_local_url, parse_osc_7501, StatusUpdate};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -37,6 +38,12 @@ pub struct PtyOutputEvent {
 pub struct PtyStatusEvent {
     pub session_id: String,
     pub update: StatusUpdate,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PtyUrlEvent {
+    pub session_id: String,
+    pub url: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -136,6 +143,7 @@ pub fn spawn_session(
 
     let mut cmd = CommandBuilder::new(program);
     cmd.cwd(cwd);
+    cmd.env("PATH", resolved_path());
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     #[cfg(not(target_os = "windows"))]
@@ -177,6 +185,7 @@ pub fn spawn_session(
         let mut buf = [0u8; 4096];
         let mut pending = Vec::with_capacity(4096);
         let mut saw_osc = false;
+        let mut last_url: Option<String> = None;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
@@ -185,6 +194,18 @@ pub fn spawn_session(
                     let chunk = drain_valid_utf8(&mut pending);
                     if chunk.is_empty() {
                         continue;
+                    }
+                    if let Some(url) = extract_local_url(&chunk) {
+                        if last_url.as_deref() != Some(url.as_str()) {
+                            last_url = Some(url.clone());
+                            let _ = app.emit(
+                                "pty-url",
+                                PtyUrlEvent {
+                                    session_id: session_id.clone(),
+                                    url,
+                                },
+                            );
+                        }
                     }
                     let osc_updates = parse_osc_7501(&chunk);
                     if !osc_updates.is_empty() {
