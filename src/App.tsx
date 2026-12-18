@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { NewSessionModal, type PresetLaunchSpec } from "./components/NewSessionModal";
 import { ProjectSidebar } from "./components/ProjectSidebar";
+import { SettingsModal } from "./components/SettingsModal";
 import { TerminalPane } from "./components/TerminalPane";
 import {
   folderNameFromPath,
@@ -14,6 +15,12 @@ import {
 } from "./lib/projects";
 import { STATUS_BADGE, type TerminalSession } from "./lib/sessions";
 import {
+  loadSettings,
+  resolveTheme,
+  saveSettings,
+  type AppSettings,
+} from "./lib/settings";
+import {
   createGitCheckpoint,
   detectClis,
   getGitStatus,
@@ -23,6 +30,7 @@ import {
   type DetectedCli,
   type StatusUpdate,
 } from "./lib/tauri";
+import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
 
 interface InAppToast {
   id: string;
@@ -55,15 +63,41 @@ export default function App() {
   const [rightOpen, setRightOpen] = useState(true);
   const [changedCount, setChangedCount] = useState(0);
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
-  const [fontSize, setFontSize] = useState(13);
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
 
-  // Detect installed CLIs once on startup
-  useEffect(() => {
+  const fontSize = settings.fontSize;
+  const setFontSize = useCallback((updater: (prev: number) => number) => {
+    setSettings((s) => ({ ...s, fontSize: updater(s.fontSize) }));
+  }, []);
+
+  const refreshClis = useCallback(() => {
     void detectClis()
       .then(setClis)
       .catch(() => setClis([]));
   }, []);
+
+  // Detect installed CLIs once on startup
+  useEffect(() => {
+    refreshClis();
+  }, [refreshClis]);
+
+  // Persist settings & apply light/dark theme attribute
+  useEffect(() => {
+    saveSettings(settings);
+    document.documentElement.dataset.theme = resolveTheme(settings.theme);
+  }, [settings]);
+
+  // Optional startup check for newer GitHub Releases
+  useEffect(() => {
+    if (!settings.checkUpdates) {
+      setUpdateInfo(null);
+      return;
+    }
+    void checkForReleaseUpdate().then(setUpdateInfo);
+  }, [settings.checkUpdates]);
 
   // Persist projects & active project selection
   useEffect(() => {
@@ -364,7 +398,7 @@ export default function App() {
   const modalProject = projects.find((p) => p.id === modalProjectId) ?? null;
 
   return (
-    <div className="h-full flex flex-col bg-zinc-950 text-zinc-100">
+    <div className="h-full flex flex-col bg-zinc-950 text-zinc-100 kitdeck-chrome">
       {/* Top Bar */}
       <header className="h-11 shrink-0 border-b border-zinc-800 bg-zinc-900/80 px-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -372,6 +406,16 @@ export default function App() {
             K
           </div>
           <span className="text-sm font-semibold tracking-tight shrink-0">Kitdeck</span>
+          {updateInfo && (
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(updateInfo.url)}
+              className="px-2 py-0.5 rounded-full border border-blue-500/60 bg-blue-950/40 text-blue-300 text-[11px] hover:border-blue-400 shrink-0 transition"
+              title="GitHub Releases에서 새 버전 보기"
+            >
+              v{updateInfo.version} ↗
+            </button>
+          )}
           {activeProject && (
             <>
               <span className="text-zinc-700">/</span>
@@ -497,6 +541,14 @@ export default function App() {
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-300 hover:border-zinc-500 text-xs transition"
+            title="설정 (테마·언어·CLI 안내)"
+          >
+            ⚙
+          </button>
         </div>
       </header>
 
@@ -524,22 +576,74 @@ export default function App() {
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
         <main className="flex-1 flex min-w-0 min-h-0 relative">
           {!activeProject ? (
-            <div className="flex-1 flex items-center justify-center p-6 text-center">
-              <div className="max-w-sm space-y-3">
-                <h1 className="text-base font-semibold text-zinc-100">
-                  프로젝트 폴더를 추가해 시작하세요
-                </h1>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  회사·개인 프로젝트를 여러 개 등록해 두면, 프로젝트를 전환해도 이전 프로젝트의
-                  에이전트와 Dev 서버가 백그라운드에서 계속 돌아갑니다.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void handleAddProject()}
-                  className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
-                >
-                  + 첫 프로젝트 폴더 선택
-                </button>
+            <div className="flex-1 flex items-center justify-center p-6">
+              <div className="max-w-md w-full space-y-5">
+                <div className="text-center space-y-2">
+                  <h1 className="text-base font-semibold text-zinc-100">
+                    {settings.language === "ko"
+                      ? "Kitdeck에 오신 것을 환영합니다"
+                      : "Welcome to Kitdeck"}
+                  </h1>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    {settings.language === "ko"
+                      ? "복잡한 터미널 명령어나 IDE 없이, 여러 프로젝트에서 AI 코딩 CLI를 나란히 띄워 작업하세요."
+                      : "Run AI coding CLIs across multiple projects side by side without opening an IDE."}
+                  </p>
+                </div>
+
+                {/* CLI Readiness Check */}
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-200">
+                      {settings.language === "ko" ? "1. AI 코딩 CLI 확인" : "1. Check installed CLIs"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={refreshClis}
+                      className="text-blue-400 hover:underline"
+                    >
+                      {settings.language === "ko" ? "↻ 다시 확인" : "↻ Re-check"}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {clis.map((cli) => (
+                      <div
+                        key={cli.id}
+                        className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              cli.installed ? "bg-emerald-400" : "bg-zinc-500"
+                            }`}
+                          />
+                          <span className="truncate font-medium">{cli.name}</span>
+                        </div>
+                        {!cli.installed && (
+                          <button
+                            type="button"
+                            onClick={() => setSettingsOpen(true)}
+                            className="text-[11px] text-blue-400 hover:underline shrink-0"
+                          >
+                            {settings.language === "ko" ? "설치" : "Install"}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => void handleAddProject()}
+                    className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                  >
+                    {settings.language === "ko"
+                      ? "+ 첫 프로젝트 폴더 선택"
+                      : "+ Add your first project folder"}
+                  </button>
+                </div>
               </div>
             </div>
           ) : activeProjectSessions.length === 0 ? (
@@ -777,6 +881,16 @@ export default function App() {
             launchPreset(modalProject.id, preset);
           }
         }}
+      />
+
+      {/* Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        clis={clis}
+        onChange={setSettings}
+        onRefreshClis={refreshClis}
+        onClose={() => setSettingsOpen(false)}
       />
 
       {/* Clickable In-App Toasts for Background Agent Status Changes */}

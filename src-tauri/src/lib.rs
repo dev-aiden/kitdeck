@@ -1,3 +1,5 @@
+use tauri::Manager;
+
 mod cli;
 mod git;
 mod osc;
@@ -5,7 +7,7 @@ mod pty;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -24,6 +26,13 @@ pub fn run() {
             pty::resize_session,
             pty::kill_session,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Kitdeck");
+        .build(tauri::generate_context!())
+        .expect("error while building Kitdeck");
+
+    app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }) {
+            let manager = app_handle.state::<pty::PtyManager>();
+            manager.kill_all();
+        }
+    });
 }

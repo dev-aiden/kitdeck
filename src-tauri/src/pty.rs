@@ -18,13 +18,20 @@ pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, PtyHandle>>>,
 }
 
-impl Drop for PtyManager {
-    fn drop(&mut self) {
+impl PtyManager {
+    /// Terminate every active PTY child process cleanly (called on app exit).
+    pub fn kill_all(&self) {
         if let Ok(mut guard) = self.sessions.lock() {
             for (_, mut handle) in guard.drain() {
                 let _ = handle.killer.kill();
             }
         }
+    }
+}
+
+impl Drop for PtyManager {
+    fn drop(&mut self) {
+        self.kill_all();
     }
 }
 
@@ -181,6 +188,73 @@ pub fn spawn_session(
     }
 
     let sessions_ref = Arc::clone(&manager.sessions);
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let emit_app = app.clone();
+    let emit_session_id = session_id.clone();
+
+    // Emitter thread: coalesces bursts of PTY output into ~16ms (or 32KB) batches
+    // so heavy build logs never saturate Tauri IPC or freeze xterm.js.
+    std::thread::spawn(move || {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+
+        const FLUSH_INTERVAL: Duration = Duration::from_millis(16);
+        const MAX_BATCH_BYTES: usize = 32 * 1024;
+
+        let mut batch = String::new();
+        let mut last_flush = Instant::now();
+
+        loop {
+            let timeout = if batch.is_empty() {
+                Duration::from_secs(60)
+            } else {
+                FLUSH_INTERVAL.saturating_sub(last_flush.elapsed())
+            };
+
+            match rx.recv_timeout(timeout) {
+                Ok(chunk) => {
+                    batch.push_str(&chunk);
+                    if batch.len() >= MAX_BATCH_BYTES || last_flush.elapsed() >= FLUSH_INTERVAL {
+                        let data = std::mem::take(&mut batch);
+                        let _ = emit_app.emit(
+                            "pty-output",
+                            PtyOutputEvent {
+                                session_id: emit_session_id.clone(),
+                                data,
+                            },
+                        );
+                        last_flush = Instant::now();
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if !batch.is_empty() {
+                        let data = std::mem::take(&mut batch);
+                        let _ = emit_app.emit(
+                            "pty-output",
+                            PtyOutputEvent {
+                                session_id: emit_session_id.clone(),
+                                data,
+                            },
+                        );
+                        last_flush = Instant::now();
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    if !batch.is_empty() {
+                        let _ = emit_app.emit(
+                            "pty-output",
+                            PtyOutputEvent {
+                                session_id: emit_session_id.clone(),
+                                data: batch,
+                            },
+                        );
+                    }
+                    break;
+                }
+            }
+        }
+    });
+
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         let mut pending = Vec::with_capacity(4096);
@@ -230,27 +304,16 @@ pub fn spawn_session(
                             );
                         }
                     }
-                    let _ = app.emit(
-                        "pty-output",
-                        PtyOutputEvent {
-                            session_id: session_id.clone(),
-                            data: chunk,
-                        },
-                    );
+                    let _ = tx.send(chunk);
                 }
                 Err(_) => break,
             }
         }
         if !pending.is_empty() {
             let tail = String::from_utf8_lossy(&pending).into_owned();
-            let _ = app.emit(
-                "pty-output",
-                PtyOutputEvent {
-                    session_id: session_id.clone(),
-                    data: tail,
-                },
-            );
+            let _ = tx.send(tail);
         }
+        drop(tx);
         let code = child.wait().ok().map(|s| s.exit_code());
         if let Ok(mut guard) = sessions_ref.lock() {
             guard.remove(&session_id);

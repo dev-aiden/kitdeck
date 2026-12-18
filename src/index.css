@@ -9,3 +9,17 @@ body,
   padding: 0;
   overflow: hidden;
 }
+
+/* Light theme surface mapping (keeps terminal panes crisp dark by design) */
+html[data-theme="light"] body {
+  background-color: #fafafa;
+  color: #18181b;
+}
+
+html[data-theme="light"] .kitdeck-chrome {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
+html[data-theme="light"] .kitdeck-keep-dark {
+  filter: invert(1) hue-rotate(180deg);
+}

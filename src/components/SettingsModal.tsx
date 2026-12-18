@@ -1,0 +1,224 @@
+import { useEffect } from "react";
+import type { AppSettings, ThemeMode, UiLanguage } from "../lib/settings";
+import { openExternalUrl, type DetectedCli } from "../lib/tauri";
+import { CURRENT_VERSION } from "../lib/update";
+
+export interface SettingsModalProps {
+  open: boolean;
+  settings: AppSettings;
+  clis: DetectedCli[];
+  onChange: (next: AppSettings) => void;
+  onRefreshClis: () => void;
+  onClose: () => void;
+}
+
+const CLI_DOCS: Record<string, string> = {
+  claude: "https://docs.anthropic.com/en/docs/claude-code/overview",
+  codex: "https://github.com/openai/codex",
+};
+
+export function SettingsModal({
+  open,
+  settings,
+  clis,
+  onChange,
+  onRefreshClis,
+  onClose,
+}: SettingsModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const isKo = settings.language === "ko";
+
+  const setTheme = (theme: ThemeMode) => onChange({ ...settings, theme });
+  const setLanguage = (language: UiLanguage) => onChange({ ...settings, language });
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold">{isKo ? "설정" : "Settings"}</h2>
+            <p className="text-xs text-zinc-400 font-mono">Kitdeck v{CURRENT_VERSION}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-xs text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="p-4 space-y-4 text-xs">
+          {/* Theme */}
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="font-medium text-zinc-200">{isKo ? "테마" : "Theme"}</div>
+              <div className="text-zinc-400">{isKo ? "화면 밝기 모드" : "Appearance mode"}</div>
+            </div>
+            <div className="flex rounded-md border border-zinc-700 overflow-hidden">
+              {(["dark", "light", "system"] as ThemeMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setTheme(mode)}
+                  className={`px-2.5 py-1 transition ${
+                    settings.theme === mode
+                      ? "bg-blue-600 text-white font-medium"
+                      : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
+                  }`}
+                >
+                  {mode === "dark"
+                    ? isKo
+                      ? "다크"
+                      : "Dark"
+                    : mode === "light"
+                      ? isKo
+                        ? "라이트"
+                        : "Light"
+                      : isKo
+                        ? "시스템"
+                        : "System"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Language */}
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="font-medium text-zinc-200">{isKo ? "언어" : "Language"}</div>
+              <div className="text-zinc-400">{isKo ? "인터페이스 표시 언어" : "UI display language"}</div>
+            </div>
+            <div className="flex rounded-md border border-zinc-700 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setLanguage("ko")}
+                className={`px-2.5 py-1 transition ${
+                  settings.language === "ko"
+                    ? "bg-blue-600 text-white font-medium"
+                    : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                한국어
+              </button>
+              <button
+                type="button"
+                onClick={() => setLanguage("en")}
+                className={`px-2.5 py-1 transition ${
+                  settings.language === "en"
+                    ? "bg-blue-600 text-white font-medium"
+                    : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                English
+              </button>
+            </div>
+          </div>
+
+          {/* Terminal Font Size */}
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="font-medium text-zinc-200">
+                {isKo ? "터미널 글꼴 크기" : "Terminal font size"}
+              </div>
+              <div className="text-zinc-400 font-mono">{settings.fontSize}px</div>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={22}
+              value={settings.fontSize}
+              onChange={(e) =>
+                onChange({ ...settings, fontSize: Number.parseInt(e.target.value, 10) })
+              }
+              className="w-32 accent-blue-500"
+            />
+          </div>
+
+          {/* Update check */}
+          <label className="flex items-center justify-between gap-3 cursor-pointer">
+            <div>
+              <div className="font-medium text-zinc-200">
+                {isKo ? "시작 시 새 버전 확인" : "Check for updates on launch"}
+              </div>
+              <div className="text-zinc-400">
+                {isKo
+                  ? "GitHub Releases 최신 버전만 확인합니다."
+                  : "Queries GitHub Releases only. No telemetry."}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.checkUpdates}
+              onChange={(e) => onChange({ ...settings, checkUpdates: e.target.checked })}
+              className="w-4 h-4 accent-blue-500"
+            />
+          </label>
+
+          {/* Detected CLIs & Install Guide */}
+          <div className="pt-3 border-t border-zinc-800 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-zinc-200">
+                {isKo ? "AI 코딩 CLI 설치 상태" : "AI coding CLIs"}
+              </span>
+              <button
+                type="button"
+                onClick={onRefreshClis}
+                className="text-blue-400 hover:underline"
+              >
+                {isKo ? "↻ 다시 확인" : "↻ Re-check"}
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {clis.map((cli) => (
+                <div
+                  key={cli.id}
+                  className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-medium text-zinc-100">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          cli.installed ? "bg-emerald-400" : "bg-zinc-500"
+                        }`}
+                      />
+                      <span>{cli.name}</span>
+                    </div>
+                    <div className="text-[11px] text-zinc-500 font-mono truncate mt-0.5">
+                      {cli.installed ? cli.path : isKo ? "설치되지 않음" : "Not installed"}
+                    </div>
+                  </div>
+                  {!cli.installed && CLI_DOCS[cli.id] && (
+                    <button
+                      type="button"
+                      onClick={() => void openExternalUrl(CLI_DOCS[cli.id])}
+                      className="px-2 py-1 rounded border border-zinc-700 hover:border-blue-500 text-zinc-300 shrink-0"
+                    >
+                      {isKo ? "설치 안내 ↗" : "Install ↗"}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
