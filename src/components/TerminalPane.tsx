@@ -288,11 +288,12 @@ export function TerminalPane({
           rows: term.rows || 24,
         });
         if (initialInput && !disposed) {
+          const delayMs = command ? 1500 : 250;
           setTimeout(() => {
             if (!disposed) {
               void writeSession(sessionId, initialInput);
             }
-          }, 250);
+          }, delayMs);
         }
       } catch (err) {
         term.writeln(`\x1b[31m[터미널 시작 실패] ${String(err)}\x1b[0m`);

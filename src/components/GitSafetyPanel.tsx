@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "../lib/projects";
+import { formatCrossReviewPrompt, formatDiffFeedbackPrompt } from "../lib/review";
 import {
   createGitCheckpoint,
   getGitFileDiff,
@@ -14,6 +15,10 @@ import {
 export interface GitSafetyPanelProps {
   project: Project | null;
   refreshTrigger: number;
+  hasActiveSession?: boolean;
+  crossReviewTargetLabel?: string | null;
+  onSendFeedback?: (prompt: string) => void;
+  onCrossReview?: (prompt: string) => void;
   onBranchDetected?: (projectId: string, isGitRepo: boolean, branch: string | null) => void;
   onChangedCount?: (count: number) => void;
   onNotice?: (title: string, body: string) => void;
@@ -40,6 +45,10 @@ function filesSignature(list: ChangedFile[]): string {
 export function GitSafetyPanel({
   project,
   refreshTrigger,
+  hasActiveSession = false,
+  crossReviewTargetLabel = null,
+  onSendFeedback,
+  onCrossReview,
   onBranchDetected,
   onChangedCount,
   onNotice,
@@ -50,6 +59,10 @@ export function GitSafetyPanel({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [diffText, setDiffText] = useState<string>("");
   const [diffLoading, setDiffLoading] = useState<boolean>(false);
+
+  const [selectedDiffLine, setSelectedDiffLine] = useState<string | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState<boolean>(false);
+  const [feedbackText, setFeedbackText] = useState<string>("");
 
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [cpLabel, setCpLabel] = useState<string>("");
@@ -324,11 +337,25 @@ export function GitSafetyPanel({
 
           {/* Simple Diff Viewer */}
           <div className="flex-1 flex flex-col min-h-0">
-            <div className="px-3 py-1.5 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
+            <div className="px-3 py-1.5 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
               <span className="font-mono text-zinc-300 truncate">
                 {selectedPath ?? "파일을 선택하세요"}
               </span>
-              <span className="text-zinc-500 shrink-0">Diff</span>
+              {selectedPath && hasActiveSession && onSendFeedback ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDiffLine(null);
+                    setFeedbackOpen((v) => !v);
+                  }}
+                  className="text-[11px] text-blue-400 hover:underline shrink-0"
+                  title="현재 파일에 대한 수정 피드백을 활성 에이전트에게 전송"
+                >
+                  💬 피드백
+                </button>
+              ) : (
+                <span className="text-zinc-500 shrink-0">Diff</span>
+              )}
             </div>
             <div className="flex-1 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed bg-zinc-950 space-y-0.5">
               {diffLoading ? (
@@ -338,11 +365,24 @@ export function GitSafetyPanel({
               ) : (
                 <>
                   {visibleDiffLines.map((line, i) => {
+                    const isSelectedLine = feedbackOpen && selectedDiffLine === line;
+                    const selectable = Boolean(selectedPath && hasActiveSession && onSendFeedback);
+                    const baseCls = selectable ? "cursor-pointer hover:ring-1 hover:ring-blue-500/60" : "";
+                    const selCls = isSelectedLine ? "ring-1 ring-blue-400" : "";
+                    const onClickLine = selectable
+                      ? () => {
+                          setSelectedDiffLine(line);
+                          setFeedbackOpen(true);
+                        }
+                      : undefined;
+
                     if (line.startsWith("+") && !line.startsWith("+++")) {
                       return (
                         <div
                           key={i}
-                          className="px-1 rounded bg-emerald-950/60 text-emerald-300 whitespace-pre"
+                          onClick={onClickLine}
+                          className={`px-1 rounded bg-emerald-950/60 text-emerald-300 whitespace-pre ${baseCls} ${selCls}`}
+                          title={selectable ? "클릭해 이 줄에 대한 수정 피드백 보내기" : undefined}
                         >
                           {line}
                         </div>
@@ -352,7 +392,9 @@ export function GitSafetyPanel({
                       return (
                         <div
                           key={i}
-                          className="px-1 rounded bg-rose-950/60 text-rose-300 whitespace-pre"
+                          onClick={onClickLine}
+                          className={`px-1 rounded bg-rose-950/60 text-rose-300 whitespace-pre ${baseCls} ${selCls}`}
+                          title={selectable ? "클릭해 이 줄에 대한 수정 피드백 보내기" : undefined}
                         >
                           {line}
                         </div>
@@ -366,7 +408,11 @@ export function GitSafetyPanel({
                       );
                     }
                     return (
-                      <div key={i} className="px-1 text-zinc-400 whitespace-pre">
+                      <div
+                        key={i}
+                        onClick={onClickLine}
+                        className={`px-1 text-zinc-400 whitespace-pre ${baseCls} ${selCls}`}
+                      >
                         {line}
                       </div>
                     );
@@ -379,10 +425,72 @@ export function GitSafetyPanel({
                 </>
               )}
             </div>
+
+            {/* Inline Diff Feedback Composer */}
+            {feedbackOpen && selectedPath && hasActiveSession && onSendFeedback && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const comment = feedbackText.trim();
+                  if (!comment) return;
+                  const prompt = formatDiffFeedbackPrompt({
+                    filePath: selectedPath,
+                    lineText: selectedDiffLine,
+                    comment,
+                  });
+                  onSendFeedback(prompt);
+                  setFeedbackText("");
+                  setSelectedDiffLine(null);
+                  setFeedbackOpen(false);
+                }}
+                className="p-2.5 border-t border-blue-500/50 bg-zinc-900 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-blue-300 truncate font-mono">
+                    {selectedDiffLine ? selectedDiffLine.trim() : selectedPath}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedbackOpen(false);
+                      setSelectedDiffLine(null);
+                    }}
+                    className="text-zinc-500 hover:text-zinc-200 shrink-0"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={feedbackText}
+                    onChange={(e) => setFeedbackText(e.target.value)}
+                    placeholder="에이전트에게 수정 요청 입력… (Enter)"
+                    className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0"
+                  >
+                    전송
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
-          {/* Footer Quick Save */}
-          <div className="p-2.5 border-t border-zinc-800 bg-zinc-900">
+          {/* Footer Quick Actions: Cross-review + Checkpoint */}
+          <div className="p-2.5 border-t border-zinc-800 bg-zinc-900 space-y-1.5">
+            {files.length > 0 && crossReviewTargetLabel && onCrossReview && (
+              <button
+                type="button"
+                onClick={() => onCrossReview(formatCrossReviewPrompt(files))}
+                className="w-full py-1.5 px-3 rounded-md border border-zinc-700 bg-zinc-950 hover:border-blue-500 text-xs font-medium text-zinc-200 transition"
+              >
+                🔍 {crossReviewTargetLabel}로 교차 리뷰
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}

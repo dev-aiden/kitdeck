@@ -27,6 +27,7 @@ import {
   openExternalUrl,
   pickProjectDirectory,
   sendOsNotification,
+  writeSession,
   type DetectedCli,
   type StatusUpdate,
 } from "./lib/tauri";
@@ -829,40 +830,92 @@ export default function App() {
         </main>
 
         {/* Right Safety Panel */}
-        {rightOpen && (
-          <GitSafetyPanel
-            project={activeProject}
-            refreshTrigger={gitRefreshTick}
-            onBranchDetected={(projectId, isGitRepo, branch) => {
-              setProjects((prev) =>
-                prev.map((p) =>
-                  p.id === projectId && (p.isGitRepo !== isGitRepo || p.branch !== branch)
-                    ? { ...p, isGitRepo, branch }
-                    : p
-                )
-              );
-            }}
-            onChangedCount={setChangedCount}
-            onNotice={(title, body) => {
-              if (!activeProject) return;
-              const toastId = `toast-${Date.now()}`;
-              setToasts((list) => [
-                ...list.slice(-3),
-                {
-                  id: toastId,
-                  projectId: activeProject.id,
-                  sessionId: activeSessionId ?? "",
-                  title,
-                  body,
-                  kind: "done",
-                },
-              ]);
-              setTimeout(() => {
-                setToasts((list) => list.filter((t) => t.id !== toastId));
-              }, 4500);
-            }}
-          />
-        )}
+        {rightOpen && (() => {
+          const activeSession = activeProjectSessions.find((s) => s.id === activeSessionId) ?? null;
+          const installedClis = clis.filter((c) => c.installed);
+          const reviewerCli =
+            installedClis.find((c) => c.command !== activeSession?.command) ??
+            installedClis[0] ??
+            null;
+
+          return (
+            <GitSafetyPanel
+              project={activeProject}
+              refreshTrigger={gitRefreshTick}
+              hasActiveSession={Boolean(activeSessionId)}
+              crossReviewTargetLabel={reviewerCli?.name ?? null}
+              onSendFeedback={(prompt) => {
+                if (!activeSessionId || !activeProject) return;
+                void writeSession(activeSessionId, `${prompt}\r`);
+                const toastId = `toast-${Date.now()}`;
+                setToasts((list) => [
+                  ...list.slice(-3),
+                  {
+                    id: toastId,
+                    projectId: activeProject.id,
+                    sessionId: activeSessionId,
+                    title: "Diff 피드백 전송됨",
+                    body: prompt,
+                    kind: "done",
+                  },
+                ]);
+                setTimeout(() => {
+                  setToasts((list) => list.filter((t) => t.id !== toastId));
+                }, 4000);
+              }}
+              onCrossReview={(prompt) => {
+                if (!activeProject || !reviewerCli) return;
+                const existingReviewer = activeProjectSessions.find(
+                  (s) => s.command === reviewerCli.command && s.id !== activeSessionId
+                );
+                if (existingReviewer) {
+                  setSecondarySessionByProject((prev) => ({
+                    ...prev,
+                    [activeProject.id]: existingReviewer.id,
+                  }));
+                  setSplitOpen(true);
+                  void writeSession(existingReviewer.id, `${prompt}\r`);
+                } else {
+                  setSplitOpen(true);
+                  launchSession(
+                    activeProject.id,
+                    `${reviewerCli.name} (리뷰)`,
+                    reviewerCli.command,
+                    `${prompt}\r`
+                  );
+                }
+              }}
+              onBranchDetected={(projectId, isGitRepo, branch) => {
+                setProjects((prev) =>
+                  prev.map((p) =>
+                    p.id === projectId && (p.isGitRepo !== isGitRepo || p.branch !== branch)
+                      ? { ...p, isGitRepo, branch }
+                      : p
+                  )
+                );
+              }}
+              onChangedCount={setChangedCount}
+              onNotice={(title, body) => {
+                if (!activeProject) return;
+                const toastId = `toast-${Date.now()}`;
+                setToasts((list) => [
+                  ...list.slice(-3),
+                  {
+                    id: toastId,
+                    projectId: activeProject.id,
+                    sessionId: activeSessionId ?? "",
+                    title,
+                    body,
+                    kind: "done",
+                  },
+                ]);
+                setTimeout(() => {
+                  setToasts((list) => list.filter((t) => t.id !== toastId));
+                }, 4500);
+              }}
+            />
+          );
+        })()}
       </div>
 
       {/* Zero-friction New Session Modal */}
