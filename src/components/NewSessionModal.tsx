@@ -10,6 +10,7 @@ export interface PresetLaunchSpec {
 export interface LaunchOptions {
   isolated?: boolean;
   taskName?: string;
+  copyEnv?: boolean;
 }
 
 export interface NewSessionModalProps {
@@ -37,6 +38,7 @@ export function NewSessionModal({
   const [devCommand, setDevCommand] = useState("npm run dev");
   const [isolated, setIsolated] = useState(false);
   const [taskName, setTaskName] = useState("");
+  const [copyEnv, setCopyEnv] = useState(true);
 
   useEffect(() => {
     if (!open) return;
@@ -54,7 +56,7 @@ export function NewSessionModal({
 
   const launchOpts = (): LaunchOptions | undefined =>
     isolated && project.isGitRepo
-      ? { isolated: true, taskName: taskName.trim() || undefined }
+      ? { isolated: true, taskName: taskName.trim() || undefined, copyEnv }
       : undefined;
 
   const finishClose = () => {
@@ -106,13 +108,24 @@ export function NewSessionModal({
                 />
               </label>
               {isolated && (
-                <input
-                  type="text"
-                  value={taskName}
-                  onChange={(e) => setTaskName(e.target.value)}
-                  placeholder="작업 이름 (예: login-ui, 비워두면 자동 생성)"
-                  className="w-full px-2.5 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
-                />
+                <div className="space-y-2 pt-1">
+                  <input
+                    type="text"
+                    value={taskName}
+                    onChange={(e) => setTaskName(e.target.value)}
+                    placeholder="작업 이름 (예: login-ui, 비워두면 자동 생성)"
+                    className="w-full px-2.5 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                  />
+                  <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={copyEnv}
+                      onChange={(e) => setCopyEnv(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-blue-500 shrink-0"
+                    />
+                    <span>프로젝트 루트의 .env 파일 자동 복사 (Dev 서버 바로 실행용)</span>
+                  </label>
+                </div>
               )}
             </div>
           )}

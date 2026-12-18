@@ -8,6 +8,7 @@ import {
   type PresetLaunchSpec,
 } from "./components/NewSessionModal";
 import { ProjectSidebar } from "./components/ProjectSidebar";
+import { QuickPromptsBar } from "./components/QuickPromptsBar";
 import { SettingsModal } from "./components/SettingsModal";
 import { TerminalPane } from "./components/TerminalPane";
 import {
@@ -19,6 +20,7 @@ import {
   saveProjects,
   type Project,
 } from "./lib/projects";
+import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
 import { STATUS_BADGE, type TerminalSession } from "./lib/sessions";
 import {
   loadSettings,
@@ -89,6 +91,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [quickPrompts, setQuickPrompts] = useState<QuickPrompt[]>(() => loadQuickPrompts());
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
 
@@ -222,6 +225,10 @@ export default function App() {
     document.documentElement.dataset.theme = resolveTheme(settings.theme);
   }, [settings]);
 
+  useEffect(() => {
+    saveQuickPrompts(quickPrompts);
+  }, [quickPrompts]);
+
   // Optional startup check for newer GitHub Releases
   useEffect(() => {
     if (!settings.checkUpdates) {
@@ -322,11 +329,28 @@ export default function App() {
 
       if (options?.isolated) {
         try {
-          const wt = await createGitWorktree(proj.path, options.taskName);
+          const wt = await createGitWorktree(proj.path, options.taskName, options.copyEnv ?? true);
           cwd = wt.path;
           worktreePath = wt.path;
           worktreeBranch = wt.branch;
           displayTitle = `${title} · ${wt.name}`;
+          if (wt.copied_env_files && wt.copied_env_files.length > 0) {
+            const toastId = `toast-env-${Date.now()}`;
+            setToasts((list) => [
+              ...list.slice(-3),
+              {
+                id: toastId,
+                projectId: proj.id,
+                sessionId: "",
+                title: "독립 작업 공간 준비 완료",
+                body: `환경변수 파일 자동 복사됨: ${wt.copied_env_files!.join(", ")}`,
+                kind: "done",
+              },
+            ]);
+            setTimeout(() => {
+              setToasts((list) => list.filter((t) => t.id !== toastId));
+            }, 4500);
+          }
         } catch (err) {
           const toastId = `toast-${Date.now()}`;
           setToasts((list) => [
@@ -1042,7 +1066,8 @@ export default function App() {
         />
 
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
-        <main className="flex-1 flex min-w-0 min-h-0 relative">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
+          <main className="flex-1 flex min-w-0 min-h-0 relative">
           {!activeProject ? (
             <div className="flex-1 flex items-center justify-center p-6">
               <div className="max-w-md w-full space-y-5">
@@ -1367,7 +1392,45 @@ export default function App() {
               </div>
             </div>
           )}
-        </main>
+          </main>
+          {activeSessionId && activeProject && (
+            <QuickPromptsBar
+              prompts={quickPrompts}
+              onSendPrompt={(prompt) => {
+                void writeSession(activeSessionId, `${prompt}\r`);
+                const toastId = `toast-qp-${Date.now()}`;
+                setToasts((list) => [
+                  ...list.slice(-3),
+                  {
+                    id: toastId,
+                    projectId: activeProject.id,
+                    sessionId: activeSessionId,
+                    title: "빠른 지시 전송됨",
+                    body: prompt,
+                    kind: "done",
+                  },
+                ]);
+                setTimeout(() => {
+                  setToasts((list) => list.filter((t) => t.id !== toastId));
+                }, 3500);
+              }}
+              onAddPrompt={(label, prompt) => {
+                setQuickPrompts((prev) => [
+                  ...prev,
+                  {
+                    id: `qp-custom-${Date.now()}`,
+                    label,
+                    prompt,
+                    custom: true,
+                  },
+                ]);
+              }}
+              onRemovePrompt={(id) => {
+                setQuickPrompts((prev) => prev.filter((item) => item.id !== id));
+              }}
+            />
+          )}
+        </div>
 
         {/* Right Panel: Git Safety & Localhost Mini Preview */}
         {rightOpen && (() => {

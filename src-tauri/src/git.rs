@@ -447,6 +447,41 @@ pub struct GitWorktreeInfo {
     pub path: String,
     pub branch: String,
     pub name: String,
+    pub copied_env_files: Vec<String>,
+}
+
+fn copy_root_env_files(src_dir: &Path, dst_dir: &Path) -> Vec<String> {
+    let mut copied = Vec::new();
+    let Ok(entries) = fs::read_dir(src_dir) else {
+        return copied;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_env = name == ".env" || name.starts_with(".env.");
+        if !is_env {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".example") || lower.ends_with(".sample") || lower.ends_with(".template")
+        {
+            continue;
+        }
+        let dst = dst_dir.join(&name);
+        if dst.exists() {
+            continue;
+        }
+        if fs::copy(entry.path(), &dst).is_ok() {
+            copied.push(name);
+        }
+    }
+    copied.sort();
+    copied
 }
 
 fn sanitize_worktree_slug(raw: &str) -> String {
@@ -480,6 +515,7 @@ fn sanitize_worktree_slug(raw: &str) -> String {
 fn git_create_worktree_sync(
     project_dir: String,
     task_name: Option<String>,
+    copy_env: bool,
 ) -> Result<GitWorktreeInfo, String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() || !is_git_repo(dir) {
@@ -516,10 +552,17 @@ fn git_create_worktree_sync(
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
 
+    let copied_env_files = if copy_env {
+        copy_root_env_files(dir, &wt_path)
+    } else {
+        Vec::new()
+    };
+
     Ok(GitWorktreeInfo {
         path: wt_path_str,
         branch,
         name: base_slug,
+        copied_env_files,
     })
 }
 
@@ -609,10 +652,14 @@ fn git_remove_worktree_sync(
 pub async fn git_create_worktree(
     project_dir: String,
     task_name: Option<String>,
+    copy_env: Option<bool>,
 ) -> Result<GitWorktreeInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || git_create_worktree_sync(project_dir, task_name))
-        .await
-        .map_err(|e| format!("Task join error: {e}"))?
+    let should_copy_env = copy_env.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        git_create_worktree_sync(project_dir, task_name, should_copy_env)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -700,6 +747,7 @@ mod tests {
         let repo_str = repo.to_string_lossy().into_owned();
 
         git_init_repo_sync(repo_str.clone()).expect("init");
+        fs::write(repo.join(".gitignore"), ".env.local\n").unwrap();
         fs::write(repo.join("base.txt"), "hello\n").unwrap();
         run_git(&repo, &["add", "-A"]).unwrap();
         Command::new("git")
@@ -712,10 +760,21 @@ mod tests {
             .output()
             .unwrap();
 
-        let wt = git_create_worktree_sync(repo_str.clone(), Some("login ui".into()))
+        fs::write(repo.join(".env.local"), "API_PORT=5173\n").unwrap();
+        fs::write(repo.join(".env.example"), "API_PORT=3000\n").unwrap();
+
+        let wt = git_create_worktree_sync(repo_str.clone(), Some("login ui".into()), true)
             .expect("create worktree");
         assert!(wt.branch.starts_with("kitdeck/login-ui-"));
         assert!(Path::new(&wt.path).is_dir());
+        assert_eq!(wt.copied_env_files, vec![".env.local".to_string()]);
+        assert_eq!(
+            fs::read_to_string(Path::new(&wt.path).join(".env.local"))
+                .unwrap()
+                .trim(),
+            "API_PORT=5173"
+        );
+        assert!(!Path::new(&wt.path).join(".env.example").exists());
 
         fs::write(Path::new(&wt.path).join("login.txt"), "done\n").unwrap();
         assert!(!repo.join("login.txt").exists());

@@ -158,11 +158,13 @@ export interface GitWorktreeInfo {
   path: string;
   branch: string;
   name: string;
+  copied_env_files?: string[];
 }
 
 export async function createGitWorktree(
   projectDir: string,
-  taskName?: string
+  taskName?: string,
+  copyEnv = true
 ): Promise<GitWorktreeInfo> {
   if (!isTauriRuntime()) {
     const slug = (taskName || "task").replace(/\s+/g, "-").toLowerCase();
@@ -170,9 +172,10 @@ export async function createGitWorktree(
       path: `${projectDir}/.kitdeck-worktrees/${slug}`,
       branch: `kitdeck/${slug}`,
       name: slug,
+      copied_env_files: copyEnv ? [".env.local"] : [],
     };
   }
-  return invoke<GitWorktreeInfo>("git_create_worktree", { projectDir, taskName });
+  return invoke<GitWorktreeInfo>("git_create_worktree", { projectDir, taskName, copyEnv });
 }
 
 export async function mergeGitWorktree(
