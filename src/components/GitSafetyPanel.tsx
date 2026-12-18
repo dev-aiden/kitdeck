@@ -218,11 +218,11 @@ export function GitSafetyPanel({
 
   if (!project) {
     return (
-      <aside className="w-80 shrink-0 border-l border-zinc-800 bg-zinc-900/50 p-4 flex items-center justify-center text-center">
+      <div className="flex-1 p-4 flex items-center justify-center text-center">
         <p className="text-xs text-zinc-500 leading-relaxed">
           프로젝트를 선택하면 실시간 변경 파일, 간단 Diff, Git 체크포인트가 여기에 표시됩니다.
         </p>
-      </aside>
+      </div>
     );
   }
 
@@ -231,7 +231,7 @@ export function GitSafetyPanel({
   const truncatedLines = Math.max(0, allDiffLines.length - MAX_DIFF_LINES);
 
   return (
-    <aside className="w-80 shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0">
+    <div className="flex-1 flex flex-col min-h-0">
       {/* Panel Header Tabs */}
       <div className="h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between gap-1">
         <div className="flex items-center gap-1">
@@ -590,6 +590,6 @@ export function GitSafetyPanel({
           </div>
         </div>
       )}
-    </aside>
+    </div>
   );
 }

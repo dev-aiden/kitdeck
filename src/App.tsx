@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
+import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
 import {
   NewSessionModal,
   type LaunchOptions,
@@ -79,6 +80,8 @@ export default function App() {
 
   const [splitOpen, setSplitOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
+  const [rightTab, setRightTab] = useState<"git" | "preview">("git");
+  const [previewUrlByProject, setPreviewUrlByProject] = useState<Record<string, string>>({});
   const [changedCount, setChangedCount] = useState(0);
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -572,11 +575,19 @@ export default function App() {
     );
   }, []);
 
+  const activeProjectDetectedUrls = Array.from(
+    new Set(
+      activeProjectSessions
+        .map((s) => s.detectedUrl)
+        .filter((u): u is string => Boolean(u))
+    )
+  );
+
   const activeProjectUrl =
-    activeProjectSessions
-      .slice()
-      .reverse()
-      .find((s) => Boolean(s.detectedUrl))?.detectedUrl ?? null;
+    activeProjectDetectedUrls[activeProjectDetectedUrls.length - 1] ?? null;
+
+  const activePreviewUrl =
+    (activeProject ? previewUrlByProject[activeProject.id] : null) ?? activeProjectUrl;
 
   const modalProject = projects.find((p) => p.id === modalProjectId) ?? null;
 
@@ -616,18 +627,36 @@ export default function App() {
 
         <div className="flex items-center gap-1.5 shrink-0">
           {activeProjectUrl && (
-            <button
-              type="button"
-              onClick={() => void openExternalUrl(activeProjectUrl)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-950/30 hover:border-emerald-400 text-xs text-emerald-300 transition"
-              title={`브라우저에서 열기: ${activeProjectUrl}`}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span className="font-mono">
-                {activeProjectUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-              </span>
-              <span>↗</span>
-            </button>
+            <div className="flex items-center rounded-md border border-emerald-500/50 bg-emerald-950/30 overflow-hidden text-xs text-emerald-300">
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeProject) {
+                    setPreviewUrlByProject((prev) => ({
+                      ...prev,
+                      [activeProject.id]: activeProjectUrl,
+                    }));
+                  }
+                  setRightTab("preview");
+                  setRightOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1 hover:bg-emerald-900/40 transition"
+                title={`앱 내 미니 프리뷰로 열기: ${activeProjectUrl}`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="font-mono">
+                  {activeProjectUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(activeProjectUrl)}
+                className="px-1.5 py-1 border-l border-emerald-500/30 hover:bg-emerald-900/40 transition"
+                title={`외부 브라우저에서 열기: ${activeProjectUrl}`}
+              >
+                ↗
+              </button>
+            </div>
           )}
           {activeProject && (
             <button
@@ -714,8 +743,38 @@ export default function App() {
           )}
           <button
             type="button"
-            onClick={() => setRightOpen((v) => !v)}
-            className="px-2.5 py-1 rounded-md border border-zinc-700 text-zinc-300 hover:border-zinc-500 text-xs flex items-center gap-1.5 transition"
+            onClick={() => {
+              if (rightOpen && rightTab === "preview") {
+                setRightOpen(false);
+              } else {
+                setRightTab("preview");
+                setRightOpen(true);
+              }
+            }}
+            className={`px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
+              rightOpen && rightTab === "preview"
+                ? "border-emerald-500 text-emerald-300 bg-emerald-950/30"
+                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
+            }`}
+            title="앱 내 localhost 미니 프리뷰 열기/닫기"
+          >
+            <span>🌐 미리보기</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (rightOpen && rightTab === "git") {
+                setRightOpen(false);
+              } else {
+                setRightTab("git");
+                setRightOpen(true);
+              }
+            }}
+            className={`px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
+              rightOpen && rightTab === "git"
+                ? "border-blue-500 text-blue-300 bg-blue-950/30"
+                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
+            }`}
           >
             <span>Δ 변경·체크포인트</span>
             {changedCount > 0 && (
@@ -1047,7 +1106,7 @@ export default function App() {
                   reattached={s.reattached}
                   fontSize={fontSize}
                   visible={isVisible}
-                  layoutKey={`${splitOpen}-${rightOpen}-${effectiveSecondaryId ?? ""}`}
+                  layoutKey={`${splitOpen}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
                   onUrlDetected={(url) => handleUrlDetected(s.id, url)}
                 />
@@ -1109,7 +1168,7 @@ export default function App() {
           )}
         </main>
 
-        {/* Right Safety Panel */}
+        {/* Right Panel: Git Safety & Localhost Mini Preview */}
         {rightOpen && (() => {
           const activeSession = activeProjectSessions.find((s) => s.id === activeSessionId) ?? null;
           const inspectedProject =
@@ -1127,81 +1186,141 @@ export default function App() {
             null;
 
           return (
-            <GitSafetyPanel
-              project={inspectedProject}
-              refreshTrigger={gitRefreshTick}
-              hasActiveSession={Boolean(activeSessionId)}
-              crossReviewTargetLabel={reviewerCli?.name ?? null}
-              onSendFeedback={(prompt) => {
-                if (!activeSessionId || !activeProject) return;
-                void writeSession(activeSessionId, `${prompt}\r`);
-                const toastId = `toast-${Date.now()}`;
-                setToasts((list) => [
-                  ...list.slice(-3),
-                  {
-                    id: toastId,
-                    projectId: activeProject.id,
-                    sessionId: activeSessionId,
-                    title: "Diff 피드백 전송됨",
-                    body: prompt,
-                    kind: "done",
-                  },
-                ]);
-                setTimeout(() => {
-                  setToasts((list) => list.filter((t) => t.id !== toastId));
-                }, 4000);
-              }}
-              onCrossReview={(prompt) => {
-                if (!activeProject || !reviewerCli) return;
-                const existingReviewer = activeProjectSessions.find(
-                  (s) => s.command === reviewerCli.command && s.id !== activeSessionId
-                );
-                if (existingReviewer) {
-                  setSecondarySessionByProject((prev) => ({
-                    ...prev,
-                    [activeProject.id]: existingReviewer.id,
-                  }));
-                  setSplitOpen(true);
-                  void writeSession(existingReviewer.id, `${prompt}\r`);
-                } else {
-                  setSplitOpen(true);
-                  launchSession(
-                    activeProject.id,
-                    `${reviewerCli.name} (리뷰)`,
-                    reviewerCli.command,
-                    `${prompt}\r`
-                  );
-                }
-              }}
-              onBranchDetected={(projectId, isGitRepo, branch) => {
-                setProjects((prev) =>
-                  prev.map((p) =>
-                    p.id === projectId && (p.isGitRepo !== isGitRepo || p.branch !== branch)
-                      ? { ...p, isGitRepo, branch }
-                      : p
-                  )
-                );
-              }}
-              onChangedCount={setChangedCount}
-              onNotice={(title, body) => {
-                if (!activeProject) return;
-                const toastId = `toast-${Date.now()}`;
-                setToasts((list) => [
-                  ...list.slice(-3),
-                  {
-                    id: toastId,
-                    projectId: activeProject.id,
-                    sessionId: activeSessionId ?? "",
-                    title,
-                    body,
-                    kind: "done",
-                  },
-                ]);
-                setTimeout(() => {
-                  setToasts((list) => list.filter((t) => t.id !== toastId));
-                }, 4500);
-              }}
-            />
+            <aside
+              className={`${
+                rightTab === "preview" ? "w-[420px]" : "w-80"
+              } shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0`}
+            >
+              {/* Top Mode Switcher */}
+              <div className="h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-1 text-xs">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRightTab("git")}
+                    className={`px-2 py-1 rounded transition ${
+                      rightTab === "git"
+                        ? "bg-zinc-800 text-zinc-100 font-semibold"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    Δ 변경·체크포인트
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightTab("preview")}
+                    className={`px-2 py-1 rounded flex items-center gap-1.5 transition ${
+                      rightTab === "preview"
+                        ? "bg-zinc-800 text-zinc-100 font-semibold"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {activeProjectUrl && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    )}
+                    <span>🌐 미리보기</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRightOpen(false)}
+                  className="px-1.5 py-0.5 rounded text-zinc-500 hover:text-zinc-200"
+                  title="오른쪽 패널 닫기"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {rightTab === "preview" ? (
+                <LocalPreviewPanel
+                  detectedUrls={activeProjectDetectedUrls}
+                  activeUrl={activePreviewUrl}
+                  onSelectUrl={(url) => {
+                    if (activeProject) {
+                      setPreviewUrlByProject((prev) => ({
+                        ...prev,
+                        [activeProject.id]: url,
+                      }));
+                    }
+                  }}
+                />
+              ) : (
+                <GitSafetyPanel
+                  project={inspectedProject}
+                  refreshTrigger={gitRefreshTick}
+                  hasActiveSession={Boolean(activeSessionId)}
+                  crossReviewTargetLabel={reviewerCli?.name ?? null}
+                  onSendFeedback={(prompt) => {
+                    if (!activeSessionId || !activeProject) return;
+                    void writeSession(activeSessionId, `${prompt}\r`);
+                    const toastId = `toast-${Date.now()}`;
+                    setToasts((list) => [
+                      ...list.slice(-3),
+                      {
+                        id: toastId,
+                        projectId: activeProject.id,
+                        sessionId: activeSessionId,
+                        title: "Diff 피드백 전송됨",
+                        body: prompt,
+                        kind: "done",
+                      },
+                    ]);
+                    setTimeout(() => {
+                      setToasts((list) => list.filter((t) => t.id !== toastId));
+                    }, 4000);
+                  }}
+                  onCrossReview={(prompt) => {
+                    if (!activeProject || !reviewerCli) return;
+                    const existingReviewer = activeProjectSessions.find(
+                      (s) => s.command === reviewerCli.command && s.id !== activeSessionId
+                    );
+                    if (existingReviewer) {
+                      setSecondarySessionByProject((prev) => ({
+                        ...prev,
+                        [activeProject.id]: existingReviewer.id,
+                      }));
+                      setSplitOpen(true);
+                      void writeSession(existingReviewer.id, `${prompt}\r`);
+                    } else {
+                      setSplitOpen(true);
+                      launchSession(
+                        activeProject.id,
+                        `${reviewerCli.name} (리뷰)`,
+                        reviewerCli.command,
+                        `${prompt}\r`
+                      );
+                    }
+                  }}
+                  onBranchDetected={(projectId, isGitRepo, branch) => {
+                    setProjects((prev) =>
+                      prev.map((p) =>
+                        p.id === projectId && (p.isGitRepo !== isGitRepo || p.branch !== branch)
+                          ? { ...p, isGitRepo, branch }
+                          : p
+                      )
+                    );
+                  }}
+                  onChangedCount={setChangedCount}
+                  onNotice={(title, body) => {
+                    if (!activeProject) return;
+                    const toastId = `toast-${Date.now()}`;
+                    setToasts((list) => [
+                      ...list.slice(-3),
+                      {
+                        id: toastId,
+                        projectId: activeProject.id,
+                        sessionId: activeSessionId ?? "",
+                        title,
+                        body,
+                        kind: "done",
+                      },
+                    ]);
+                    setTimeout(() => {
+                      setToasts((list) => list.filter((t) => t.id !== toastId));
+                    }, 4500);
+                  }}
+                />
+              )}
+            </aside>
           );
         })()}
       </div>
