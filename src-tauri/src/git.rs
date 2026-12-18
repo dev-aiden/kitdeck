@@ -442,6 +442,205 @@ pub async fn git_restore_checkpoint(
         .map_err(|e| format!("Task join error: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct GitWorktreeInfo {
+    pub path: String,
+    pub branch: String,
+    pub name: String,
+}
+
+fn sanitize_worktree_slug(raw: &str) -> String {
+    let mut slug: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while slug.contains("--") {
+        slug = slug.replace("--", "-");
+    }
+    let slug = slug.trim_matches(['-', '_']).to_string();
+    if slug.is_empty() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() % 100_000)
+            .unwrap_or(0);
+        format!("task-{ts}")
+    } else {
+        slug.chars().take(32).collect()
+    }
+}
+
+fn git_create_worktree_sync(
+    project_dir: String,
+    task_name: Option<String>,
+) -> Result<GitWorktreeInfo, String> {
+    let dir = Path::new(&project_dir);
+    if !dir.is_dir() || !is_git_repo(dir) {
+        return Err("Git 저장소에서만 독립 작업 공간(Worktree)을 만들 수 있습니다.".to_string());
+    }
+    // Worktree requires at least one commit (HEAD).
+    if !run_git(dir, &["rev-parse", "--verify", "HEAD"])
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
+        return Err("최초 커밋이 있어야 독립 작업 공간을 만들 수 있습니다.".to_string());
+    }
+
+    let base_slug = sanitize_worktree_slug(task_name.as_deref().unwrap_or(""));
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() % 10_000)
+        .unwrap_or(0);
+    let slug = format!("{base_slug}-{suffix}");
+    let branch = format!("kitdeck/{slug}");
+
+    let repo_name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "repo".to_string());
+    let parent = dir.parent().unwrap_or(dir);
+    let wt_root = parent.join(".kitdeck-worktrees").join(&repo_name);
+    fs::create_dir_all(&wt_root).map_err(|e| format!("Failed to create worktree dir: {e}"))?;
+    let wt_path = wt_root.join(&slug);
+    let wt_path_str = wt_path.to_string_lossy().into_owned();
+
+    let out = run_git(dir, &["worktree", "add", "-b", &branch, &wt_path_str, "HEAD"])?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+
+    Ok(GitWorktreeInfo {
+        path: wt_path_str,
+        branch,
+        name: base_slug,
+    })
+}
+
+fn git_merge_worktree_sync(
+    project_dir: String,
+    worktree_path: String,
+    branch_name: String,
+) -> Result<String, String> {
+    let dir = Path::new(&project_dir);
+    let wt_dir = Path::new(&worktree_path);
+    if !dir.is_dir() || !wt_dir.is_dir() {
+        return Err("작업 공간 폴더를 찾을 수 없습니다.".to_string());
+    }
+    if !branch_name.starts_with("kitdeck/") {
+        return Err("Kitdeck이 만든 브랜치만 병합할 수 있습니다.".to_string());
+    }
+
+    // 1. Auto-backup the main repository before merging.
+    let _ = create_checkpoint_internal(dir, &format!("병합 전 자동 백업 ({branch_name})"));
+
+    // 2. If the worktree has uncommitted changes, commit them on the worktree branch first.
+    let wt_status = run_git(wt_dir, &["status", "--porcelain"])?;
+    if wt_status.status.success() && !String::from_utf8_lossy(&wt_status.stdout).trim().is_empty() {
+        let add_out = run_git(wt_dir, &["add", "-A"])?;
+        if !add_out.status.success() {
+            return Err(String::from_utf8_lossy(&add_out.stderr).trim().to_string());
+        }
+        let commit_out = Command::new("git")
+            .args(["commit", "-m", &format!("Kitdeck worktree: {branch_name}")])
+            .current_dir(wt_dir)
+            .env("GIT_AUTHOR_NAME", "Kitdeck")
+            .env("GIT_AUTHOR_EMAIL", "worktree@kitdeck.local")
+            .env("GIT_COMMITTER_NAME", "Kitdeck")
+            .env("GIT_COMMITTER_EMAIL", "worktree@kitdeck.local")
+            .output()
+            .map_err(|e| format!("Failed to commit worktree changes: {e}"))?;
+        if !commit_out.status.success() {
+            return Err(String::from_utf8_lossy(&commit_out.stderr).trim().to_string());
+        }
+    }
+
+    // 3. Merge into main repository's current branch.
+    let merge_out = Command::new("git")
+        .args([
+            "merge",
+            "--no-ff",
+            &branch_name,
+            "-m",
+            &format!("Merge {branch_name}"),
+        ])
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "Kitdeck")
+        .env("GIT_AUTHOR_EMAIL", "worktree@kitdeck.local")
+        .env("GIT_COMMITTER_NAME", "Kitdeck")
+        .env("GIT_COMMITTER_EMAIL", "worktree@kitdeck.local")
+        .output()
+        .map_err(|e| format!("Failed to run git merge: {e}"))?;
+
+    if !merge_out.status.success() {
+        let _ = run_git(dir, &["merge", "--abort"]);
+        return Err(
+            "병합 충돌이 발생해 안전하게 취소했습니다. 메인 폴더 변경사항을 정리한 뒤 다시 시도해 주세요."
+                .to_string(),
+        );
+    }
+
+    Ok(format!("{branch_name} 병합 완료"))
+}
+
+fn git_remove_worktree_sync(
+    project_dir: String,
+    worktree_path: String,
+    branch_name: String,
+) -> Result<(), String> {
+    let dir = Path::new(&project_dir);
+    if !dir.is_dir() {
+        return Err("프로젝트 폴더를 찾을 수 없습니다.".to_string());
+    }
+    let _ = run_git(dir, &["worktree", "remove", "--force", &worktree_path]);
+    if branch_name.starts_with("kitdeck/") {
+        let _ = run_git(dir, &["branch", "-D", &branch_name]);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn git_create_worktree(
+    project_dir: String,
+    task_name: Option<String>,
+) -> Result<GitWorktreeInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || git_create_worktree_sync(project_dir, task_name))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_merge_worktree(
+    project_dir: String,
+    worktree_path: String,
+    branch_name: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_merge_worktree_sync(project_dir, worktree_path, branch_name)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_remove_worktree(
+    project_dir: String,
+    worktree_path: String,
+    branch_name: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_remove_worktree_sync(project_dir, worktree_path, branch_name)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,5 +684,52 @@ mod tests {
         assert!(list.len() >= 2);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn creates_merges_and_removes_worktree_safely() {
+        let root = std::env::temp_dir().join(format!(
+            "kitdeck-wt-test-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let repo = root.join("demo-app");
+        fs::create_dir_all(&repo).unwrap();
+        let repo_str = repo.to_string_lossy().into_owned();
+
+        git_init_repo_sync(repo_str.clone()).expect("init");
+        fs::write(repo.join("base.txt"), "hello\n").unwrap();
+        run_git(&repo, &["add", "-A"]).unwrap();
+        Command::new("git")
+            .args(["commit", "-m", "initial"])
+            .current_dir(&repo)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@kitdeck.local")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@kitdeck.local")
+            .output()
+            .unwrap();
+
+        let wt = git_create_worktree_sync(repo_str.clone(), Some("login ui".into()))
+            .expect("create worktree");
+        assert!(wt.branch.starts_with("kitdeck/login-ui-"));
+        assert!(Path::new(&wt.path).is_dir());
+
+        fs::write(Path::new(&wt.path).join("login.txt"), "done\n").unwrap();
+        assert!(!repo.join("login.txt").exists());
+
+        git_merge_worktree_sync(repo_str.clone(), wt.path.clone(), wt.branch.clone())
+            .expect("merge worktree");
+        assert_eq!(
+            fs::read_to_string(repo.join("login.txt")).unwrap().trim(),
+            "done"
+        );
+
+        git_remove_worktree_sync(repo_str, wt.path.clone(), wt.branch).expect("remove worktree");
+        assert!(!Path::new(&wt.path).exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

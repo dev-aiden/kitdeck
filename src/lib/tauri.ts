@@ -154,6 +154,45 @@ export async function restoreGitCheckpoint(
   return invoke<GitCheckpoint>("git_restore_checkpoint", { projectDir, refName });
 }
 
+export interface GitWorktreeInfo {
+  path: string;
+  branch: string;
+  name: string;
+}
+
+export async function createGitWorktree(
+  projectDir: string,
+  taskName?: string
+): Promise<GitWorktreeInfo> {
+  if (!isTauriRuntime()) {
+    const slug = (taskName || "task").replace(/\s+/g, "-").toLowerCase();
+    return {
+      path: `${projectDir}/.kitdeck-worktrees/${slug}`,
+      branch: `kitdeck/${slug}`,
+      name: slug,
+    };
+  }
+  return invoke<GitWorktreeInfo>("git_create_worktree", { projectDir, taskName });
+}
+
+export async function mergeGitWorktree(
+  projectDir: string,
+  worktreePath: string,
+  branchName: string
+): Promise<string> {
+  if (!isTauriRuntime()) return `${branchName} 병합 완료`;
+  return invoke<string>("git_merge_worktree", { projectDir, worktreePath, branchName });
+}
+
+export async function removeGitWorktree(
+  projectDir: string,
+  worktreePath: string,
+  branchName: string
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("git_remove_worktree", { projectDir, worktreePath, branchName });
+}
+
 export async function spawnSession(args: {
   sessionId: string;
   cwd: string;

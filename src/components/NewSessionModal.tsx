@@ -7,12 +7,22 @@ export interface PresetLaunchSpec {
   secondary: { title: string; command?: string; initialInput?: string };
 }
 
+export interface LaunchOptions {
+  isolated?: boolean;
+  taskName?: string;
+}
+
 export interface NewSessionModalProps {
   open: boolean;
   project: Project | null;
   clis: DetectedCli[];
   onClose: () => void;
-  onLaunch: (title: string, command?: string, initialInput?: string) => void;
+  onLaunch: (
+    title: string,
+    command?: string,
+    initialInput?: string,
+    options?: LaunchOptions
+  ) => void;
   onLaunchPreset: (preset: PresetLaunchSpec) => void;
 }
 
@@ -25,6 +35,8 @@ export function NewSessionModal({
   onLaunchPreset,
 }: NewSessionModalProps) {
   const [devCommand, setDevCommand] = useState("npm run dev");
+  const [isolated, setIsolated] = useState(false);
+  const [taskName, setTaskName] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -40,10 +52,20 @@ export function NewSessionModal({
   const claude = clis.find((c) => c.id === "claude");
   const codex = clis.find((c) => c.id === "codex");
 
+  const launchOpts = (): LaunchOptions | undefined =>
+    isolated && project.isGitRepo
+      ? { isolated: true, taskName: taskName.trim() || undefined }
+      : undefined;
+
+  const finishClose = () => {
+    setTaskName("");
+    onClose();
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-      onClick={onClose}
+      onClick={finishClose}
     >
       <div
         className="w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden"
@@ -56,7 +78,7 @@ export function NewSessionModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={finishClose}
             className="text-xs text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded"
           >
             ✕
@@ -64,6 +86,37 @@ export function NewSessionModal({
         </div>
 
         <div className="p-4 space-y-4">
+          {/* Isolated Git Worktree Toggle */}
+          {project.isGitRepo && (
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 space-y-2">
+              <label className="flex items-start justify-between gap-2 cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-zinc-100">
+                    🌿 독립 작업 공간으로 시작 (Git Worktree)
+                  </div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    다른 에이전트와 파일이 충돌하지 않게 별도 브랜치에서 병렬 작업합니다.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={isolated}
+                  onChange={(e) => setIsolated(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 accent-blue-500 shrink-0"
+                />
+              </label>
+              {isolated && (
+                <input
+                  type="text"
+                  value={taskName}
+                  onChange={(e) => setTaskName(e.target.value)}
+                  placeholder="작업 이름 (예: login-ui, 비워두면 자동 생성)"
+                  className="w-full px-2.5 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                />
+              )}
+            </div>
+          )}
+
           {/* Single session launchers */}
           <div className="space-y-2">
             <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
@@ -74,8 +127,8 @@ export function NewSessionModal({
               type="button"
               disabled={!claude?.installed}
               onClick={() => {
-                onLaunch("Claude Code", claude?.command ?? "claude");
-                onClose();
+                onLaunch("Claude Code", claude?.command ?? "claude", undefined, launchOpts());
+                finishClose();
               }}
               className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2"
             >
@@ -94,8 +147,8 @@ export function NewSessionModal({
               type="button"
               disabled={!codex?.installed}
               onClick={() => {
-                onLaunch("Codex CLI", codex?.command ?? "codex");
-                onClose();
+                onLaunch("Codex CLI", codex?.command ?? "codex", undefined, launchOpts());
+                finishClose();
               }}
               className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2"
             >
@@ -113,8 +166,8 @@ export function NewSessionModal({
             <button
               type="button"
               onClick={() => {
-                onLaunch("일반 셸");
-                onClose();
+                onLaunch("일반 셸", undefined, undefined, launchOpts());
+                finishClose();
               }}
               className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 transition flex items-center justify-between gap-2"
             >
@@ -157,7 +210,7 @@ export function NewSessionModal({
                         initialInput: trimmed ? `${trimmed}\r` : undefined,
                       },
                     });
-                    onClose();
+                    finishClose();
                   }}
                   className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0 transition"
                 >
@@ -184,7 +237,7 @@ export function NewSessionModal({
                     primary: { title: "Claude Code", command: claude.command },
                     secondary: { title: "Codex CLI", command: codex.command },
                   });
-                  onClose();
+                  finishClose();
                 }}
                 className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 transition flex items-center justify-between gap-2"
               >

@@ -8,6 +8,8 @@ export interface TerminalSession {
   command?: string;
   initialInput?: string;
   detectedUrl?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
   status: AgentStatus;
   statusMessage: string | null;
 }

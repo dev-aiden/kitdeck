@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
-import { NewSessionModal, type PresetLaunchSpec } from "./components/NewSessionModal";
+import {
+  NewSessionModal,
+  type LaunchOptions,
+  type PresetLaunchSpec,
+} from "./components/NewSessionModal";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { SettingsModal } from "./components/SettingsModal";
 import { TerminalPane } from "./components/TerminalPane";
@@ -22,10 +26,13 @@ import {
 } from "./lib/settings";
 import {
   createGitCheckpoint,
+  createGitWorktree,
   detectClis,
   getGitStatus,
+  mergeGitWorktree,
   openExternalUrl,
   pickProjectDirectory,
+  removeGitWorktree,
   sendOsNotification,
   writeSession,
   type DetectedCli,
@@ -182,20 +189,60 @@ export default function App() {
   );
 
   const launchSession = useCallback(
-    (projectId: string, title: string, command?: string, initialInput?: string) => {
+    async (
+      projectId: string,
+      title: string,
+      command?: string,
+      initialInput?: string,
+      options?: LaunchOptions
+    ) => {
       const proj = projects.find((p) => p.id === projectId);
       if (!proj) return;
+
+      let cwd = proj.path;
+      let worktreePath: string | undefined;
+      let worktreeBranch: string | undefined;
+      let displayTitle = title;
+
+      if (options?.isolated) {
+        try {
+          const wt = await createGitWorktree(proj.path, options.taskName);
+          cwd = wt.path;
+          worktreePath = wt.path;
+          worktreeBranch = wt.branch;
+          displayTitle = `${title} · ${wt.name}`;
+        } catch (err) {
+          const toastId = `toast-${Date.now()}`;
+          setToasts((list) => [
+            ...list.slice(-3),
+            {
+              id: toastId,
+              projectId: proj.id,
+              sessionId: "",
+              title: "독립 작업 공간 생성 실패",
+              body: String(err),
+              kind: "blocked",
+            },
+          ]);
+          setTimeout(() => {
+            setToasts((list) => list.filter((t) => t.id !== toastId));
+          }, 5000);
+          return;
+        }
+      }
 
       const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const next: TerminalSession = {
         id,
         projectId: proj.id,
-        title,
-        cwd: proj.path,
+        title: displayTitle,
+        cwd,
         command,
         initialInput,
+        worktreePath,
+        worktreeBranch,
         status: "idle",
-        statusMessage: null,
+        statusMessage: worktreeBranch ? `🌿 ${worktreeBranch}` : null,
       };
       setSessions((prev) => [...prev, next]);
       setActiveProjectId(proj.id);
@@ -714,11 +761,79 @@ export default function App() {
                       {STATUS_BADGE[s.status].label}
                     </span>
                     <span className="text-zinc-500 font-mono truncate">
-                      {s.command ?? "shell"}
+                      {s.worktreeBranch ? `🌿 ${s.worktreeBranch}` : s.command ?? "shell"}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {s.worktreePath && s.worktreeBranch && activeProject && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const wtPath = s.worktreePath!;
+                            const wtBranch = s.worktreeBranch!;
+                            void mergeGitWorktree(activeProject.path, wtPath, wtBranch)
+                              .then(async (msg) => {
+                                closeSession(s.id);
+                                await removeGitWorktree(activeProject.path, wtPath, wtBranch);
+                                setGitRefreshTick((n) => n + 1);
+                                const toastId = `toast-${Date.now()}`;
+                                setToasts((list) => [
+                                  ...list.slice(-3),
+                                  {
+                                    id: toastId,
+                                    projectId: activeProject.id,
+                                    sessionId: "",
+                                    title: "독립 작업 병합 완료",
+                                    body: `${msg} (메인 브랜치에 반영되고 작업 공간이 정리되었습니다.)`,
+                                    kind: "done",
+                                  },
+                                ]);
+                                setTimeout(() => {
+                                  setToasts((list) => list.filter((t) => t.id !== toastId));
+                                }, 5000);
+                              })
+                              .catch((err) => {
+                                const toastId = `toast-${Date.now()}`;
+                                setToasts((list) => [
+                                  ...list.slice(-3),
+                                  {
+                                    id: toastId,
+                                    projectId: activeProject.id,
+                                    sessionId: s.id,
+                                    title: "병합 실패",
+                                    body: String(err),
+                                    kind: "blocked",
+                                  },
+                                ]);
+                                setTimeout(() => {
+                                  setToasts((list) => list.filter((t) => t.id !== toastId));
+                                }, 6000);
+                              });
+                          }}
+                          className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-medium transition"
+                          title="병합 전 자동 백업 후 메인 브랜치에 병합하고 작업 공간을 정리합니다"
+                        >
+                          병합하기
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const wtPath = s.worktreePath!;
+                            const wtBranch = s.worktreeBranch!;
+                            closeSession(s.id);
+                            void removeGitWorktree(activeProject.path, wtPath, wtBranch).then(
+                              () => setGitRefreshTick((n) => n + 1)
+                            );
+                          }}
+                          className="px-1.5 py-0.5 rounded border border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 text-[11px] transition"
+                          title="병합하지 않고 이 독립 작업 공간을 삭제합니다"
+                        >
+                          정리
+                        </button>
+                      </>
+                    )}
                     {isSecondary && activeProject && activeSessionId && (
                       <>
                         <button
@@ -832,6 +947,14 @@ export default function App() {
         {/* Right Safety Panel */}
         {rightOpen && (() => {
           const activeSession = activeProjectSessions.find((s) => s.id === activeSessionId) ?? null;
+          const inspectedProject =
+            activeProject && activeSession?.worktreePath
+              ? {
+                  ...activeProject,
+                  path: activeSession.worktreePath,
+                  branch: activeSession.worktreeBranch ?? activeProject.branch,
+                }
+              : activeProject;
           const installedClis = clis.filter((c) => c.installed);
           const reviewerCli =
             installedClis.find((c) => c.command !== activeSession?.command) ??
@@ -840,7 +963,7 @@ export default function App() {
 
           return (
             <GitSafetyPanel
-              project={activeProject}
+              project={inspectedProject}
               refreshTrigger={gitRefreshTick}
               hasActiveSession={Boolean(activeSessionId)}
               crossReviewTargetLabel={reviewerCli?.name ?? null}
@@ -924,9 +1047,9 @@ export default function App() {
         project={modalProject}
         clis={clis}
         onClose={() => setModalProjectId(null)}
-        onLaunch={(title, command, initialInput) => {
+        onLaunch={(title, command, initialInput, options) => {
           if (modalProject) {
-            launchSession(modalProject.id, title, command, initialInput);
+            void launchSession(modalProject.id, title, command, initialInput, options);
           }
         }}
         onLaunchPreset={(preset) => {
