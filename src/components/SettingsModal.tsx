@@ -56,7 +56,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
+        className="kitdeck-chrome w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
@@ -105,6 +105,44 @@ export function SettingsModal({
                         : "System"}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Terminal Background */}
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="font-medium text-zinc-200">
+                {isKo ? "터미널 배경" : "Terminal background"}
+              </div>
+              <div className="text-zinc-400">
+                {isKo
+                  ? "다크 배경이 Claude 로고에 최적화됩니다"
+                  : "Dark canvas matches Claude mascot best"}
+              </div>
+            </div>
+            <div className="flex rounded-md border border-zinc-700 overflow-hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, terminalTheme: "dark" })}
+                className={`px-2.5 py-1 transition ${
+                  settings.terminalTheme === "dark"
+                    ? "bg-blue-600 text-white font-medium"
+                    : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                {isKo ? "항상 다크" : "Always dark"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChange({ ...settings, terminalTheme: "match" })}
+                className={`px-2.5 py-1 transition ${
+                  settings.terminalTheme === "match"
+                    ? "bg-blue-600 text-white font-medium"
+                    : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                {isKo ? "테마 따라가기" : "Match theme"}
+              </button>
             </div>
           </div>
 

@@ -65,6 +65,25 @@ interface InAppToast {
 }
 
 const NOTIFY_STORAGE_KEY = "kitdeck.notifications.v1";
+const LEFT_WIDTH_KEY = "kitdeck.panel.leftWidth.v1";
+const RIGHT_WIDTH_KEY = "kitdeck.panel.rightWidth.v1";
+const DEFAULT_LEFT_WIDTH = 256;
+const DEFAULT_RIGHT_WIDTH = 360;
+const MIN_LEFT_WIDTH = 190;
+const MAX_LEFT_WIDTH = 460;
+const MIN_RIGHT_WIDTH = 260;
+const MAX_RIGHT_WIDTH = 680;
+
+function loadPanelWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+    if (Number.isFinite(parsed)) return Math.min(max, Math.max(min, parsed));
+  } catch {
+    // Ignore storage errors
+  }
+  return fallback;
+}
 
 export default function App() {
   const [clis, setClis] = useState<DetectedCli[]>([]);
@@ -89,7 +108,14 @@ export default function App() {
 
   const [splitOpen, setSplitOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
-  const [rightTab, setRightTab] = useState<"git" | "explorer" | "preview">("git");
+  const [rightTab, setRightTab] = useState<"explorer" | "git" | "preview">("explorer");
+  const [leftWidth, setLeftWidth] = useState<number>(() =>
+    loadPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH)
+  );
+  const [rightWidth, setRightWidth] = useState<number>(() =>
+    loadPanelWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH)
+  );
+  const [resizingSide, setResizingSide] = useState<"left" | "right" | null>(null);
   const [previewUrlByProject, setPreviewUrlByProject] = useState<Record<string, string>>({});
   const [changedCount, setChangedCount] = useState(0);
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
@@ -100,6 +126,53 @@ export default function App() {
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => loadCustomPresets());
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LEFT_WIDTH_KEY, String(leftWidth));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [leftWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RIGHT_WIDTH_KEY, String(rightWidth));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [rightWidth]);
+
+  useEffect(() => {
+    if (!resizingSide) return;
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const handleMove = (e: MouseEvent) => {
+      if (resizingSide === "left") {
+        const next = Math.min(MAX_LEFT_WIDTH, Math.max(MIN_LEFT_WIDTH, e.clientX));
+        setLeftWidth(next);
+      } else {
+        const next = Math.min(
+          MAX_RIGHT_WIDTH,
+          Math.max(MIN_RIGHT_WIDTH, window.innerWidth - e.clientX)
+        );
+        setRightWidth(next);
+      }
+    };
+    const handleUp = () => setResizingSide(null);
+
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+    };
+  }, [resizingSide]);
 
   const fontSize = settings.fontSize;
   const setFontSize = useCallback((updater: (prev: number) => number) => {
@@ -880,6 +953,8 @@ export default function App() {
   ]);
 
   const resolvedTheme = resolveTheme(settings.theme);
+  const terminalThemeMode: "dark" | "light" =
+    settings.terminalTheme === "match" ? resolvedTheme : "dark";
   const terminalFontCss = resolveTerminalFontCss(settings.fontFamily);
 
   return (
@@ -1062,29 +1137,6 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              if (rightOpen && rightTab === "preview") {
-                setRightOpen(false);
-              } else {
-                setRightTab("preview");
-                setRightOpen(true);
-              }
-            }}
-            className={`px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
-              rightOpen && rightTab === "preview"
-                ? "border-emerald-500 text-emerald-300 bg-emerald-950/30"
-                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
-            }`}
-            title={
-              settings.language === "ko"
-                ? "앱 내 localhost 미니 프리뷰 열기/닫기"
-                : "Toggle in-app localhost preview"
-            }
-          >
-            <span>{t(settings.language, "preview")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
               if (rightOpen && rightTab === "git") {
                 setRightOpen(false);
               } else {
@@ -1107,6 +1159,29 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => {
+              if (rightOpen && rightTab === "preview") {
+                setRightOpen(false);
+              } else {
+                setRightTab("preview");
+                setRightOpen(true);
+              }
+            }}
+            className={`px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
+              rightOpen && rightTab === "preview"
+                ? "border-emerald-500 text-emerald-300 bg-emerald-950/30"
+                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
+            }`}
+            title={
+              settings.language === "ko"
+                ? "앱 내 localhost 미니 프리뷰 열기/닫기"
+                : "Toggle in-app localhost preview"
+            }
+          >
+            <span>{t(settings.language, "preview")}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setPaletteOpen(true)}
             className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 text-xs font-mono transition"
             title={`Command Palette (${modSymbol}K)`}
@@ -1125,10 +1200,14 @@ export default function App() {
       </header>
 
       {/* 3-Panel Body */}
-      <div className="flex-1 flex min-h-0">
+      <div className="flex-1 flex min-h-0 relative">
+        {/* Transparent drag shield so iframes/xterm don't capture mouse events while resizing */}
+        {resizingSide && <div className="fixed inset-0 z-40 cursor-col-resize" />}
+
         {/* Left Sidebar: 2-level Projects → Sessions */}
         <ProjectSidebar
           lang={settings.language}
+          width={leftWidth}
           projects={projects}
           activeProjectId={activeProjectId}
           sessions={sessions}
@@ -1172,11 +1251,29 @@ export default function App() {
           }}
         />
 
+        {/* Left Resize Handle (double-click to reset) */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          onMouseDown={() => setResizingSide("left")}
+          onDoubleClick={() => setLeftWidth(DEFAULT_LEFT_WIDTH)}
+          title={
+            settings.language === "ko"
+              ? "드래그하여 좌측 패널 너비 조절 (더블클릭 시 초기화)"
+              : "Drag to resize left panel (double-click to reset)"
+          }
+          className={`w-1 shrink-0 cursor-col-resize transition-colors ${
+            resizingSide === "left"
+              ? "bg-blue-500"
+              : "bg-transparent hover:bg-blue-500/60"
+          }`}
+        />
+
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <main className="flex-1 flex min-w-0 min-h-0 relative">
           {!activeWorkspaceId ? (
-            <div className="flex-1 flex items-center justify-center p-6">
+            <div className="kitdeck-chrome flex-1 flex items-center justify-center p-6 bg-zinc-950 text-zinc-100">
               <div className="max-w-md w-full space-y-5">
                 <div className="text-center space-y-2">
                   <h1 className="text-base font-semibold text-zinc-100">
@@ -1259,7 +1356,7 @@ export default function App() {
               </div>
             </div>
           ) : activeProjectSessions.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center p-6 text-center">
+            <div className="kitdeck-chrome flex-1 flex items-center justify-center p-6 text-center bg-zinc-950 text-zinc-100">
               <div className="max-w-sm space-y-3">
                 <h2 className="text-sm font-semibold text-zinc-100">
                   {isQuickChat ? `💬 ${t(settings.language, "quickChat")}` : activeProject?.name}
@@ -1483,7 +1580,7 @@ export default function App() {
                   reattached={s.reattached}
                   fontSize={fontSize}
                   fontFamily={terminalFontCss}
-                  themeMode={resolvedTheme}
+                  themeMode={terminalThemeMode}
                   visible={isVisible}
                   layoutKey={`${splitOpen}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
@@ -1495,7 +1592,7 @@ export default function App() {
 
           {/* Helpful right split placeholder when split is enabled with only 1 session */}
           {splitOpen && activeProject && activeProjectSessions.length === 1 && (
-            <div className="order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-zinc-800 bg-zinc-950">
+            <div className="kitdeck-chrome order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-zinc-800 bg-zinc-950 text-zinc-100">
               <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
                 <span className="text-zinc-400">{t(settings.language, "secondaryPane")}</span>
                 <button
@@ -1611,60 +1708,77 @@ export default function App() {
             null;
 
           return (
-            <aside
-              className={`kitdeck-chrome text-zinc-100 ${
-                rightTab === "preview" ? "w-[420px]" : rightTab === "explorer" ? "w-96" : "w-80"
-              } shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0`}
-            >
-              {/* Top Mode Switcher */}
-              <div className="h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-1 text-xs">
-                <div className="flex items-center gap-1 min-w-0">
+            <>
+              {/* Right Resize Handle (double-click to reset) */}
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                onMouseDown={() => setResizingSide("right")}
+                onDoubleClick={() => setRightWidth(DEFAULT_RIGHT_WIDTH)}
+                title={
+                  settings.language === "ko"
+                    ? "드래그하여 우측 패널 너비 조절 (더블클릭 시 초기화)"
+                    : "Drag to resize right panel (double-click to reset)"
+                }
+                className={`w-1 shrink-0 cursor-col-resize transition-colors ${
+                  resizingSide === "right"
+                    ? "bg-blue-500"
+                    : "bg-transparent hover:bg-blue-500/60"
+                }`}
+              />
+              <aside
+                style={{ width: rightWidth }}
+                className="kitdeck-chrome text-zinc-100 shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0"
+              >
+                {/* Top Mode Switcher: Explorer -> Changes -> Preview */}
+                <div className="h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-1 text-xs">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setRightTab("explorer")}
+                      className={`px-2 py-1 rounded transition truncate ${
+                        rightTab === "explorer"
+                          ? "bg-zinc-800 text-zinc-100 font-semibold"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {t(settings.language, "explorer")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRightTab("git")}
+                      className={`px-2 py-1 rounded transition truncate ${
+                        rightTab === "git"
+                          ? "bg-zinc-800 text-zinc-100 font-semibold"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {t(settings.language, "changesAndCheckpoints")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRightTab("preview")}
+                      className={`px-2 py-1 rounded flex items-center gap-1.5 transition truncate ${
+                        rightTab === "preview"
+                          ? "bg-zinc-800 text-zinc-100 font-semibold"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {activeProjectUrl && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                      )}
+                      <span>{t(settings.language, "preview")}</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setRightTab("git")}
-                    className={`px-2 py-1 rounded transition truncate ${
-                      rightTab === "git"
-                        ? "bg-zinc-800 text-zinc-100 font-semibold"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
+                    onClick={() => setRightOpen(false)}
+                    className="px-1.5 py-0.5 rounded text-zinc-500 hover:text-zinc-200 shrink-0"
+                    title={settings.language === "ko" ? "오른쪽 패널 닫기" : "Close panel"}
                   >
-                    {t(settings.language, "changesAndCheckpoints")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRightTab("explorer")}
-                    className={`px-2 py-1 rounded transition truncate ${
-                      rightTab === "explorer"
-                        ? "bg-zinc-800 text-zinc-100 font-semibold"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {t(settings.language, "explorer")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRightTab("preview")}
-                    className={`px-2 py-1 rounded flex items-center gap-1.5 transition truncate ${
-                      rightTab === "preview"
-                        ? "bg-zinc-800 text-zinc-100 font-semibold"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {activeProjectUrl && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                    )}
-                    <span>{t(settings.language, "preview")}</span>
+                    ✕
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setRightOpen(false)}
-                  className="px-1.5 py-0.5 rounded text-zinc-500 hover:text-zinc-200 shrink-0"
-                  title={settings.language === "ko" ? "오른쪽 패널 닫기" : "Close panel"}
-                >
-                  ✕
-                </button>
-              </div>
 
               {rightTab === "preview" ? (
                 <LocalPreviewPanel
@@ -1785,6 +1899,7 @@ export default function App() {
                 />
               )}
             </aside>
+            </>
           );
         })()}
       </div>
@@ -1854,7 +1969,7 @@ export default function App() {
                 }));
                 dismissToast(toast.id);
               }}
-              className={`pointer-events-auto cursor-pointer p-3 rounded-lg bg-zinc-900 border shadow-xl flex items-start justify-between gap-2 transition hover:border-blue-500 ${
+              className={`kitdeck-chrome pointer-events-auto cursor-pointer p-3 rounded-lg bg-zinc-900 border shadow-xl flex items-start justify-between gap-2 transition hover:border-blue-500 ${
                 toast.kind === "blocked" ? "border-amber-500/70" : "border-emerald-500/70"
               }`}
             >

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import type { UiLanguage } from "../lib/settings";
@@ -36,7 +37,27 @@ export function ProjectExplorerPanel({
 
   const [preview, setPreview] = useState<FilePreview | null>(null);
   const [highlightLine, setHighlightLine] = useState<number | null>(null);
+  const [copiedPath, setCopiedPath] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const highlightRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPreview(null);
+        setHighlightLine(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview]);
+
+  useEffect(() => {
+    if (preview && highlightLine && highlightRef.current) {
+      highlightRef.current.scrollIntoView({ block: "center" });
+    }
+  }, [preview, highlightLine]);
 
   const projectPath = project?.path ?? null;
 
@@ -228,12 +249,8 @@ export function ProjectExplorerPanel({
         </div>
       )}
 
-      {/* Main list area (Tree or Search Results) */}
-      <div
-        className={`${
-          preview ? "max-h-[45%] border-b border-zinc-800" : "flex-1"
-        } flex flex-col min-h-0`}
-      >
+      {/* Main list area (Tree or Search Results) — always full height since preview opens as modal */}
+      <div className="flex-1 flex flex-col min-h-0">
         {mode === "tree" ? (
           <div className="flex-1 overflow-y-auto py-1">{renderTree("", 0)}</div>
         ) : (
@@ -305,71 +322,111 @@ export function ProjectExplorerPanel({
         )}
       </div>
 
-      {/* Read-only File Preview */}
-      {preview && (
-        <div className="flex-1 flex flex-col min-h-0 bg-zinc-950">
-          <div className="px-2.5 py-1.5 border-b border-zinc-800 bg-zinc-900/90 flex items-center justify-between gap-1.5 shrink-0">
-            <span className="font-mono text-[11px] text-zinc-200 truncate" title={preview.rel_path}>
-              {preview.rel_path}
-              {highlightLine ? `:${highlightLine}` : ""}
-            </span>
-            <div className="flex items-center gap-1 shrink-0">
-              {hasActiveSession && onSendToAgent && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSendToAgent(
-                      highlightLine
-                        ? isKo
-                          ? `${preview.rel_path}:${highlightLine} 부분을 확인해줘.`
-                          : `Please check ${preview.rel_path}:${highlightLine}.`
-                        : isKo
-                          ? `${preview.rel_path} 파일을 확인해줘.`
-                          : `Please inspect ${preview.rel_path}.`
-                    )
-                  }
-                  className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-[10px] font-medium text-white transition"
-                >
-                  {t(lang, "sendToAgent")}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setPreview(null);
-                  setHighlightLine(null);
-                }}
-                className="px-1 text-zinc-400 hover:text-zinc-100"
-                title={t(lang, "closePreview")}
-              >
-                ✕
-              </button>
-            </div>
-          </div>
-          <div className="flex-1 overflow-auto p-2 font-mono text-[11px] leading-relaxed">
-            {preview.content.split("\n").map((line, i) => {
-              const ln = i + 1;
-              const isHit = highlightLine === ln;
-              return (
-                <div
-                  key={ln}
-                  className={`flex gap-2 whitespace-pre ${
-                    isHit ? "bg-amber-500/20 text-amber-200" : "text-zinc-300"
-                  }`}
-                >
-                  <span className="w-8 text-right text-zinc-600 select-none shrink-0">{ln}</span>
-                  <span>{line || " "}</span>
+      {/* Read-only File Viewer Modal (portaled to body so filter on aside doesn't trap fixed positioning) */}
+      {preview &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6"
+            onClick={() => {
+              setPreview(null);
+              setHighlightLine(null);
+            }}
+          >
+            <div
+              className="kitdeck-chrome w-full max-w-4xl h-[82vh] rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-2.5 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0 flex items-center gap-2">
+                  <span
+                    className="font-mono text-xs font-semibold text-zinc-100 truncate"
+                    title={preview.rel_path}
+                  >
+                    {preview.rel_path}
+                    {highlightLine ? `:${highlightLine}` : ""}
+                  </span>
+                  <span className="text-[11px] text-zinc-400 shrink-0">
+                    ({preview.total_lines} {isKo ? "줄" : "lines"})
+                  </span>
                 </div>
-              );
-            })}
-            {preview.truncated && (
-              <div className="mt-2 pt-2 border-t border-zinc-800 text-[10px] text-zinc-500">
-                {t(lang, "truncatedNotice")} ({preview.total_lines} lines)
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(
+                        highlightLine ? `${preview.rel_path}:${highlightLine}` : preview.rel_path
+                      );
+                      setCopiedPath(true);
+                      setTimeout(() => setCopiedPath(false), 1500);
+                    }}
+                    className="px-2 py-1 rounded border border-zinc-700 hover:border-zinc-500 text-[11px] text-zinc-300 transition"
+                  >
+                    {copiedPath ? (isKo ? "복사됨" : "Copied") : isKo ? "경로 복사" : "Copy path"}
+                  </button>
+                  {hasActiveSession && onSendToAgent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSendToAgent(
+                          highlightLine
+                            ? isKo
+                              ? `${preview.rel_path}:${highlightLine} 부분을 확인해줘.`
+                              : `Please check ${preview.rel_path}:${highlightLine}.`
+                            : isKo
+                              ? `${preview.rel_path} 파일을 확인해줘.`
+                              : `Please inspect ${preview.rel_path}.`
+                        );
+                        setPreview(null);
+                        setHighlightLine(null);
+                      }}
+                      className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-[11px] font-medium text-white transition"
+                    >
+                      {t(lang, "sendToAgent")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreview(null);
+                      setHighlightLine(null);
+                    }}
+                    className="px-2 py-1 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
+                    title={t(lang, "closePreview")}
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
-            )}
-          </div>
-        </div>
-      )}
+              <div className="flex-1 overflow-auto p-3 bg-zinc-950 font-mono text-xs leading-relaxed">
+                {preview.content.split("\n").map((line, i) => {
+                  const ln = i + 1;
+                  const isHit = highlightLine === ln;
+                  return (
+                    <div
+                      key={ln}
+                      ref={isHit ? highlightRef : undefined}
+                      className={`flex gap-3 whitespace-pre px-1 rounded ${
+                        isHit ? "bg-amber-500/20 text-amber-200" : "text-zinc-200"
+                      }`}
+                    >
+                      <span className="w-10 text-right text-zinc-500 select-none shrink-0">
+                        {ln}
+                      </span>
+                      <span>{line || " "}</span>
+                    </div>
+                  );
+                })}
+                {preview.truncated && (
+                  <div className="mt-3 pt-2 border-t border-zinc-800 text-[11px] text-zinc-400">
+                    {t(lang, "truncatedNotice")} ({preview.total_lines} lines)
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

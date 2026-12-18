@@ -7,6 +7,7 @@ import type { DetectedCli } from "../lib/tauri";
 
 export interface ProjectSidebarProps {
   lang?: UiLanguage;
+  width?: number;
   projects: Project[];
   activeProjectId: string | null;
   sessions: TerminalSession[];
@@ -26,6 +27,7 @@ export interface ProjectSidebarProps {
 
 export function ProjectSidebar({
   lang = "ko",
+  width = 256,
   projects,
   activeProjectId,
   sessions,
@@ -141,7 +143,10 @@ export function ProjectSidebar({
   };
 
   return (
-    <aside className="kitdeck-chrome text-zinc-100 w-64 shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col justify-between min-h-0">
+    <aside
+      style={{ width }}
+      className="kitdeck-chrome text-zinc-100 shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col justify-between min-h-0"
+    >
       <div className="p-3 space-y-3 overflow-y-auto flex-1 min-h-0">
         {/* Global Attention Banner across all projects */}
         {blockedSessions.length > 0 && (

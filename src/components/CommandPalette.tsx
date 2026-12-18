@@ -66,7 +66,7 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
+        className="kitdeck-chrome w-full max-w-lg rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center gap-2">

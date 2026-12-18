@@ -85,7 +85,7 @@ export function NewSessionModal({
       onClick={finishClose}
     >
       <div
-        className="w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 shadow-2xl overflow-hidden"
+        className="kitdeck-chrome w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">

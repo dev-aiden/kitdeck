@@ -47,6 +47,29 @@ const DARK_XTERM_THEME = {
   brightBlack: "#71717a",
 };
 
+const LIGHT_XTERM_THEME = {
+  background: "#ffffff",
+  foreground: "#18181b",
+  cursor: "#2563eb",
+  selectionBackground: "#2563eb33",
+  black: "#18181b",
+  red: "#dc2626",
+  green: "#15803d",
+  yellow: "#a16207",
+  blue: "#1d4ed8",
+  magenta: "#7e22ce",
+  cyan: "#0e7490",
+  white: "#e4e4e7",
+  brightBlack: "#71717a",
+  brightRed: "#ef4444",
+  brightGreen: "#16a34a",
+  brightYellow: "#ca8a04",
+  brightBlue: "#2563eb",
+  brightMagenta: "#9333ea",
+  brightCyan: "#0891b2",
+  brightWhite: "#fafafa",
+};
+
 const DEFAULT_FONT_FAMILY =
   'Menlo, "SFMono-Regular", ui-monospace, "JetBrains Mono", "Cascadia Code", "D2Coding", Consolas, monospace';
 
@@ -62,6 +85,7 @@ export function TerminalPane({
   reattached = false,
   fontSize = 13,
   fontFamily = DEFAULT_FONT_FAMILY,
+  themeMode = "dark",
   visible = true,
   layoutKey,
   onStatusChange,
@@ -99,7 +123,7 @@ export function TerminalPane({
       cursorBlink: true,
       scrollback: 5000,
       convertEol: false,
-      theme: DARK_XTERM_THEME,
+      theme: themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME,
     });
 
     const fitAddon = new FitAddon();
@@ -369,6 +393,13 @@ export function TerminalPane({
     }
   }, [fontSize, fontFamily, sessionId]);
 
+  // Update terminal theme live without restarting the PTY session
+  useEffect(() => {
+    if (!termRef.current) return;
+    termRef.current.options.theme =
+      themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
+  }, [themeMode]);
+
   // Refit & focus when pane becomes visible or split/panel layout changes
   useEffect(() => {
     if (!visible || !termRef.current || !fitRef.current) return;
@@ -395,9 +426,13 @@ export function TerminalPane({
   };
 
   return (
-    <div className="relative flex-1 min-h-0 min-w-0 flex flex-col bg-[#141417]">
+    <div
+      className={`relative flex-1 min-h-0 min-w-0 flex flex-col ${
+        themeMode === "light" ? "bg-white" : "bg-[#141417]"
+      }`}
+    >
       {searchOpen && (
-        <div className="absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
+        <div className="kitdeck-chrome absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
           <input
             ref={searchInputRef}
             type="text"
@@ -448,14 +483,16 @@ export function TerminalPane({
         </div>
       )}
 
+      {/* Keep padding on outer wrapper so FitAddon measures containerRef's exact inner height without clipping the bottom row */}
       <div
-        ref={containerRef}
-        className="flex-1 min-h-0 min-w-0 p-2 overflow-hidden"
+        className="flex-1 min-h-0 min-w-0 px-2.5 py-2 flex flex-col"
         onClick={() => termRef.current?.focus()}
-      />
+      >
+        <div ref={containerRef} className="flex-1 min-h-0 min-w-0 overflow-hidden" />
+      </div>
 
       {exitedCode !== undefined && (
-        <div className="shrink-0 px-3 py-1.5 border-t border-zinc-800 bg-zinc-900 text-xs text-zinc-400 flex items-center justify-between">
+        <div className="kitdeck-chrome shrink-0 px-3 py-1.5 border-t border-zinc-800 bg-zinc-900 text-xs text-zinc-400 flex items-center justify-between">
           <span>세션이 종료되었습니다{exitedCode !== null ? ` (코드 ${exitedCode})` : ""}.</span>
         </div>
       )}

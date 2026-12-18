@@ -1,4 +1,5 @@
 export type ThemeMode = "dark" | "light" | "system";
+export type TerminalThemeMode = "dark" | "match";
 export type UiLanguage = "ko" | "en";
 
 export const TERMINAL_FONT_PRESETS = [
@@ -44,6 +45,7 @@ export function resolveTerminalFontCss(id: TerminalFontId): string {
 
 export interface AppSettings {
   theme: ThemeMode;
+  terminalTheme: TerminalThemeMode;
   language: UiLanguage;
   fontSize: number;
   fontFamily: TerminalFontId;
@@ -54,6 +56,7 @@ const SETTINGS_KEY = "kitdeck.settings.v1";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
+  terminalTheme: "dark",
   language: "ko",
   fontSize: 13,
   fontFamily: "system",
@@ -73,6 +76,10 @@ export function loadSettings(): AppSettings {
         parsed?.theme === "light" || parsed?.theme === "dark" || parsed?.theme === "system"
           ? parsed.theme
           : DEFAULT_SETTINGS.theme,
+      terminalTheme:
+        parsed?.terminalTheme === "match" || parsed?.terminalTheme === "dark"
+          ? parsed.terminalTheme
+          : DEFAULT_SETTINGS.terminalTheme,
       language: parsed?.language === "en" ? "en" : "ko",
       fontSize:
         typeof parsed?.fontSize === "number" && parsed.fontSize >= 10 && parsed.fontSize <= 22
