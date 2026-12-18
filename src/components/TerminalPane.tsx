@@ -39,34 +39,12 @@ export interface TerminalPaneProps {
 }
 
 const DARK_XTERM_THEME = {
-  background: "#09090b",
+  background: "#141417",
   foreground: "#f4f4f5",
   cursor: "#60a5fa",
   selectionBackground: "#2563eb55",
-};
-
-const LIGHT_XTERM_THEME = {
-  background: "#ffffff",
-  foreground: "#18181b",
-  cursor: "#2563eb",
-  cursorAccent: "#ffffff",
-  selectionBackground: "#2563eb33",
-  black: "#18181b",
-  red: "#dc2626",
-  green: "#16a34a",
-  yellow: "#ca8a04",
-  blue: "#2563eb",
-  magenta: "#9333ea",
-  cyan: "#0891b2",
-  white: "#e4e4e7",
+  black: "#141417",
   brightBlack: "#71717a",
-  brightRed: "#ef4444",
-  brightGreen: "#22c55e",
-  brightYellow: "#eab308",
-  brightBlue: "#3b82f6",
-  brightMagenta: "#a855f7",
-  brightCyan: "#06b6d4",
-  brightWhite: "#fafafa",
 };
 
 const DEFAULT_FONT_FAMILY =
@@ -84,7 +62,6 @@ export function TerminalPane({
   reattached = false,
   fontSize = 13,
   fontFamily = DEFAULT_FONT_FAMILY,
-  themeMode = "dark",
   visible = true,
   layoutKey,
   onStatusChange,
@@ -117,12 +94,12 @@ export function TerminalPane({
       fontSize,
       fontWeight: "400",
       fontWeightBold: "600",
-      lineHeight: 1.15,
+      lineHeight: 1.0,
       customGlyphs: true,
       cursorBlink: true,
       scrollback: 5000,
       convertEol: false,
-      theme: themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME,
+      theme: DARK_XTERM_THEME,
     });
 
     const fitAddon = new FitAddon();
@@ -381,17 +358,16 @@ export function TerminalPane({
     };
   }, [sessionId, projectId, title, cwd, command, initialInput, worktreePath, worktreeBranch, reattached]);
 
-  // Update font size, font family, and theme live without restarting the PTY session
+  // Update font size and font family live without restarting the PTY session
   useEffect(() => {
     if (!termRef.current || !fitRef.current) return;
     termRef.current.options.fontSize = fontSize;
     termRef.current.options.fontFamily = fontFamily;
-    termRef.current.options.theme = themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
     fitRef.current.fit();
     if (isTauriRuntime()) {
       void resizeSession(sessionId, termRef.current.cols, termRef.current.rows);
     }
-  }, [fontSize, fontFamily, themeMode, sessionId]);
+  }, [fontSize, fontFamily, sessionId]);
 
   // Refit & focus when pane becomes visible or split/panel layout changes
   useEffect(() => {
@@ -419,11 +395,7 @@ export function TerminalPane({
   };
 
   return (
-    <div
-      className={`relative flex-1 min-h-0 min-w-0 flex flex-col ${
-        themeMode === "light" ? "bg-white" : "bg-zinc-950"
-      }`}
-    >
+    <div className="relative flex-1 min-h-0 min-w-0 flex flex-col bg-[#141417]">
       {searchOpen && (
         <div className="absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
           <input
