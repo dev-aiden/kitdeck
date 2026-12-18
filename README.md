@@ -2,18 +2,22 @@
 
 **A lightweight, friendly terminal workspace for running AI coding CLIs side by side — without opening an IDE.**
 
-Kitdeck is a free, open-source desktop app (macOS · Windows) built with **Tauri v2**, **Rust**, **React**, and **xterm.js**. It runs your existing AI coding CLIs (Claude Code, Codex CLI, and your shell) across multiple projects at once, tracks which agents are working, done, or waiting on you, and gives you a simple Git safety net (changed files, quick diff, and one-click checkpoints).
+Kitdeck is a free, open-source desktop app (**macOS · Windows**) built with **Tauri v2**, **Rust**, **React**, and **xterm.js**. It runs your existing AI coding CLIs (**Claude Code**, **Codex CLI**, and your shell) across multiple projects at once, keeps sessions alive in a local background daemon even when you close the window, and wraps everything with an approachable Git safety net and in-app `localhost` preview.
 
 Kitdeck never calls an AI API and never touches your CLI logins or tokens. It pairs naturally with **[Kitroom](https://github.com/dev-aiden/kitroom)** (configure agents, skills, rules, MCP, and permissions in Kitroom; run them every day in Kitdeck).
 
-## Features (v0.1)
+## Key Features (v0.4)
 
-- **Zero-friction launch** — auto-detects installed CLIs (`claude`, `codex`) using your macOS login-shell PATH or Windows `PATHEXT` and starts sessions with one click.
-- **Multi-project parallel workspace** — keep multiple company or personal projects open in a clean 2-level sidebar (Project → Sessions); background agents and dev servers stay alive while you switch projects.
-- **Live agent status & OS notifications** — tracks `working / blocked / done / idle` via `OSC 7501` with ANSI-stripped prompt heuristics, clickable in-app background toasts, and native OS notifications.
-- **2-pane split & one-click presets** — view an agent and a dev server (or Claude Code + Codex CLI) side by side, swap panes, or launch them together in one click.
-- **Git safety panel** — real-time changed files list (`+N -M`), inline diff preview, one-click non-destructive Git checkpoints (`refs/kitdeck/checkpoints/*` with automatic pre-restore backup), and `localhost:PORT` browser launch chip.
-- **Local only** — no account, no server, no telemetry. The only optional network request is checking GitHub Releases for new versions (can be turned off in Settings).
+- **Persistent local background daemon (`kitdeck --daemon`)** — close or restart Kitdeck anytime without interrupting running agents or dev servers; reattaches automatically with recent terminal output replay (64KB ring buffer) over a loopback-only, `0600` token-authenticated local socket.
+- **Zero-friction multi-project workspace** — auto-detects installed CLIs (`claude`, `codex`) via macOS login-shell `PATH` or Windows `PATHEXT`, manages multiple projects in a 2-level sidebar (Project → Sessions), and opens dedicated dual-monitor windows per project.
+- **In-app `localhost` mini preview** — preview detected dev servers (`localhost:PORT` / `127.0.0.1:PORT`) right beside your agent with mobile/desktop viewport toggle and refresh controls (strictly loopback-only CSP).
+- **Command Palette (`⌘K` / `Ctrl+K`) & global shortcuts** — switch projects/sessions, launch new tasks (`⌘N`), toggle 2-pane split (`⌘\`), open mini preview (`⌘⇧P`), or save Git checkpoints from the keyboard.
+- **Git safety panel + Diff feedback & cross-review** — real-time changed files (`+N -M`), inline diff preview, click any diff line to send feedback directly to the active agent, one-click cross-review with another CLI, and non-destructive Git checkpoints (`refs/kitdeck/checkpoints/*` with automatic pre-restore backup).
+- **Isolated Git Worktree + `.env` auto-copy** — spin up isolated parallel branches for each agent with automatic root `.env*` copying (so dev servers start immediately) and one-click merge/cleanup.
+- **1-click Quick Prompts & per-project custom presets** — send common instructions (run tests, fix build, summarize changes, draft commit message) in one click, or save favorite per-project 1/2-pane launch combos.
+- **Local `gh` CLI PR helpers** — create a PR or pull PR review comments straight into your active agent using your existing logged-in `gh` CLI (never reads GitHub tokens).
+- **Live agent status, done-file badges & OS notifications** — tracks `working / blocked / done / idle` via `OSC 7501` + prompt heuristics, shows changed-file count badges when an agent finishes, and sends clickable in-app toasts & native OS notifications.
+- **Bilingual UI (한국어 / English) & Dark/Light/System themes** — switchable live in Settings.
 
 ## Install
 
@@ -25,15 +29,15 @@ Download the latest installer for your OS from **[Releases](https://github.com/d
 | macOS (Intel) | `Kitdeck_<version>_x64.dmg` |
 | Windows 10/11 (x64) | `Kitdeck_<version>_x64-setup.exe` / `.msi` |
 
-> **Unsigned beta notice:** Early v0.1 builds are not code-signed yet.
-> - **macOS**: If Gatekeeper says the app "is damaged", run `xattr -cr "/Applications/Kitdeck.app"` once in Terminal.
+> **Unsigned beta notice:** Early beta builds are not code-signed yet.
+> - **macOS**: If Gatekeeper says the app cannot be verified or is damaged, run `xattr -cr "/Applications/Kitdeck.app"` once in Terminal.
 > - **Windows**: In SmartScreen, click **More info → Run anyway**.
 
 ## Privacy & Security
 
-- No AI API calls and no API key field.
-- CLI logins, tokens, and auth files are never read, copied, or sent.
-- Strict WebView Content Security Policy (CSP) enabled.
+- **Local only**: no account, no cloud relay, no telemetry. The only optional network request is checking GitHub Releases for new versions (can be disabled in Settings).
+- **No AI API calls**: Kitdeck never asks for API keys and never reads, copies, or transmits your CLI credentials or tokens.
+- **Strict WebView CSP**: external frames and remote scripts are blocked; `frame-src` is strictly limited to `localhost` / `127.0.0.1` for the local preview panel.
 - See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## Development
@@ -54,7 +58,7 @@ Run Rust unit & integration tests:
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-See the full product spec in **[docs/ko/spec.md](docs/ko/spec.md)**.
+See the Korean product spec in **[docs/ko/spec.md](docs/ko/spec.md)**.
 
 ## License
 

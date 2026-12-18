@@ -1,8 +1,11 @@
+import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import { STATUS_BADGE, type TerminalSession } from "../lib/sessions";
+import type { UiLanguage } from "../lib/settings";
 import type { DetectedCli } from "../lib/tauri";
 
 export interface ProjectSidebarProps {
+  lang?: UiLanguage;
   projects: Project[];
   activeProjectId: string | null;
   sessions: TerminalSession[];
@@ -20,6 +23,7 @@ export interface ProjectSidebarProps {
 }
 
 export function ProjectSidebar({
+  lang = "ko",
   projects,
   activeProjectId,
   sessions,
@@ -53,7 +57,9 @@ export function ProjectSidebar({
             <div className="space-y-0.5 min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                <span>확인 기다리는 에이전트 {blockedSessions.length}개</span>
+                <span>
+                  {t(lang, "waitingAgents")} ({blockedSessions.length})
+                </span>
               </div>
               <p className="text-xs text-zinc-300 truncate">
                 {blockedSessions[0].title}
@@ -67,14 +73,14 @@ export function ProjectSidebar({
         {/* Projects Header */}
         <div className="flex items-center justify-between px-1">
           <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-            프로젝트 ({projects.length})
+            {t(lang, "projects")} ({projects.length})
           </span>
           <button
             type="button"
             onClick={onAddProject}
             className="text-xs text-blue-400 hover:underline"
           >
-            + 폴더 추가
+            {t(lang, "addFolder")}
           </button>
         </div>
 
@@ -82,14 +88,14 @@ export function ProjectSidebar({
         {projects.length === 0 ? (
           <div className="rounded-lg border border-dashed border-zinc-800 p-3 space-y-2 text-center">
             <p className="text-xs text-zinc-400 leading-relaxed">
-              등록된 프로젝트가 없습니다. 폴더를 추가해 AI 코딩 CLI를 바로 시작해 보세요.
+              {t(lang, "noProjectsHint")}
             </p>
             <button
               type="button"
               onClick={onAddProject}
               className="w-full py-1.5 px-2.5 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
             >
-              + 첫 프로젝트 폴더 추가
+              {t(lang, "addFirstFolder")}
             </button>
           </div>
         ) : (
@@ -210,9 +216,16 @@ export function ProjectSidebar({
                                 </button>
                               </div>
                             </div>
-                            {s.statusMessage && (
-                              <div className="text-xs text-zinc-400 truncate mt-1 pl-4">
-                                {s.statusMessage}
+                            {(s.statusMessage || (s.changedFilesCount ?? 0) > 0) && (
+                              <div className="flex items-center justify-between gap-1.5 mt-1 pl-4">
+                                <div className="text-xs text-zinc-400 truncate">
+                                  {s.statusMessage ?? ""}
+                                </div>
+                                {(s.changedFilesCount ?? 0) > 0 && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 font-mono shrink-0">
+                                    Δ {s.changedFilesCount}개 변경
+                                  </span>
+                                )}
                               </div>
                             )}
                           </div>
@@ -224,7 +237,7 @@ export function ProjectSidebar({
                         onClick={() => onOpenNewSession(proj.id)}
                         className="w-full text-left px-2.5 py-1.5 rounded-lg border border-dashed border-zinc-800 hover:border-blue-500 text-xs text-zinc-400 hover:text-zinc-100 transition"
                       >
-                        + 새 작업 시작
+                        {t(lang, "startNewTask")}
                       </button>
                     </div>
                   )}
@@ -238,7 +251,7 @@ export function ProjectSidebar({
       {/* Footer: Detected CLIs + Kitroom Integration */}
       <div className="p-3 border-t border-zinc-800 space-y-2.5 shrink-0">
         <div className="space-y-1.5">
-          <div className="text-xs text-zinc-500">감지된 도구</div>
+          <div className="text-xs text-zinc-500">{t(lang, "detectedTools")}</div>
           <div className="flex flex-wrap gap-1.5">
             {clis.map((cli) => (
               <span
@@ -261,7 +274,7 @@ export function ProjectSidebar({
           className="w-full py-1.5 px-2.5 rounded-md border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 text-xs text-zinc-300 hover:text-zinc-100 flex items-center justify-between transition"
           title="자매 앱 Kitroom에서 에이전트·스킬·MCP·권한 설정 열기"
         >
-          <span>⚙ Kitroom에서 설정 관리</span>
+          <span>{t(lang, "openKitroom")}</span>
           <span className="text-zinc-500">↗</span>
         </button>
       </div>

@@ -331,4 +331,38 @@ export async function openInKitroom(projectDir?: string): Promise<"opened" | "no
   return res === "opened" ? "opened" : "not_installed";
 }
 
+export interface GhPrInfo {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+}
+
+export interface GhPrStatus {
+  installed: boolean;
+  authenticated: boolean;
+  pr: GhPrInfo | null;
+}
+
+export async function getGhPrStatus(projectDir: string): Promise<GhPrStatus> {
+  if (!isTauriRuntime()) {
+    return { installed: false, authenticated: false, pr: null };
+  }
+  return invoke<GhPrStatus>("gh_pr_status", { projectDir });
+}
+
+export async function createGhPr(
+  projectDir: string,
+  title?: string,
+  body?: string
+): Promise<string> {
+  if (!isTauriRuntime()) return "https://github.com/example/repo/pull/1";
+  return invoke<string>("gh_create_pr", { projectDir, title, body });
+}
+
+export async function fetchGhPrComments(projectDir: string): Promise<string> {
+  if (!isTauriRuntime()) return "PR 리뷰 코멘트 (미리보기)";
+  return invoke<string>("gh_fetch_pr_comments", { projectDir });
+}
+
 

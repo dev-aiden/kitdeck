@@ -6,6 +6,7 @@ use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 mod cli;
 mod daemon;
 mod daemon_client;
+mod gh;
 mod git;
 mod osc;
 mod pty;
@@ -127,6 +128,9 @@ pub fn run() {
             git::git_create_worktree,
             git::git_merge_worktree,
             git::git_remove_worktree,
+            gh::gh_pr_status,
+            gh::gh_create_pr,
+            gh::gh_fetch_pr_comments,
             pty::get_default_cwd,
             daemon_client::list_sessions,
             daemon_client::spawn_session,

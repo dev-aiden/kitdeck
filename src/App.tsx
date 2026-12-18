@@ -20,6 +20,8 @@ import {
   saveProjects,
   type Project,
 } from "./lib/projects";
+import { t } from "./lib/i18n";
+import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
 import { STATUS_BADGE, type TerminalSession } from "./lib/sessions";
 import {
@@ -92,6 +94,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickPrompts, setQuickPrompts] = useState<QuickPrompt[]>(() => loadQuickPrompts());
+  const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => loadCustomPresets());
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
 
@@ -228,6 +231,10 @@ export default function App() {
   useEffect(() => {
     saveQuickPrompts(quickPrompts);
   }, [quickPrompts]);
+
+  useEffect(() => {
+    saveCustomPresets(customPresets);
+  }, [customPresets]);
 
   // Optional startup check for newer GitHub Releases
   useEffect(() => {
@@ -556,6 +563,20 @@ export default function App() {
         }
       }
 
+      if (target && target.status !== "done" && update.status === "done") {
+        const cwdToCheck = target.worktreePath ?? target.cwd;
+        void getGitStatus(cwdToCheck)
+          .then((summary) => {
+            if (!summary.is_repo) return;
+            setSessions((curr) =>
+              curr.map((s) =>
+                s.id === sessionId ? { ...s, changedFilesCount: summary.files.length } : s
+              )
+            );
+          })
+          .catch(() => {});
+      }
+
       return prev.map((s) =>
         s.id === sessionId
           ? { ...s, status: update.status, statusMessage: update.message }
@@ -881,7 +902,7 @@ export default function App() {
               onClick={() => setModalProjectId(activeProject.id)}
               className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
             >
-              + 새 작업
+              {t(settings.language, "newTask")}
             </button>
           )}
 
@@ -927,7 +948,7 @@ export default function App() {
                 : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
             }`}
           >
-            ◫ 2분할
+            {t(settings.language, "splitView")}
           </button>
           {activeProject && activeProject.isGitRepo && (
             <button
@@ -955,7 +976,7 @@ export default function App() {
               className="px-2.5 py-1 rounded-md border border-zinc-700 text-zinc-200 hover:border-blue-500 text-xs transition"
               title="현재 프로젝트 상태 체크포인트 저장"
             >
-              ⚑ 체크포인트
+              {t(settings.language, "checkpoint")}
             </button>
           )}
           <button
@@ -975,7 +996,7 @@ export default function App() {
             }`}
             title="앱 내 localhost 미니 프리뷰 열기/닫기"
           >
-            <span>🌐 미리보기</span>
+            <span>{t(settings.language, "preview")}</span>
           </button>
           <button
             type="button"
@@ -993,7 +1014,7 @@ export default function App() {
                 : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
             }`}
           >
-            <span>Δ 변경·체크포인트</span>
+            <span>{t(settings.language, "changesAndCheckpoints")}</span>
             {changedCount > 0 && (
               <span className="px-1.5 rounded-full bg-zinc-800 text-zinc-200 text-[11px] font-semibold">
                 {changedCount}
@@ -1023,6 +1044,7 @@ export default function App() {
       <div className="flex-1 flex min-h-0">
         {/* Left Sidebar: 2-level Projects → Sessions */}
         <ProjectSidebar
+          lang={settings.language}
           projects={projects}
           activeProjectId={activeProjectId}
           sessions={sessions}
@@ -1594,6 +1616,9 @@ export default function App() {
         open={modalProject !== null}
         project={modalProject}
         clis={clis}
+        customPresets={
+          modalProject ? customPresets.filter((cp) => cp.projectId === modalProject.id) : []
+        }
         onClose={() => setModalProjectId(null)}
         onLaunch={(title, command, initialInput, options) => {
           if (modalProject) {
@@ -1604,6 +1629,15 @@ export default function App() {
           if (modalProject) {
             launchPreset(modalProject.id, preset);
           }
+        }}
+        onAddCustomPreset={(preset) => {
+          setCustomPresets((prev) => [
+            ...prev,
+            { ...preset, id: `preset-${Date.now()}-${Math.random().toString(36).slice(2, 5)}` },
+          ]);
+        }}
+        onRemoveCustomPreset={(id) => {
+          setCustomPresets((prev) => prev.filter((cp) => cp.id !== id));
         }}
       />
 

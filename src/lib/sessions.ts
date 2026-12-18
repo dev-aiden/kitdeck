@@ -11,6 +11,7 @@ export interface TerminalSession {
   worktreePath?: string;
   worktreeBranch?: string;
   reattached?: boolean;
+  changedFilesCount?: number;
   status: AgentStatus;
   statusMessage: string | null;
 }

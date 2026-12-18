@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { CustomPreset } from "../lib/presets";
 import type { Project } from "../lib/projects";
 import type { DetectedCli } from "../lib/tauri";
 
@@ -17,6 +18,7 @@ export interface NewSessionModalProps {
   open: boolean;
   project: Project | null;
   clis: DetectedCli[];
+  customPresets?: CustomPreset[];
   onClose: () => void;
   onLaunch: (
     title: string,
@@ -25,20 +27,29 @@ export interface NewSessionModalProps {
     options?: LaunchOptions
   ) => void;
   onLaunchPreset: (preset: PresetLaunchSpec) => void;
+  onAddCustomPreset?: (preset: Omit<CustomPreset, "id">) => void;
+  onRemoveCustomPreset?: (id: string) => void;
 }
 
 export function NewSessionModal({
   open,
   project,
   clis,
+  customPresets = [],
   onClose,
   onLaunch,
   onLaunchPreset,
+  onAddCustomPreset,
+  onRemoveCustomPreset,
 }: NewSessionModalProps) {
   const [devCommand, setDevCommand] = useState("npm run dev");
   const [isolated, setIsolated] = useState(false);
   const [taskName, setTaskName] = useState("");
   const [copyEnv, setCopyEnv] = useState(true);
+  const [addingPreset, setAddingPreset] = useState(false);
+  const [presetName, setPresetName] = useState("");
+  const [presetPrimaryTool, setPresetPrimaryTool] = useState<"claude" | "codex" | "shell">("claude");
+  const [presetSecondaryCmd, setPresetSecondaryCmd] = useState("npm run dev");
 
   useEffect(() => {
     if (!open) return;
@@ -87,7 +98,7 @@ export function NewSessionModal({
           </button>
         </div>
 
-        <div className="p-4 space-y-4">
+        <div className="p-4 space-y-4 max-h-[80vh] overflow-y-auto">
           {/* Isolated Git Worktree Toggle */}
           {project.isGitRepo && (
             <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 space-y-2">
@@ -265,6 +276,138 @@ export function NewSessionModal({
                 <span className="text-xs text-zinc-400 shrink-0">→</span>
               </button>
             )}
+
+            {/* Per-Project Custom Presets */}
+            <div className="pt-2.5 border-t border-zinc-800/80 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+                  내 프로젝트 프리셋
+                </span>
+                {onAddCustomPreset && (
+                  <button
+                    type="button"
+                    onClick={() => setAddingPreset((v) => !v)}
+                    className="text-xs text-blue-400 hover:underline"
+                  >
+                    {addingPreset ? "취소" : "+ 프리셋 저장"}
+                  </button>
+                )}
+              </div>
+
+              {addingPreset && onAddCustomPreset && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmedName = presetName.trim();
+                    if (!trimmedName) return;
+                    const primary =
+                      presetPrimaryTool === "claude"
+                        ? { title: "Claude Code", command: claude?.command ?? "claude" }
+                        : presetPrimaryTool === "codex"
+                          ? { title: "Codex CLI", command: codex?.command ?? "codex" }
+                          : { title: "일반 셸" };
+                    const secCmd = presetSecondaryCmd.trim();
+                    onAddCustomPreset({
+                      projectId: project.id,
+                      name: trimmedName,
+                      primary,
+                      secondary: secCmd
+                        ? { title: "보조 명령", initialInput: `${secCmd}\r` }
+                        : undefined,
+                    });
+                    setPresetName("");
+                    setAddingPreset(false);
+                  }}
+                  className="rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 space-y-2 text-xs"
+                >
+                  <input
+                    type="text"
+                    value={presetName}
+                    onChange={(e) => setPresetName(e.target.value)}
+                    placeholder="프리셋 이름 (예: 백엔드 + 프론트)"
+                    className="w-full px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                  />
+                  <div className="flex items-center gap-2">
+                    <span className="text-zinc-400 shrink-0">왼쪽 도구</span>
+                    <select
+                      value={presetPrimaryTool}
+                      onChange={(e) =>
+                        setPresetPrimaryTool(e.target.value as "claude" | "codex" | "shell")
+                      }
+                      className="flex-1 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="claude">Claude Code</option>
+                      <option value="codex">Codex CLI</option>
+                      <option value="shell">일반 셸</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-zinc-400 shrink-0">오른쪽 명령</span>
+                    <input
+                      type="text"
+                      value={presetSecondaryCmd}
+                      onChange={(e) => setPresetSecondaryCmd(e.target.value)}
+                      placeholder="예: npm run dev (비우면 단일 실행)"
+                      className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 font-mono placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!presetName.trim()}
+                    className="w-full py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium"
+                  >
+                    이 프로젝트에 프리셋 저장
+                  </button>
+                </form>
+              )}
+
+              {customPresets.length > 0 && (
+                <div className="space-y-1.5">
+                  {customPresets.map((cp) => (
+                    <div
+                      key={cp.id}
+                      className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-zinc-100 truncate">★ {cp.name}</div>
+                        <div className="text-[11px] text-zinc-400 truncate">
+                          {cp.primary.title}
+                          {cp.secondary
+                            ? ` + ${cp.secondary.initialInput?.trim() || cp.secondary.title}`
+                            : ""}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (cp.secondary) {
+                              onLaunchPreset({ primary: cp.primary, secondary: cp.secondary });
+                            } else {
+                              onLaunch(cp.primary.title, cp.primary.command, cp.primary.initialInput);
+                            }
+                            finishClose();
+                          }}
+                          className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium transition"
+                        >
+                          실행
+                        </button>
+                        {onRemoveCustomPreset && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveCustomPreset(cp.id)}
+                            className="px-1.5 py-1 rounded text-zinc-500 hover:text-rose-400"
+                            title="프리셋 삭제"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>

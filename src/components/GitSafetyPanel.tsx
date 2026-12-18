@@ -2,13 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "../lib/projects";
 import { formatCrossReviewPrompt, formatDiffFeedbackPrompt } from "../lib/review";
 import {
+  createGhPr,
   createGitCheckpoint,
+  fetchGhPrComments,
+  getGhPrStatus,
   getGitFileDiff,
   getGitStatus,
   initGitRepo,
   listGitCheckpoints,
+  openExternalUrl,
   restoreGitCheckpoint,
   type ChangedFile,
+  type GhPrStatus,
   type GitCheckpoint,
 } from "../lib/tauri";
 
@@ -69,6 +74,8 @@ export function GitSafetyPanel({
   const [busy, setBusy] = useState<boolean>(false);
   const [confirmRestoreRef, setConfirmRestoreRef] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [ghStatus, setGhStatus] = useState<GhPrStatus | null>(null);
+  const [ghBusy, setGhBusy] = useState<boolean>(false);
 
   // Keep callback props in refs so re-renders of App never re-trigger polling effects.
   const onBranchRef = useRef(onBranchDetected);
@@ -80,7 +87,26 @@ export function GitSafetyPanel({
 
   const projectId = project?.id ?? null;
   const projectPath = project?.path ?? null;
+  const projectBranch = project?.branch ?? null;
   const projectName = project?.name ?? "";
+
+  useEffect(() => {
+    if (!projectPath || !isRepo) {
+      setGhStatus(null);
+      return;
+    }
+    let cancelled = false;
+    void getGhPrStatus(projectPath)
+      .then((st) => {
+        if (!cancelled) setGhStatus(st);
+      })
+      .catch(() => {
+        if (!cancelled) setGhStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectPath, projectBranch, isRepo]);
 
   const inFlightRef = useRef(false);
   const lastFilesSigRef = useRef("");
@@ -480,8 +506,62 @@ export function GitSafetyPanel({
             )}
           </div>
 
-          {/* Footer Quick Actions: Cross-review + Checkpoint */}
+          {/* Footer Quick Actions: GitHub PR + Cross-review + Checkpoint */}
           <div className="p-2.5 border-t border-zinc-800 bg-zinc-900 space-y-1.5">
+            {ghStatus?.installed && ghStatus.authenticated && projectPath && (
+              ghStatus.pr ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl(ghStatus.pr!.url)}
+                    className="px-2 py-1.5 rounded-md border border-zinc-700 bg-zinc-950 hover:border-emerald-500 text-xs text-emerald-300 font-mono shrink-0 transition"
+                    title={ghStatus.pr.title}
+                  >
+                    PR #{ghStatus.pr.number} ↗
+                  </button>
+                  {hasActiveSession && onSendFeedback && (
+                    <button
+                      type="button"
+                      disabled={ghBusy}
+                      onClick={() => {
+                        setGhBusy(true);
+                        setErrorMsg(null);
+                        void fetchGhPrComments(projectPath)
+                          .then((prompt) => {
+                            onSendFeedback(prompt);
+                          })
+                          .catch((err) => setErrorMsg(String(err)))
+                          .finally(() => setGhBusy(false));
+                      }}
+                      className="flex-1 py-1.5 px-2.5 rounded-md border border-zinc-700 bg-zinc-950 hover:border-blue-500 disabled:opacity-45 text-xs font-medium text-zinc-200 truncate transition"
+                      title="PR 리뷰 코멘트를 불러와 현재 활성 에이전트에게 바로 전달합니다"
+                    >
+                      {ghBusy ? "불러오는 중…" : "💬 PR 리뷰 → 에이전트"}
+                    </button>
+                  )}
+                </div>
+              ) : projectBranch && projectBranch !== "main" && projectBranch !== "master" ? (
+                <button
+                  type="button"
+                  disabled={ghBusy}
+                  onClick={() => {
+                    setGhBusy(true);
+                    setErrorMsg(null);
+                    void createGhPr(projectPath)
+                      .then((url) => {
+                        onNoticeRef.current?.("GitHub PR 생성됨", url || projectBranch);
+                        if (url) void openExternalUrl(url);
+                        return getGhPrStatus(projectPath).then(setGhStatus);
+                      })
+                      .catch((err) => setErrorMsg(String(err)))
+                      .finally(() => setGhBusy(false));
+                  }}
+                  className="w-full py-1.5 px-3 rounded-md border border-zinc-700 bg-zinc-950 hover:border-emerald-500 disabled:opacity-45 text-xs font-medium text-zinc-200 transition"
+                >
+                  {ghBusy ? "PR 생성 중…" : `🚀 ${projectBranch} 브랜치 PR 만들기 (gh)`}
+                </button>
+              ) : null
+            )}
             {files.length > 0 && crossReviewTargetLabel && onCrossReview && (
               <button
                 type="button"
