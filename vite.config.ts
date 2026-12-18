@@ -22,4 +22,15 @@ export default defineConfig({
       ignored: ["**/src-tauri/**"],
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/@xterm")) return "xterm";
+          if (id.includes("node_modules/react")) return "react-vendor";
+          return undefined;
+        },
+      },
+    },
+  },
 });

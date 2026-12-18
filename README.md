@@ -29,8 +29,15 @@ Download the latest installer for your OS from **[Releases](https://github.com/d
 | macOS (Intel) | `Kitdeck_<version>_x64.dmg` |
 | Windows 10/11 (x64) | `Kitdeck_<version>_x64-setup.exe` / `.msi` |
 
+### macOS Homebrew Cask (recommended)
+
+```sh
+brew tap dev-aiden/kitdeck https://github.com/dev-aiden/kitdeck.git
+brew install --cask --no-quarantine kitdeck
+```
+
 > **Unsigned beta notice:** Early beta builds are not code-signed yet.
-> - **macOS**: If Gatekeeper says the app cannot be verified or is damaged, run `xattr -cr "/Applications/Kitdeck.app"` once in Terminal.
+> - **macOS**: If you download the `.dmg` manually and Gatekeeper blocks it, run `xattr -cr "/Applications/Kitdeck.app"` once in Terminal (or install via Homebrew `--no-quarantine` above).
 > - **Windows**: In SmartScreen, click **More info → Run anyway**.
 
 ## Privacy & Security
@@ -47,7 +54,8 @@ Requires **Node.js 22+** and **Rust (stable)**.
 ```sh
 npm install
 npm run typecheck
-npm run build        # frontend typecheck + production bundle
+npm test             # frontend Vitest unit tests
+npm run build        # frontend typecheck + code-split production bundle
 npm run tauri:dev    # full desktop app in dev mode
 npm run tauri:build  # build OS installer locally
 ```

@@ -196,6 +196,15 @@ export async function removeGitWorktree(
   return invoke("git_remove_worktree", { projectDir, worktreePath, branchName });
 }
 
+export async function commitAndPushGit(
+  projectDir: string,
+  message: string,
+  push: boolean
+): Promise<string> {
+  if (!isTauriRuntime()) return push ? "커밋 및 푸시 완료 (preview)" : "커밋 완료 (preview)";
+  return invoke<string>("git_commit_and_push", { projectDir, message, push });
+}
+
 export interface SessionMeta {
   session_id: string;
   project_id: string;

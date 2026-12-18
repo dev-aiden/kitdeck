@@ -688,6 +688,67 @@ pub async fn git_remove_worktree(
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+fn git_commit_and_push_sync(
+    project_dir: String,
+    message: String,
+    push: bool,
+) -> Result<String, String> {
+    let dir = Path::new(&project_dir);
+    if !dir.is_dir() || !is_git_repo(dir) {
+        return Err("Git 저장소가 아닙니다.".to_string());
+    }
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("커밋 메시지를 입력해 주세요.".to_string());
+    }
+
+    let add_out = run_git(dir, &["add", "-A"])?;
+    if !add_out.status.success() {
+        return Err(String::from_utf8_lossy(&add_out.stderr).trim().to_string());
+    }
+
+    let commit_out = run_git(dir, &["commit", "-m", trimmed])?;
+    if !commit_out.status.success() {
+        let stderr = String::from_utf8_lossy(&commit_out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&commit_out.stdout).trim().to_string();
+        return Err(if !stderr.is_empty() { stderr } else { stdout });
+    }
+
+    let short_sha = run_git(dir, &["rev-parse", "--short", "HEAD"])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+
+    if push {
+        let push_out = run_git(dir, &["push"])?;
+        if !push_out.status.success() {
+            // Retry with -u origin HEAD for newly created branches without upstream.
+            let retry_out = run_git(dir, &["push", "-u", "origin", "HEAD"])?;
+            if !retry_out.status.success() {
+                let err = String::from_utf8_lossy(&retry_out.stderr).trim().to_string();
+                return Err(format!("커밋({short_sha})은 완료되었으나 푸시에 실패했습니다: {err}"));
+            }
+        }
+        return Ok(format!("커밋 및 푸시 완료 ({short_sha})"));
+    }
+
+    Ok(format!("커밋 완료 ({short_sha})"))
+}
+
+#[tauri::command]
+pub async fn git_commit_and_push(
+    project_dir: String,
+    message: String,
+    push: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_commit_and_push_sync(project_dir, message, push)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

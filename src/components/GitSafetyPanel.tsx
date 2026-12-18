@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "../lib/projects";
 import { formatCrossReviewPrompt, formatDiffFeedbackPrompt } from "../lib/review";
 import {
+  commitAndPushGit,
   createGhPr,
   createGitCheckpoint,
   fetchGhPrComments,
@@ -76,6 +77,8 @@ export function GitSafetyPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [ghStatus, setGhStatus] = useState<GhPrStatus | null>(null);
   const [ghBusy, setGhBusy] = useState<boolean>(false);
+  const [commitMsg, setCommitMsg] = useState<string>("");
+  const [commitBusy, setCommitBusy] = useState<boolean>(false);
 
   // Keep callback props in refs so re-renders of App never re-trigger polling effects.
   const onBranchRef = useRef(onBranchDetected);
@@ -506,8 +509,66 @@ export function GitSafetyPanel({
             )}
           </div>
 
-          {/* Footer Quick Actions: GitHub PR + Cross-review + Checkpoint */}
+          {/* Footer Quick Actions: Commit & Push + GitHub PR + Cross-review + Checkpoint */}
           <div className="p-2.5 border-t border-zinc-800 bg-zinc-900 space-y-1.5">
+            {files.length > 0 && projectPath && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const msg = commitMsg.trim();
+                  if (!msg || commitBusy) return;
+                  setCommitBusy(true);
+                  setErrorMsg(null);
+                  void commitAndPushGit(projectPath, msg, false)
+                    .then((res) => {
+                      setCommitMsg("");
+                      onNoticeRef.current?.("Git 커밋 완료", res);
+                      return refreshAll();
+                    })
+                    .catch((err) => setErrorMsg(String(err)))
+                    .finally(() => setCommitBusy(false));
+                }}
+                className="space-y-1.5 pb-1.5 border-b border-zinc-800/80"
+              >
+                <input
+                  type="text"
+                  value={commitMsg}
+                  onChange={(e) => setCommitMsg(e.target.value)}
+                  placeholder="커밋 메시지 입력…"
+                  className="w-full px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="submit"
+                    disabled={commitBusy || !commitMsg.trim()}
+                    className="py-1 px-2 rounded-md border border-zinc-700 bg-zinc-950 hover:border-blue-500 disabled:opacity-40 text-xs font-medium text-zinc-200 transition"
+                  >
+                    {commitBusy ? "처리 중…" : "커밋"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={commitBusy || !commitMsg.trim()}
+                    onClick={() => {
+                      const msg = commitMsg.trim();
+                      if (!msg || commitBusy) return;
+                      setCommitBusy(true);
+                      setErrorMsg(null);
+                      void commitAndPushGit(projectPath, msg, true)
+                        .then((res) => {
+                          setCommitMsg("");
+                          onNoticeRef.current?.("Git 커밋·푸시 완료", res);
+                          return refreshAll();
+                        })
+                        .catch((err) => setErrorMsg(String(err)))
+                        .finally(() => setCommitBusy(false));
+                    }}
+                    className="py-1 px-2 rounded-md bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-xs font-medium text-white transition"
+                  >
+                    {commitBusy ? "처리 중…" : "커밋 & 푸시"}
+                  </button>
+                </div>
+              </form>
+            )}
             {ghStatus?.installed && ghStatus.authenticated && projectPath && (
               ghStatus.pr ? (
                 <div className="flex items-center gap-1.5">

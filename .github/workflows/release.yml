@@ -42,9 +42,10 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
-      - name: Run frontend typecheck and Rust tests
+      - name: Run frontend typecheck, unit tests, and Rust tests
         run: |
           npm run typecheck
+          npm test
           cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build and upload Tauri release artifacts
@@ -57,7 +58,7 @@ jobs:
           releaseBody: |
             See [README.md](https://github.com/dev-aiden/kitdeck#install) for installation notes.
 
-            > Note: Early v0.1 builds are not code-signed yet. On macOS, run `xattr -cr "/Applications/Kitdeck.app"` once if Gatekeeper reports the app is damaged; on Windows choose **More info → Run anyway**.
+            > Note: Beta builds are not code-signed yet. On macOS, install with `brew install --cask --no-quarantine kitdeck` or run `xattr -cr "/Applications/Kitdeck.app"` once; on Windows choose **More info → Run anyway**.
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
