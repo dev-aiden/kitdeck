@@ -1,4 +1,4 @@
-use crate::osc::{parse_osc_7501, StatusUpdate};
+use crate::osc::{detect_heuristic_prompt, parse_osc_7501, StatusUpdate};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -176,6 +176,7 @@ pub fn spawn_session(
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         let mut pending = Vec::with_capacity(4096);
+        let mut saw_osc = false;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
@@ -185,14 +186,28 @@ pub fn spawn_session(
                     if chunk.is_empty() {
                         continue;
                     }
-                    for update in parse_osc_7501(&chunk) {
-                        let _ = app.emit(
-                            "pty-status",
-                            PtyStatusEvent {
-                                session_id: session_id.clone(),
-                                update,
-                            },
-                        );
+                    let osc_updates = parse_osc_7501(&chunk);
+                    if !osc_updates.is_empty() {
+                        saw_osc = true;
+                        for update in osc_updates {
+                            let _ = app.emit(
+                                "pty-status",
+                                PtyStatusEvent {
+                                    session_id: session_id.clone(),
+                                    update,
+                                },
+                            );
+                        }
+                    } else if !saw_osc {
+                        if let Some(update) = detect_heuristic_prompt(&chunk) {
+                            let _ = app.emit(
+                                "pty-status",
+                                PtyStatusEvent {
+                                    session_id: session_id.clone(),
+                                    update,
+                                },
+                            );
+                        }
                     }
                     let _ = app.emit(
                         "pty-output",

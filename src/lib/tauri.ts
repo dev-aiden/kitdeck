@@ -1,13 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import {
+  isPermissionGranted,
+  requestPermission,
+  sendNotification,
+} from "@tauri-apps/plugin-notification";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
+export type StatusSource = "osc" | "heuristic";
 
 export interface StatusUpdate {
   status: AgentStatus;
   message: string | null;
+  source?: StatusSource;
 }
 
 export interface DetectedCli {
@@ -136,3 +143,29 @@ export async function onPtyExit(handler: (payload: PtyExitPayload) => void): Pro
   if (!isTauriRuntime()) return () => {};
   return listen<PtyExitPayload>("pty-exit", (e) => handler(e.payload));
 }
+
+let notificationPermissionChecked = false;
+let notificationAllowed = false;
+
+export async function sendOsNotification(title: string, body: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  try {
+    if (!notificationPermissionChecked) {
+      notificationPermissionChecked = true;
+      let granted = await isPermissionGranted();
+      if (!granted) {
+        const perm = await requestPermission();
+        granted = perm === "granted";
+      }
+      notificationAllowed = granted;
+    }
+    if (notificationAllowed) {
+      sendNotification({ title, body });
+    }
+  } catch {
+    // Ignore OS notification errors on unsupported platforms
+  }
+}
+

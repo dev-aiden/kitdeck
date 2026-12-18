@@ -139,7 +139,45 @@ export function TerminalPane({
       return true;
     });
 
+    let disposed = false;
+    let oscSupported = false;
+    let heuristicState: "idle" | "working" | "blocked" = "idle";
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let unlistenOutput: (() => void) | null = null;
+    let unlistenStatus: (() => void) | null = null;
+    let unlistenExit: (() => void) | null = null;
+
+    const clearIdleTimer = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+
+    const scheduleIdleFallback = () => {
+      clearIdleTimer();
+      idleTimer = setTimeout(() => {
+        if (disposed || oscSupported || heuristicState !== "working") return;
+        heuristicState = "idle";
+        onStatusRef.current?.({
+          status: "done",
+          message: null,
+          source: "heuristic",
+        });
+      }, 3500);
+    };
+
     const dataDisposable = term.onData((data) => {
+      // When user answers a heuristic blocked prompt, clear blocked state back to working.
+      if (!oscSupported && heuristicState === "blocked" && (data.includes("\r") || data.length > 0)) {
+        heuristicState = "working";
+        onStatusRef.current?.({
+          status: "working",
+          message: null,
+          source: "heuristic",
+        });
+        scheduleIdleFallback();
+      }
       if (isTauriRuntime()) {
         void writeSession(sessionId, data);
       } else {
@@ -153,11 +191,6 @@ export function TerminalPane({
         }
       }
     });
-
-    let disposed = false;
-    let unlistenOutput: (() => void) | null = null;
-    let unlistenStatus: (() => void) | null = null;
-    let unlistenExit: (() => void) | null = null;
 
     const syncResize = () => {
       if (disposed || !container.offsetWidth || !container.offsetHeight) return;
@@ -190,19 +223,36 @@ export function TerminalPane({
       }
 
       unlistenOutput = await onPtyOutput((payload) => {
-        if (payload.session_id === sessionId) {
-          term.write(payload.data);
+        if (payload.session_id !== sessionId) return;
+        term.write(payload.data);
+        if (!oscSupported && payload.data.trim().length > 0 && heuristicState !== "blocked") {
+          if (heuristicState !== "working") {
+            heuristicState = "working";
+            onStatusRef.current?.({
+              status: "working",
+              message: null,
+              source: "heuristic",
+            });
+          }
+          scheduleIdleFallback();
         }
       });
 
       unlistenStatus = await onPtyStatus((payload) => {
-        if (payload.session_id === sessionId) {
-          onStatusRef.current?.(payload.update);
+        if (payload.session_id !== sessionId) return;
+        if (payload.update.source === "osc") {
+          oscSupported = true;
+          clearIdleTimer();
+        } else if (payload.update.status === "blocked") {
+          heuristicState = "blocked";
+          clearIdleTimer();
         }
+        onStatusRef.current?.(payload.update);
       });
 
       unlistenExit = await onPtyExit((payload) => {
         if (payload.session_id === sessionId) {
+          clearIdleTimer();
           setExitedCode(payload.code);
           term.writeln(
             `\r\n\x1b[90m[프로세스가 종료되었습니다${payload.code !== null ? ` (exit ${payload.code})` : ""}]\x1b[0m`
@@ -230,6 +280,7 @@ export function TerminalPane({
 
     return () => {
       disposed = true;
+      clearIdleTimer();
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       dataDisposable.dispose();

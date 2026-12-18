@@ -10,9 +10,17 @@ pub enum AgentStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StatusSource {
+    Osc,
+    Heuristic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StatusUpdate {
     pub status: AgentStatus,
     pub message: Option<String>,
+    pub source: StatusSource,
 }
 
 /// Extract OSC 7501 status updates from a PTY output chunk.
@@ -67,7 +75,90 @@ fn parse_payload(payload: &str) -> Option<StatusUpdate> {
         _ => return None,
     };
 
-    Some(StatusUpdate { status, message })
+    Some(StatusUpdate {
+        status,
+        message,
+        source: StatusSource::Osc,
+    })
+}
+
+/// Strip ANSI CSI (`\x1b[...`) and OSC (`\x1b]...`) escape sequences for plain-text inspection.
+pub fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    // CSI sequence ends with a byte in 0x40..=0x7E
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    // OSC sequence ends with BEL or ST (`\x1b\\`)
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+
+    out
+}
+
+/// Fallback heuristic for CLIs that do not emit OSC 7501.
+/// Detects common interactive approval / confirmation prompts in recent output.
+pub fn detect_heuristic_prompt(chunk: &str) -> Option<StatusUpdate> {
+    let plain = strip_ansi(chunk);
+    for raw_line in plain.lines().rev() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let is_approval = lower.contains("[y/n]")
+            || lower.contains("(y/n)")
+            || lower.contains("[yes/no]")
+            || lower.contains("do you want to proceed")
+            || lower.contains("allow once")
+            || lower.contains("approve ")
+            || lower.contains("confirm?")
+            || line.contains("허용할까요")
+            || line.contains("진행할까요");
+
+        if is_approval {
+            let summary = if line.chars().count() > 64 {
+                let truncated: String = line.chars().take(63).collect();
+                format!("{truncated}…")
+            } else {
+                line.to_string()
+            };
+            return Some(StatusUpdate {
+                status: AgentStatus::Blocked,
+                message: Some(summary),
+                source: StatusSource::Heuristic,
+            });
+        }
+        // Only inspect the last few non-empty lines to avoid stale matches in scrollback dumps.
+        break;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -84,10 +175,12 @@ mod tests {
                 StatusUpdate {
                     status: AgentStatus::Working,
                     message: None,
+                    source: StatusSource::Osc,
                 },
                 StatusUpdate {
                     status: AgentStatus::Blocked,
                     message: Some("Approve npm test".to_string()),
+                    source: StatusSource::Osc,
                 },
             ]
         );
@@ -97,5 +190,24 @@ mod tests {
     fn ignores_unknown_status() {
         let updates = parse_osc_7501("\x1b]7501;unknown_state\x07");
         assert!(updates.is_empty());
+    }
+
+    #[test]
+    fn strips_ansi_and_detects_approval_prompt() {
+        let input = "\x1b[33mRun command `npm test`? Do you want to proceed [y/N]\x1b[0m\r\n";
+        let detected = detect_heuristic_prompt(input).expect("should detect approval prompt");
+        assert_eq!(detected.status, AgentStatus::Blocked);
+        assert_eq!(detected.source, StatusSource::Heuristic);
+        assert!(detected
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("Do you want to proceed"));
+    }
+
+    #[test]
+    fn ignores_normal_output_in_heuristic() {
+        let input = "\x1b[32m✓ 12 tests passed in 0.4s\x1b[0m\n";
+        assert!(detect_heuristic_prompt(input).is_none());
     }
 }

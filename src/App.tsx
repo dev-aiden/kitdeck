@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { NewSessionModal } from "./components/NewSessionModal";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { TerminalPane } from "./components/TerminalPane";
@@ -16,9 +16,21 @@ import {
   detectClis,
   getGitStatus,
   pickProjectDirectory,
+  sendOsNotification,
   type DetectedCli,
   type StatusUpdate,
 } from "./lib/tauri";
+
+interface InAppToast {
+  id: string;
+  projectId: string;
+  sessionId: string;
+  title: string;
+  body: string;
+  kind: "blocked" | "done";
+}
+
+const NOTIFY_STORAGE_KEY = "kitdeck.notifications.v1";
 
 export default function App() {
   const [clis, setClis] = useState<DetectedCli[]>([]);
@@ -177,14 +189,87 @@ export default function App() {
     });
   }, []);
 
+  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(NOTIFY_STORAGE_KEY) !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const [toasts, setToasts] = useState<InAppToast[]>([]);
+
+  const visibleIdsRef = useRef<Set<string>>(new Set());
+  const projectsRef = useRef<Project[]>(projects);
+  const notifyEnabledRef = useRef<boolean>(notificationsEnabled);
+  projectsRef.current = projects;
+  notifyEnabledRef.current = notificationsEnabled;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(NOTIFY_STORAGE_KEY, String(notificationsEnabled));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [notificationsEnabled]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
   const handleStatusChange = useCallback((sessionId: string, update: StatusUpdate) => {
-    setSessions((prev) =>
-      prev.map((s) =>
+    setSessions((prev) => {
+      const target = prev.find((s) => s.id === sessionId);
+      if (
+        target &&
+        target.status !== update.status &&
+        (update.status === "blocked" || update.status === "done") &&
+        notifyEnabledRef.current
+      ) {
+        const isBackgroundSession = !visibleIdsRef.current.has(sessionId);
+        const isWindowUnfocused = typeof document !== "undefined" && !document.hasFocus();
+        const projName =
+          projectsRef.current.find((p) => p.id === target.projectId)?.name ?? "Kitdeck";
+
+        const title =
+          update.status === "blocked"
+            ? `${target.title} 확인 필요 (${projName})`
+            : `${target.title} 작업 완료 (${projName})`;
+        const body =
+          update.message ??
+          (update.status === "blocked"
+            ? "승인 또는 입력을 기다리고 있습니다."
+            : "작업이 마무리되었습니다.");
+
+        if (isWindowUnfocused || isBackgroundSession) {
+          void sendOsNotification(title, body);
+        }
+
+        if (!isWindowUnfocused && isBackgroundSession) {
+          const notifyKind: "blocked" | "done" = update.status;
+          const toastId = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          setToasts((list) => [
+            ...list.slice(-3),
+            {
+              id: toastId,
+              projectId: target.projectId,
+              sessionId: target.id,
+              title,
+              body,
+              kind: notifyKind,
+            },
+          ]);
+          setTimeout(() => {
+            setToasts((list) => list.filter((t) => t.id !== toastId));
+          }, 6000);
+        }
+      }
+
+      return prev.map((s) =>
         s.id === sessionId
           ? { ...s, status: update.status, statusMessage: update.message }
           : s
-      )
-    );
+      );
+    });
   }, []);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -213,6 +298,11 @@ export default function App() {
           return activeProjectSessions.find((s) => s.id !== activeSessionId)?.id ?? null;
         })()
       : null;
+
+  const nextVisible = new Set<string>();
+  if (activeSessionId) nextVisible.add(activeSessionId);
+  if (effectiveSecondaryId) nextVisible.add(effectiveSecondaryId);
+  visibleIdsRef.current = nextVisible;
 
   const modalProject = projects.find((p) => p.id === modalProjectId) ?? null;
 
@@ -270,6 +360,19 @@ export default function App() {
               A+
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setNotificationsEnabled((v) => !v)}
+            className={`px-2 py-1 rounded-md border text-xs transition ${
+              notificationsEnabled
+                ? "border-zinc-700 text-zinc-300 hover:border-zinc-500"
+                : "border-zinc-800 text-zinc-500 hover:text-zinc-300"
+            }`}
+            title={notificationsEnabled ? "OS 알림 켜짐 (클릭해 끄기)" : "OS 알림 꺼짐 (클릭해 켜기)"}
+          >
+            {notificationsEnabled ? "🔔" : "🔕"}
+          </button>
 
           <button
             type="button"
@@ -370,8 +473,13 @@ export default function App() {
               >
                 <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2 h-2 rounded-full ${STATUS_BADGE[s.status].dot}`} />
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
                     <span className="font-medium truncate">{s.title}</span>
+                    <span
+                      className={`text-[11px] px-1.5 py-0.5 rounded border shrink-0 ${STATUS_BADGE[s.status].badge}`}
+                    >
+                      {STATUS_BADGE[s.status].label}
+                    </span>
                     <span className="text-zinc-500 font-mono truncate">
                       {s.command ?? "shell"}
                     </span>
@@ -424,6 +532,43 @@ export default function App() {
           }
         }}
       />
+
+      {/* Clickable In-App Toasts for Background Agent Status Changes */}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-50 space-y-2 max-w-xs w-full pointer-events-none">
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              onClick={() => {
+                setActiveProjectId(toast.projectId);
+                setActiveSessionByProject((prev) => ({
+                  ...prev,
+                  [toast.projectId]: toast.sessionId,
+                }));
+                dismissToast(toast.id);
+              }}
+              className={`pointer-events-auto cursor-pointer p-3 rounded-lg bg-zinc-900 border shadow-xl flex items-start justify-between gap-2 transition hover:border-blue-500 ${
+                toast.kind === "blocked" ? "border-amber-500/70" : "border-emerald-500/70"
+              }`}
+            >
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-xs font-semibold text-zinc-100 truncate">{toast.title}</div>
+                <div className="text-xs text-zinc-400 truncate">{toast.body}</div>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dismissToast(toast.id);
+                }}
+                className="text-xs text-zinc-500 hover:text-zinc-200 shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
