@@ -374,4 +374,50 @@ export async function fetchGhPrComments(projectDir: string): Promise<string> {
   return invoke<string>("gh_fetch_pr_comments", { projectDir });
 }
 
+export interface FileEntry {
+  name: string;
+  rel_path: string;
+  is_dir: boolean;
+  size: number;
+}
+
+export interface FilePreview {
+  rel_path: string;
+  content: string;
+  truncated: boolean;
+  total_lines: number;
+}
+
+export interface SearchMatch {
+  rel_path: string;
+  line_number: number;
+  line_text: string;
+}
+
+export async function listProjectFiles(
+  projectDir: string,
+  relPath?: string
+): Promise<FileEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<FileEntry[]>("list_project_files", { projectDir, relPath: relPath ?? null });
+}
+
+export async function readProjectFile(
+  projectDir: string,
+  relPath: string
+): Promise<FilePreview> {
+  if (!isTauriRuntime()) {
+    return { rel_path: relPath, content: "", truncated: false, total_lines: 0 };
+  }
+  return invoke<FilePreview>("read_project_file", { projectDir, relPath });
+}
+
+export async function searchProjectText(
+  projectDir: string,
+  query: string
+): Promise<SearchMatch[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SearchMatch[]>("search_project_text", { projectDir, query });
+}
+
 

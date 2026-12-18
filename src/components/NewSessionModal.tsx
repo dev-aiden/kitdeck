@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CustomPreset } from "../lib/presets";
 import type { Project } from "../lib/projects";
+import type { UiLanguage } from "../lib/settings";
 import type { DetectedCli } from "../lib/tauri";
 
 export interface PresetLaunchSpec {
@@ -15,6 +16,7 @@ export interface LaunchOptions {
 }
 
 export interface NewSessionModalProps {
+  lang?: UiLanguage;
   open: boolean;
   project: Project | null;
   clis: DetectedCli[];
@@ -32,6 +34,7 @@ export interface NewSessionModalProps {
 }
 
 export function NewSessionModal({
+  lang = "ko",
   open,
   project,
   clis,
@@ -42,6 +45,7 @@ export function NewSessionModal({
   onAddCustomPreset,
   onRemoveCustomPreset,
 }: NewSessionModalProps) {
+  const isKo = lang === "ko";
   const [devCommand, setDevCommand] = useState("npm run dev");
   const [isolated, setIsolated] = useState(false);
   const [taskName, setTaskName] = useState("");
@@ -86,7 +90,9 @@ export function NewSessionModal({
       >
         <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-zinc-100">새 작업 시작</h2>
+            <h2 className="text-sm font-semibold text-zinc-100">
+              {isKo ? "새 작업 시작" : "Start New Task"}
+            </h2>
             <p className="text-xs text-zinc-400 font-mono truncate mt-0.5">{project.name}</p>
           </div>
           <button
@@ -105,10 +111,14 @@ export function NewSessionModal({
               <label className="flex items-start justify-between gap-2 cursor-pointer">
                 <div>
                   <div className="text-xs font-semibold text-zinc-100">
-                    🌿 독립 작업 공간으로 시작 (Git Worktree)
+                    {isKo
+                      ? "🌿 독립 작업 공간으로 시작 (Git Worktree)"
+                      : "🌿 Start in isolated workspace (Git Worktree)"}
                   </div>
                   <div className="text-xs text-zinc-400 mt-0.5">
-                    다른 에이전트와 파일이 충돌하지 않게 별도 브랜치에서 병렬 작업합니다.
+                    {isKo
+                      ? "다른 에이전트와 파일이 충돌하지 않게 별도 브랜치에서 병렬 작업합니다."
+                      : "Work on a separate branch in parallel without file conflicts."}
                   </div>
                 </div>
                 <input
@@ -124,7 +134,11 @@ export function NewSessionModal({
                     type="text"
                     value={taskName}
                     onChange={(e) => setTaskName(e.target.value)}
-                    placeholder="작업 이름 (예: login-ui, 비워두면 자동 생성)"
+                    placeholder={
+                      isKo
+                        ? "작업 이름 (예: login-ui, 비워두면 자동 생성)"
+                        : "Task name (e.g. login-ui, optional)"
+                    }
                     className="w-full px-2.5 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
                   />
                   <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
@@ -134,7 +148,11 @@ export function NewSessionModal({
                       onChange={(e) => setCopyEnv(e.target.checked)}
                       className="w-3.5 h-3.5 accent-blue-500 shrink-0"
                     />
-                    <span>프로젝트 루트의 .env 파일 자동 복사 (Dev 서버 바로 실행용)</span>
+                    <span>
+                      {isKo
+                        ? "프로젝트 루트의 .env 파일 자동 복사 (Dev 서버 바로 실행용)"
+                        : "Auto-copy root .env files (ready for dev server)"}
+                    </span>
                   </label>
                 </div>
               )}
@@ -144,7 +162,7 @@ export function NewSessionModal({
           {/* Single session launchers */}
           <div className="space-y-2">
             <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-              단일 작업
+              {isKo ? "단일 작업" : "Single Session"}
             </div>
 
             <button
@@ -159,11 +177,17 @@ export function NewSessionModal({
               <div>
                 <div className="text-xs font-semibold text-zinc-100">Claude Code</div>
                 <div className="text-xs text-zinc-400 mt-0.5">
-                  설계·구현·리팩토링 에이전트 시작
+                  {isKo ? "설계·구현·리팩토링 에이전트 시작" : "Launch design, coding & refactoring agent"}
                 </div>
               </div>
               <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 shrink-0">
-                {claude?.installed ? "추천" : "미설치"}
+                {claude?.installed
+                  ? isKo
+                    ? "추천"
+                    : "Recommended"
+                  : isKo
+                    ? "미설치"
+                    : "Not installed"}
               </span>
             </button>
 
@@ -179,26 +203,28 @@ export function NewSessionModal({
               <div>
                 <div className="text-xs font-semibold text-zinc-100">Codex CLI</div>
                 <div className="text-xs text-zinc-400 mt-0.5">
-                  병렬 테스트·코드 리뷰·보조 에이전트 시작
+                  {isKo ? "병렬 테스트·코드 리뷰·보조 에이전트 시작" : "Parallel testing, code review & companion agent"}
                 </div>
               </div>
               <span className="text-xs text-zinc-400 shrink-0">
-                {codex?.installed ? "→" : "미설치"}
+                {codex?.installed ? "→" : isKo ? "미설치" : "Not installed"}
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                onLaunch("일반 셸", undefined, undefined, launchOpts());
+                onLaunch(isKo ? "일반 셸" : "Shell", undefined, undefined, launchOpts());
                 finishClose();
               }}
               className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 transition flex items-center justify-between gap-2"
             >
               <div>
-                <div className="text-xs font-semibold text-zinc-100">일반 터미널 (Shell)</div>
+                <div className="text-xs font-semibold text-zinc-100">
+                  {isKo ? "일반 터미널 (Shell)" : "Terminal (Shell)"}
+                </div>
                 <div className="text-xs text-zinc-400 mt-0.5">
-                  Dev 서버 실행이나 직접 명령어 입력용
+                  {isKo ? "Dev 서버 실행이나 직접 명령어 입력용" : "Run dev servers or custom shell commands"}
                 </div>
               </div>
               <span className="text-xs text-zinc-400 shrink-0">→</span>
@@ -208,17 +234,19 @@ export function NewSessionModal({
           {/* One-click 2-pane split presets */}
           <div className="pt-3 border-t border-zinc-800 space-y-2.5">
             <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-              원클릭 2분할 프리셋
+              {isKo ? "원클릭 2분할 프리셋" : "One-Click Split Presets"}
             </div>
 
             <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-zinc-100">
-                    ⚡ 웹 개발 프리셋 (2분할)
+                    {isKo ? "⚡ 웹 개발 프리셋 (2분할)" : "⚡ Web Dev Preset (2-Pane)"}
                   </div>
                   <div className="text-xs text-zinc-400 mt-0.5">
-                    왼쪽 {claude?.installed ? "Claude Code" : "기본 셸"} + 오른쪽 Dev 서버 동시 실행
+                    {isKo
+                      ? `왼쪽 ${claude?.installed ? "Claude Code" : "기본 셸"} + 오른쪽 Dev 서버 동시 실행`
+                      : `Left ${claude?.installed ? "Claude Code" : "Shell"} + Right Dev Server`}
                   </div>
                 </div>
                 <button
@@ -228,9 +256,9 @@ export function NewSessionModal({
                     onLaunchPreset({
                       primary: claude?.installed
                         ? { title: "Claude Code", command: claude.command }
-                        : { title: "기본 셸" },
+                        : { title: isKo ? "기본 셸" : "Shell" },
                       secondary: {
-                        title: "Dev 서버",
+                        title: isKo ? "Dev 서버" : "Dev Server",
                         initialInput: trimmed ? `${trimmed}\r` : undefined,
                       },
                     });
@@ -238,16 +266,16 @@ export function NewSessionModal({
                   }}
                   className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0 transition"
                 >
-                  실행
+                  {isKo ? "실행" : "Launch"}
                 </button>
               </div>
               <label className="flex items-center gap-2 text-xs text-zinc-400">
-                <span className="shrink-0">서버 명령</span>
+                <span className="shrink-0">{isKo ? "서버 명령" : "Dev cmd"}</span>
                 <input
                   type="text"
                   value={devCommand}
                   onChange={(e) => setDevCommand(e.target.value)}
-                  placeholder="예: npm run dev (비워두면 셸만 열기)"
+                  placeholder={isKo ? "예: npm run dev (비워두면 셸만 열기)" : "e.g. npm run dev (optional)"}
                   className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 font-mono text-xs focus:outline-none focus:border-blue-500"
                 />
               </label>
@@ -267,10 +295,12 @@ export function NewSessionModal({
               >
                 <div>
                   <div className="text-xs font-semibold text-zinc-100">
-                    ⚡ 병렬 에이전트 프리셋 (2분할)
+                    {isKo ? "⚡ 병렬 에이전트 프리셋 (2분할)" : "⚡ Dual Agents Preset (2-Pane)"}
                   </div>
                   <div className="text-xs text-zinc-400 mt-0.5">
-                    Claude Code와 Codex CLI를 좌우로 나란히 실행
+                    {isKo
+                      ? "Claude Code와 Codex CLI를 좌우로 나란히 실행"
+                      : "Run Claude Code and Codex CLI side by side"}
                   </div>
                 </div>
                 <span className="text-xs text-zinc-400 shrink-0">→</span>
@@ -281,7 +311,7 @@ export function NewSessionModal({
             <div className="pt-2.5 border-t border-zinc-800/80 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-                  내 프로젝트 프리셋
+                  {isKo ? "내 프로젝트 프리셋" : "My Project Presets"}
                 </span>
                 {onAddCustomPreset && (
                   <button
@@ -289,7 +319,13 @@ export function NewSessionModal({
                     onClick={() => setAddingPreset((v) => !v)}
                     className="text-xs text-blue-400 hover:underline"
                   >
-                    {addingPreset ? "취소" : "+ 프리셋 저장"}
+                    {addingPreset
+                      ? isKo
+                        ? "취소"
+                        : "Cancel"
+                      : isKo
+                        ? "+ 프리셋 저장"
+                        : "+ Save Preset"}
                   </button>
                 )}
               </div>
@@ -305,14 +341,14 @@ export function NewSessionModal({
                         ? { title: "Claude Code", command: claude?.command ?? "claude" }
                         : presetPrimaryTool === "codex"
                           ? { title: "Codex CLI", command: codex?.command ?? "codex" }
-                          : { title: "일반 셸" };
+                          : { title: isKo ? "일반 셸" : "Shell" };
                     const secCmd = presetSecondaryCmd.trim();
                     onAddCustomPreset({
                       projectId: project.id,
                       name: trimmedName,
                       primary,
                       secondary: secCmd
-                        ? { title: "보조 명령", initialInput: `${secCmd}\r` }
+                        ? { title: isKo ? "보조 명령" : "Command", initialInput: `${secCmd}\r` }
                         : undefined,
                     });
                     setPresetName("");
@@ -324,11 +360,11 @@ export function NewSessionModal({
                     type="text"
                     value={presetName}
                     onChange={(e) => setPresetName(e.target.value)}
-                    placeholder="프리셋 이름 (예: 백엔드 + 프론트)"
+                    placeholder={isKo ? "프리셋 이름 (예: 백엔드 + 프론트)" : "Preset name (e.g. API + Web)"}
                     className="w-full px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
                   />
                   <div className="flex items-center gap-2">
-                    <span className="text-zinc-400 shrink-0">왼쪽 도구</span>
+                    <span className="text-zinc-400 shrink-0">{isKo ? "왼쪽 도구" : "Left"}</span>
                     <select
                       value={presetPrimaryTool}
                       onChange={(e) =>
@@ -338,16 +374,18 @@ export function NewSessionModal({
                     >
                       <option value="claude">Claude Code</option>
                       <option value="codex">Codex CLI</option>
-                      <option value="shell">일반 셸</option>
+                      <option value="shell">{isKo ? "일반 셸" : "Shell"}</option>
                     </select>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-zinc-400 shrink-0">오른쪽 명령</span>
+                    <span className="text-zinc-400 shrink-0">{isKo ? "오른쪽 명령" : "Right cmd"}</span>
                     <input
                       type="text"
                       value={presetSecondaryCmd}
                       onChange={(e) => setPresetSecondaryCmd(e.target.value)}
-                      placeholder="예: npm run dev (비우면 단일 실행)"
+                      placeholder={
+                        isKo ? "예: npm run dev (비우면 단일 실행)" : "e.g. npm run dev (empty = single)"
+                      }
                       className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 font-mono placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
                     />
                   </div>
@@ -356,7 +394,7 @@ export function NewSessionModal({
                     disabled={!presetName.trim()}
                     className="w-full py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium"
                   >
-                    이 프로젝트에 프리셋 저장
+                    {isKo ? "이 프로젝트에 프리셋 저장" : "Save Preset for Project"}
                   </button>
                 </form>
               )}
@@ -390,14 +428,14 @@ export function NewSessionModal({
                           }}
                           className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium transition"
                         >
-                          실행
+                          {isKo ? "실행" : "Run"}
                         </button>
                         {onRemoveCustomPreset && (
                           <button
                             type="button"
                             onClick={() => onRemoveCustomPreset(cp.id)}
                             className="px-1.5 py-1 rounded text-zinc-500 hover:text-rose-400"
-                            title="프리셋 삭제"
+                            title={isKo ? "프리셋 삭제" : "Delete preset"}
                           >
                             ✕
                           </button>

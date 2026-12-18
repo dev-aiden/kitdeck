@@ -1,0 +1,360 @@
+use crate::cli::{resolve_command, resolved_path};
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".kitdeck-worktrees",
+    ".cache",
+    ".idea",
+    ".vscode",
+];
+
+const MAX_READ_BYTES: usize = 128 * 1024;
+const MAX_READ_LINES: usize = 800;
+const MAX_SEARCH_MATCHES: usize = 100;
+const MAX_SEARCH_FILE_BYTES: u64 = 512 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub rel_path: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FilePreview {
+    pub rel_path: String,
+    pub content: String,
+    pub truncated: bool,
+    pub total_lines: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchMatch {
+    pub rel_path: String,
+    pub line_number: usize,
+    pub line_text: String,
+}
+
+fn is_ignored_dir(name: &str) -> bool {
+    IGNORED_DIRS.iter().any(|ignored| ignored == &name)
+}
+
+fn resolve_safe_path(project_dir: &str, rel_path: Option<&str>) -> Result<(PathBuf, PathBuf), String> {
+    let root = Path::new(project_dir);
+    if !root.is_dir() {
+        return Err("프로젝트 폴더를 찾을 수 없습니다.".to_string());
+    }
+    let canonical_root = fs::canonicalize(root).map_err(|e| format!("Invalid root: {e}"))?;
+    let rel = rel_path.unwrap_or("").trim().trim_start_matches(['/', '\\']);
+    if rel.is_empty() {
+        return Ok((canonical_root.clone(), canonical_root));
+    }
+    let joined = canonical_root.join(rel);
+    let canonical_target = fs::canonicalize(&joined).map_err(|_| "파일 또는 폴더를 찾을 수 없습니다.".to_string())?;
+    if !canonical_target.starts_with(&canonical_root) {
+        return Err("프로젝트 폴더 바깥의 경로에는 접근할 수 없습니다.".to_string());
+    }
+    Ok((canonical_root, canonical_target))
+}
+
+fn normalize_rel(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn list_project_files_sync(
+    project_dir: String,
+    rel_path: Option<String>,
+) -> Result<Vec<FileEntry>, String> {
+    let (root, target) = resolve_safe_path(&project_dir, rel_path.as_deref())?;
+    if !target.is_dir() {
+        return Err("폴더가 아닙니다.".to_string());
+    }
+
+    let mut entries = Vec::new();
+    let read_dir = fs::read_dir(&target).map_err(|e| format!("폴더 읽기 실패: {e}"))?;
+    for entry in read_dir.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = meta.is_dir();
+        if is_dir && is_ignored_dir(&name) {
+            continue;
+        }
+        let rel = normalize_rel(&root, &entry.path());
+        entries.push(FileEntry {
+            name,
+            rel_path: rel,
+            is_dir,
+            size: if is_dir { 0 } else { meta.len() },
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+
+    Ok(entries)
+}
+
+fn read_project_file_sync(project_dir: String, rel_path: String) -> Result<FilePreview, String> {
+    let (root, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
+    if !target.is_file() {
+        return Err("파일이 아닙니다.".to_string());
+    }
+    let bytes = fs::read(&target).map_err(|e| format!("파일 읽기 실패: {e}"))?;
+    let sample_len = bytes.len().min(4096);
+    if bytes[..sample_len].contains(&0) {
+        return Err("바이너리 파일은 미리보기할 수 없습니다.".to_string());
+    }
+
+    let mut truncated = bytes.len() > MAX_READ_BYTES;
+    let slice = if truncated {
+        &bytes[..MAX_READ_BYTES]
+    } else {
+        &bytes[..]
+    };
+    let text = String::from_utf8_lossy(slice);
+    let all_lines: Vec<&str> = text.lines().collect();
+    let total_lines = all_lines.len();
+    let content = if total_lines > MAX_READ_LINES {
+        truncated = true;
+        all_lines[..MAX_READ_LINES].join("\n")
+    } else {
+        text.into_owned()
+    };
+
+    Ok(FilePreview {
+        rel_path: normalize_rel(&root, &target),
+        content,
+        truncated,
+        total_lines,
+    })
+}
+
+fn try_rg_search(root: &Path, query: &str) -> Option<Vec<SearchMatch>> {
+    let bin = resolve_command("rg");
+    let mut cmd = Command::new(bin);
+    cmd.current_dir(root)
+        .env("PATH", resolved_path())
+        .args([
+            "--line-number",
+            "--no-heading",
+            "--color",
+            "never",
+            "--fixed-strings",
+            "--ignore-case",
+            "--max-count",
+            "20",
+            "--max-filesize",
+            "512K",
+        ]);
+    for dir in IGNORED_DIRS {
+        cmd.arg("--glob").arg(format!("!{dir}/**"));
+    }
+    cmd.arg("--").arg(query).arg(".");
+
+    let out = cmd.output().ok()?;
+    // rg exits 0 (matches), 1 (no matches), or 2 (error)
+    if !matches!(out.status.code(), Some(0) | Some(1)) {
+        return None;
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut results = Vec::new();
+    for line in stdout.lines() {
+        if results.len() >= MAX_SEARCH_MATCHES {
+            break;
+        }
+        let mut parts = line.splitn(3, ':');
+        let Some(raw_path) = parts.next() else {
+            continue;
+        };
+        let Some(raw_ln) = parts.next() else {
+            continue;
+        };
+        let Some(text) = parts.next() else {
+            continue;
+        };
+        let Ok(line_number) = raw_ln.parse::<usize>() else {
+            continue;
+        };
+        let rel_path = raw_path
+            .trim_start_matches("./")
+            .trim_start_matches(".\\")
+            .replace('\\', "/");
+        results.push(SearchMatch {
+            rel_path,
+            line_number,
+            line_text: text.trim().chars().take(180).collect(),
+        });
+    }
+    Some(results)
+}
+
+fn fallback_walk_search(
+    root: &Path,
+    dir: &Path,
+    query_lower: &str,
+    out: &mut Vec<SearchMatch>,
+) {
+    if out.len() >= MAX_SEARCH_MATCHES {
+        return;
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = read_dir.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        if out.len() >= MAX_SEARCH_MATCHES {
+            break;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if meta.is_dir() {
+            if !is_ignored_dir(&name) {
+                fallback_walk_search(root, &path, query_lower, out);
+            }
+            continue;
+        }
+        if !meta.is_file() || meta.len() > MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        if bytes[..bytes.len().min(2048)].contains(&0) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let rel_path = normalize_rel(root, &path);
+        let mut per_file = 0usize;
+        for (idx, line) in text.lines().enumerate() {
+            if line.to_lowercase().contains(query_lower) {
+                out.push(SearchMatch {
+                    rel_path: rel_path.clone(),
+                    line_number: idx + 1,
+                    line_text: line.trim().chars().take(180).collect(),
+                });
+                per_file += 1;
+                if out.len() >= MAX_SEARCH_MATCHES || per_file >= 20 {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn search_project_text_sync(
+    project_dir: String,
+    query: String,
+) -> Result<Vec<SearchMatch>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (root, _) = resolve_safe_path(&project_dir, None)?;
+    if let Some(rg_matches) = try_rg_search(&root, trimmed) {
+        return Ok(rg_matches);
+    }
+    let mut matches = Vec::new();
+    fallback_walk_search(&root, &root, &trimmed.to_lowercase(), &mut matches);
+    Ok(matches)
+}
+
+#[tauri::command]
+pub async fn list_project_files(
+    project_dir: String,
+    rel_path: Option<String>,
+) -> Result<Vec<FileEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_project_files_sync(project_dir, rel_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn read_project_file(
+    project_dir: String,
+    rel_path: String,
+) -> Result<FilePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || read_project_file_sync(project_dir, rel_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn search_project_text(
+    project_dir: String,
+    query: String,
+) -> Result<Vec<SearchMatch>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_project_text_sync(project_dir, query))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn lists_reads_searches_and_blocks_path_traversal() {
+        let root = std::env::temp_dir().join(format!(
+            "kitdeck-files-test-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        fs::write(root.join("src/hello.ts"), "export const greet = 'Kitdeck';\n").unwrap();
+        fs::write(root.join("node_modules/pkg/index.js"), "Kitdeck ignored\n").unwrap();
+
+        let root_str = root.to_string_lossy().into_owned();
+
+        let entries = list_project_files_sync(root_str.clone(), None).expect("list");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "src");
+        assert!(entries[0].is_dir);
+
+        let preview = read_project_file_sync(root_str.clone(), "src/hello.ts".into()).expect("read");
+        assert!(preview.content.contains("Kitdeck"));
+        assert!(!preview.truncated);
+
+        // Path traversal must be blocked
+        let traversal = read_project_file_sync(root_str.clone(), "../etc/passwd".into());
+        assert!(traversal.is_err());
+
+        let matches = search_project_text_sync(root_str, "kitdeck".into()).expect("search");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].rel_path, "src/hello.ts");
+        assert_eq!(matches[0].line_number, 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

@@ -18,7 +18,10 @@ import {
   type GitCheckpoint,
 } from "../lib/tauri";
 
+import type { UiLanguage } from "../lib/settings";
+
 export interface GitSafetyPanelProps {
+  lang?: UiLanguage;
   project: Project | null;
   refreshTrigger: number;
   hasActiveSession?: boolean;
@@ -32,16 +35,16 @@ export interface GitSafetyPanelProps {
 
 const MAX_DIFF_LINES = 400;
 
-function formatRelativeTime(unixSeconds: number): string {
+function formatRelativeTime(unixSeconds: number, isKo: boolean): string {
   if (!unixSeconds) return "";
   const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
-  if (diffSec < 60) return "방금 전";
+  if (diffSec < 60) return isKo ? "방금 전" : "just now";
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}분 전`;
+  if (mins < 60) return isKo ? `${mins}분 전` : `${mins}m ago`;
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}시간 전`;
+  if (hours < 24) return isKo ? `${hours}시간 전` : `${hours}h ago`;
   const days = Math.floor(hours / 24);
-  return `${days}일 전`;
+  return isKo ? `${days}일 전` : `${days}d ago`;
 }
 
 function filesSignature(list: ChangedFile[]): string {
@@ -49,6 +52,7 @@ function filesSignature(list: ChangedFile[]): string {
 }
 
 export function GitSafetyPanel({
+  lang = "ko",
   project,
   refreshTrigger,
   hasActiveSession = false,
@@ -59,6 +63,7 @@ export function GitSafetyPanel({
   onChangedCount,
   onNotice,
 }: GitSafetyPanelProps) {
+  const isKo = lang === "ko";
   const [tab, setTab] = useState<"changes" | "checkpoints">("changes");
   const [isRepo, setIsRepo] = useState<boolean>(true);
   const [files, setFiles] = useState<ChangedFile[]>([]);
@@ -249,7 +254,9 @@ export function GitSafetyPanel({
     return (
       <div className="flex-1 p-4 flex items-center justify-center text-center">
         <p className="text-xs text-zinc-500 leading-relaxed">
-          프로젝트를 선택하면 실시간 변경 파일, 간단 Diff, Git 체크포인트가 여기에 표시됩니다.
+          {isKo
+            ? "프로젝트를 선택하면 실시간 변경 파일, 간단 Diff, Git 체크포인트가 여기에 표시됩니다."
+            : "Select a project to inspect live changed files, inline diffs, and Git checkpoints."}
         </p>
       </div>
     );
@@ -273,7 +280,7 @@ export function GitSafetyPanel({
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            변경 파일 ({files.length})
+            {isKo ? `변경 파일 (${files.length})` : `Changes (${files.length})`}
           </button>
           <button
             type="button"
@@ -284,14 +291,14 @@ export function GitSafetyPanel({
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            체크포인트 ({checkpoints.length})
+            {isKo ? `체크포인트 (${checkpoints.length})` : `Checkpoints (${checkpoints.length})`}
           </button>
         </div>
         <button
           type="button"
           onClick={() => void refreshAll()}
           className="px-1.5 py-0.5 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
-          title="새로고침"
+          title={isKo ? "새로고침" : "Refresh"}
         >
           ↻
         </button>
@@ -305,10 +312,13 @@ export function GitSafetyPanel({
 
       {!isRepo ? (
         <div className="flex-1 p-4 flex flex-col items-center justify-center text-center space-y-3">
-          <div className="text-xs font-semibold text-zinc-200">Git 저장소가 아닙니다</div>
+          <div className="text-xs font-semibold text-zinc-200">
+            {isKo ? "Git 저장소가 아닙니다" : "Not a Git repository"}
+          </div>
           <p className="text-xs text-zinc-400 leading-relaxed">
-            Git을 초기화하면 AI가 바꾼 파일을 바로 비교하고, 원클릭 체크포인트로 안전하게 되돌릴 수
-            있습니다.
+            {isKo
+              ? "Git을 초기화하면 AI가 바꾼 파일을 바로 비교하고, 원클릭 체크포인트로 안전하게 되돌릴 수 있습니다."
+              : "Initialize Git to compare AI edits live and roll back safely with one-click checkpoints."}
           </p>
           <button
             type="button"
@@ -316,7 +326,7 @@ export function GitSafetyPanel({
             onClick={() => void handleInitGit()}
             className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white transition"
           >
-            Git 시작하기 (git init)
+            {isKo ? "Git 시작하기 (git init)" : "Initialize Git (git init)"}
           </button>
         </div>
       ) : tab === "changes" ? (
@@ -325,7 +335,7 @@ export function GitSafetyPanel({
           <div className="p-2 border-b border-zinc-800 max-h-48 overflow-y-auto space-y-1">
             {files.length === 0 ? (
               <div className="py-4 text-center text-xs text-zinc-500">
-                변경된 파일이 없습니다.
+                {isKo ? "변경된 파일이 없습니다." : "No changed files."}
               </div>
             ) : (
               files.map((f) => {
@@ -368,7 +378,7 @@ export function GitSafetyPanel({
           <div className="flex-1 flex flex-col min-h-0">
             <div className="px-3 py-1.5 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
               <span className="font-mono text-zinc-300 truncate">
-                {selectedPath ?? "파일을 선택하세요"}
+                {selectedPath ?? (isKo ? "파일을 선택하세요" : "Select a file")}
               </span>
               {selectedPath && hasActiveSession && onSendFeedback ? (
                 <button
@@ -378,9 +388,13 @@ export function GitSafetyPanel({
                     setFeedbackOpen((v) => !v);
                   }}
                   className="text-[11px] text-blue-400 hover:underline shrink-0"
-                  title="현재 파일에 대한 수정 피드백을 활성 에이전트에게 전송"
+                  title={
+                    isKo
+                      ? "현재 파일에 대한 수정 피드백을 활성 에이전트에게 전송"
+                      : "Send feedback on this file to active agent"
+                  }
                 >
-                  💬 피드백
+                  {isKo ? "💬 피드백" : "💬 Feedback"}
                 </button>
               ) : (
                 <span className="text-zinc-500 shrink-0">Diff</span>
@@ -388,9 +402,11 @@ export function GitSafetyPanel({
             </div>
             <div className="flex-1 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed bg-zinc-950 space-y-0.5">
               {diffLoading ? (
-                <div className="text-zinc-500">불러오는 중…</div>
+                <div className="text-zinc-500">{isKo ? "불러오는 중…" : "Loading…"}</div>
               ) : visibleDiffLines.length === 0 ? (
-                <div className="text-zinc-500">표시할 변경 내용이 없습니다.</div>
+                <div className="text-zinc-500">
+                  {isKo ? "표시할 변경 내용이 없습니다." : "No diff to display."}
+                </div>
               ) : (
                 <>
                   {visibleDiffLines.map((line, i) => {
@@ -495,14 +511,18 @@ export function GitSafetyPanel({
                     autoFocus
                     value={feedbackText}
                     onChange={(e) => setFeedbackText(e.target.value)}
-                    placeholder="에이전트에게 수정 요청 입력… (Enter)"
+                    placeholder={
+                      isKo
+                        ? "에이전트에게 수정 요청 입력… (Enter)"
+                        : "Request a change from the agent… (Enter)"
+                    }
                     className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
                   />
                   <button
                     type="submit"
                     className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0"
                   >
-                    전송
+                    {isKo ? "전송" : "Send"}
                   </button>
                 </div>
               </form>
@@ -522,7 +542,7 @@ export function GitSafetyPanel({
                   void commitAndPushGit(projectPath, msg, false)
                     .then((res) => {
                       setCommitMsg("");
-                      onNoticeRef.current?.("Git 커밋 완료", res);
+                      onNoticeRef.current?.(isKo ? "Git 커밋 완료" : "Git Commit Done", res);
                       return refreshAll();
                     })
                     .catch((err) => setErrorMsg(String(err)))
@@ -534,7 +554,7 @@ export function GitSafetyPanel({
                   type="text"
                   value={commitMsg}
                   onChange={(e) => setCommitMsg(e.target.value)}
-                  placeholder="커밋 메시지 입력…"
+                  placeholder={isKo ? "커밋 메시지 입력…" : "Commit message…"}
                   className="w-full px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
                 />
                 <div className="grid grid-cols-2 gap-1.5">
@@ -543,7 +563,7 @@ export function GitSafetyPanel({
                     disabled={commitBusy || !commitMsg.trim()}
                     className="py-1 px-2 rounded-md border border-zinc-700 bg-zinc-950 hover:border-blue-500 disabled:opacity-40 text-xs font-medium text-zinc-200 transition"
                   >
-                    {commitBusy ? "처리 중…" : "커밋"}
+                    {commitBusy ? (isKo ? "처리 중…" : "Working…") : isKo ? "커밋" : "Commit"}
                   </button>
                   <button
                     type="button"
@@ -556,7 +576,10 @@ export function GitSafetyPanel({
                       void commitAndPushGit(projectPath, msg, true)
                         .then((res) => {
                           setCommitMsg("");
-                          onNoticeRef.current?.("Git 커밋·푸시 완료", res);
+                          onNoticeRef.current?.(
+                            isKo ? "Git 커밋·푸시 완료" : "Committed & Pushed",
+                            res
+                          );
                           return refreshAll();
                         })
                         .catch((err) => setErrorMsg(String(err)))
@@ -564,7 +587,13 @@ export function GitSafetyPanel({
                     }}
                     className="py-1 px-2 rounded-md bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-xs font-medium text-white transition"
                   >
-                    {commitBusy ? "처리 중…" : "커밋 & 푸시"}
+                    {commitBusy
+                      ? isKo
+                        ? "처리 중…"
+                        : "Working…"
+                      : isKo
+                        ? "커밋 & 푸시"
+                        : "Commit & Push"}
                   </button>
                 </div>
               </form>
@@ -595,9 +624,19 @@ export function GitSafetyPanel({
                           .finally(() => setGhBusy(false));
                       }}
                       className="flex-1 py-1.5 px-2.5 rounded-md border border-zinc-700 bg-zinc-950 hover:border-blue-500 disabled:opacity-45 text-xs font-medium text-zinc-200 truncate transition"
-                      title="PR 리뷰 코멘트를 불러와 현재 활성 에이전트에게 바로 전달합니다"
+                      title={
+                        isKo
+                          ? "PR 리뷰 코멘트를 불러와 현재 활성 에이전트에게 바로 전달합니다"
+                          : "Fetch PR review comments and send to active agent"
+                      }
                     >
-                      {ghBusy ? "불러오는 중…" : "💬 PR 리뷰 → 에이전트"}
+                      {ghBusy
+                        ? isKo
+                          ? "불러오는 중…"
+                          : "Loading…"
+                        : isKo
+                          ? "💬 PR 리뷰 → 에이전트"
+                          : "💬 PR Comments → AI"}
                     </button>
                   )}
                 </div>
@@ -610,7 +649,10 @@ export function GitSafetyPanel({
                     setErrorMsg(null);
                     void createGhPr(projectPath)
                       .then((url) => {
-                        onNoticeRef.current?.("GitHub PR 생성됨", url || projectBranch);
+                        onNoticeRef.current?.(
+                          isKo ? "GitHub PR 생성됨" : "GitHub PR Created",
+                          url || projectBranch
+                        );
                         if (url) void openExternalUrl(url);
                         return getGhPrStatus(projectPath).then(setGhStatus);
                       })
@@ -619,7 +661,13 @@ export function GitSafetyPanel({
                   }}
                   className="w-full py-1.5 px-3 rounded-md border border-zinc-700 bg-zinc-950 hover:border-emerald-500 disabled:opacity-45 text-xs font-medium text-zinc-200 transition"
                 >
-                  {ghBusy ? "PR 생성 중…" : `🚀 ${projectBranch} 브랜치 PR 만들기 (gh)`}
+                  {ghBusy
+                    ? isKo
+                      ? "PR 생성 중…"
+                      : "Creating PR…"
+                    : isKo
+                      ? `🚀 ${projectBranch} 브랜치 PR 만들기 (gh)`
+                      : `🚀 Create PR for ${projectBranch} (gh)`}
                 </button>
               ) : null
             )}
@@ -629,7 +677,9 @@ export function GitSafetyPanel({
                 onClick={() => onCrossReview(formatCrossReviewPrompt(files))}
                 className="w-full py-1.5 px-3 rounded-md border border-zinc-700 bg-zinc-950 hover:border-blue-500 text-xs font-medium text-zinc-200 transition"
               >
-                🔍 {crossReviewTargetLabel}로 교차 리뷰
+                {isKo
+                  ? `🔍 ${crossReviewTargetLabel}로 교차 리뷰`
+                  : `🔍 Cross-review with ${crossReviewTargetLabel}`}
               </button>
             )}
             <button
@@ -638,7 +688,7 @@ export function GitSafetyPanel({
               onClick={() => void handleCreateCheckpoint()}
               className="w-full py-1.5 px-3 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white transition"
             >
-              ⚑ 지금 상태 체크포인트 저장
+              {isKo ? "⚑ 지금 상태 체크포인트 저장" : "⚑ Save Git Checkpoint"}
             </button>
           </div>
         </div>
@@ -650,14 +700,16 @@ export function GitSafetyPanel({
             className="p-3 border-b border-zinc-800 bg-zinc-900 space-y-2"
           >
             <div className="text-xs text-zinc-400">
-              커밋 기록을 건드리지 않고 현재 폴더 상태를 안전하게 스냅샷으로 남깁니다.
+              {isKo
+                ? "커밋 기록을 건드리지 않고 현재 폴더 상태를 안전하게 스냅샷으로 남깁니다."
+                : "Capture a safe non-destructive snapshot without touching Git commit history."}
             </div>
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
                 value={cpLabel}
                 onChange={(e) => setCpLabel(e.target.value)}
-                placeholder="메모 (예: 결제 화면 작업 전)"
+                placeholder={isKo ? "메모 (예: 결제 화면 작업 전)" : "Note (e.g. before checkout UI)"}
                 className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
               />
               <button
@@ -665,7 +717,7 @@ export function GitSafetyPanel({
                 disabled={busy}
                 className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white shrink-0 transition"
               >
-                저장
+                {isKo ? "저장" : "Save"}
               </button>
             </div>
           </form>
@@ -674,7 +726,7 @@ export function GitSafetyPanel({
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {checkpoints.length === 0 ? (
               <div className="py-6 text-center text-xs text-zinc-500">
-                저장된 체크포인트가 없습니다.
+                {isKo ? "저장된 체크포인트가 없습니다." : "No checkpoints saved yet."}
               </div>
             ) : (
               checkpoints.map((cp) => {
@@ -687,14 +739,16 @@ export function GitSafetyPanel({
                     <div>
                       <div className="text-xs font-semibold text-zinc-100">{cp.label}</div>
                       <div className="text-[11px] text-zinc-500 font-mono mt-0.5">
-                        {formatRelativeTime(cp.created_at)} · {cp.commit}
+                        {formatRelativeTime(cp.created_at, isKo)} · {cp.commit}
                       </div>
                     </div>
 
                     {confirming ? (
                       <div className="space-y-1.5 pt-1 border-t border-zinc-800">
                         <p className="text-[11px] text-amber-300">
-                          현재 상태는 자동 백업된 뒤 이 시점으로 되돌립니다. 진행할까요?
+                          {isKo
+                            ? "현재 상태는 자동 백업된 뒤 이 시점으로 되돌립니다. 진행할까요?"
+                            : "Current state will be backed up automatically before restoring. Continue?"}
                         </p>
                         <div className="flex items-center gap-1.5">
                           <button
@@ -703,14 +757,14 @@ export function GitSafetyPanel({
                             onClick={() => void handleRestore(cp)}
                             className="flex-1 py-1 rounded bg-amber-600 hover:bg-amber-500 text-xs font-medium text-white transition"
                           >
-                            복구 실행
+                            {isKo ? "복구 실행" : "Restore"}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmRestoreRef(null)}
                             className="flex-1 py-1 rounded border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800 transition"
                           >
-                            취소
+                            {isKo ? "취소" : "Cancel"}
                           </button>
                         </div>
                       </div>
@@ -721,7 +775,7 @@ export function GitSafetyPanel({
                         onClick={() => setConfirmRestoreRef(cp.ref_name)}
                         className="w-full py-1 rounded border border-zinc-700 bg-zinc-950 hover:border-blue-500 text-xs text-zinc-200 transition"
                       >
-                        ↩ 이 시점으로 되돌리기
+                        {isKo ? "↩ 이 시점으로 되돌리기" : "↩ Restore this checkpoint"}
                       </button>
                     )}
                   </div>

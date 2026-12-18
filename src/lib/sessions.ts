@@ -1,5 +1,7 @@
 import type { AgentStatus } from "./tauri";
 
+export const QUICK_CHAT_PROJECT_ID = "__kitdeck_quick_chat__";
+
 export interface TerminalSession {
   id: string;
   projectId: string;

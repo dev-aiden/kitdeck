@@ -7,6 +7,7 @@ import {
   type LaunchOptions,
   type PresetLaunchSpec,
 } from "./components/NewSessionModal";
+import { ProjectExplorerPanel } from "./components/ProjectExplorerPanel";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { QuickPromptsBar } from "./components/QuickPromptsBar";
 import { SettingsModal } from "./components/SettingsModal";
@@ -20,10 +21,10 @@ import {
   saveProjects,
   type Project,
 } from "./lib/projects";
-import { t } from "./lib/i18n";
+import { statusLabel, t } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
-import { STATUS_BADGE, type TerminalSession } from "./lib/sessions";
+import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "./lib/sessions";
 import {
   loadSettings,
   resolveTheme,
@@ -34,6 +35,7 @@ import {
   createGitCheckpoint,
   createGitWorktree,
   detectClis,
+  getDefaultCwd,
   getGitStatus,
   isMacOS,
   killSession,
@@ -86,7 +88,7 @@ export default function App() {
 
   const [splitOpen, setSplitOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
-  const [rightTab, setRightTab] = useState<"git" | "preview">("git");
+  const [rightTab, setRightTab] = useState<"git" | "explorer" | "preview">("git");
   const [previewUrlByProject, setPreviewUrlByProject] = useState<Record<string, string>>({});
   const [changedCount, setChangedCount] = useState(0);
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
@@ -140,6 +142,20 @@ export default function App() {
         const existingProjects = projectsRef.current;
 
         const mapped: TerminalSession[] = live.map((meta) => {
+          if (meta.project_id === QUICK_CHAT_PROJECT_ID) {
+            return {
+              id: meta.session_id,
+              projectId: QUICK_CHAT_PROJECT_ID,
+              title: meta.title || "Quick Chat",
+              cwd: meta.cwd,
+              command: meta.command ?? undefined,
+              detectedUrl: meta.detected_url ?? undefined,
+              reattached: true,
+              status: meta.status?.status ?? "idle",
+              statusMessage: meta.status?.message ?? null,
+            };
+          }
+
           let proj =
             existingProjects.find((p) => p.id === meta.project_id) ??
             restoredProjects.find((p) => p.id === meta.project_id) ??
@@ -585,22 +601,55 @@ export default function App() {
     });
   }, []);
 
-  const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
-  const activeProjectSessions = activeProject
-    ? sessions.filter((s) => s.projectId === activeProject.id)
+  const launchQuickChat = useCallback(
+    async (title: string, command?: string) => {
+      const homeCwd = await getDefaultCwd().catch(() => ".");
+      const id = `sess-qc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const next: TerminalSession = {
+        id,
+        projectId: QUICK_CHAT_PROJECT_ID,
+        title,
+        cwd: homeCwd,
+        command,
+        status: "idle",
+        statusMessage: null,
+      };
+      setSessions((prev) => [...prev, next]);
+      setActiveProjectId(QUICK_CHAT_PROJECT_ID);
+      const currentPrimary = activeSessionByProject[QUICK_CHAT_PROJECT_ID];
+      const currentSecondary = secondarySessionByProject[QUICK_CHAT_PROJECT_ID];
+      if (splitOpen && currentPrimary && !currentSecondary) {
+        setSecondarySessionByProject((prev) => ({ ...prev, [QUICK_CHAT_PROJECT_ID]: id }));
+      } else {
+        setActiveSessionByProject((prev) => ({ ...prev, [QUICK_CHAT_PROJECT_ID]: id }));
+      }
+    },
+    [splitOpen, activeSessionByProject, secondarySessionByProject]
+  );
+
+  const isQuickChat = activeProjectId === QUICK_CHAT_PROJECT_ID;
+  const activeProject = isQuickChat
+    ? null
+    : projects.find((p) => p.id === activeProjectId) ?? null;
+  const activeWorkspaceId = isQuickChat
+    ? QUICK_CHAT_PROJECT_ID
+    : activeProject?.id ?? null;
+
+  const activeProjectSessions = activeWorkspaceId
+    ? sessions.filter((s) => s.projectId === activeWorkspaceId)
     : [];
 
-  const activeSessionId = activeProject
-    ? activeSessionByProject[activeProject.id] &&
-      activeProjectSessions.some((s) => s.id === activeSessionByProject[activeProject.id])
-      ? activeSessionByProject[activeProject.id]
+  const activeSessionId = activeWorkspaceId
+    ? activeSessionByProject[activeWorkspaceId] &&
+      activeProjectSessions.some((s) => s.id === activeSessionByProject[activeWorkspaceId])
+      ? activeSessionByProject[activeWorkspaceId]
       : activeProjectSessions[0]?.id ?? null
     : null;
 
   const effectiveSecondaryId =
-    splitOpen && activeProject && activeProjectSessions.length > 1
+    splitOpen && activeWorkspaceId && activeProjectSessions.length > 1
       ? (() => {
-          const savedSec = secondarySessionByProject[activeProject.id];
+          const savedSec = secondarySessionByProject[activeWorkspaceId];
           if (
             savedSec &&
             savedSec !== activeSessionId &&
@@ -982,6 +1031,29 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              if (rightOpen && rightTab === "explorer") {
+                setRightOpen(false);
+              } else {
+                setRightTab("explorer");
+                setRightOpen(true);
+              }
+            }}
+            className={`px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
+              rightOpen && rightTab === "explorer"
+                ? "border-amber-500 text-amber-300 bg-amber-950/30"
+                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
+            }`}
+            title={
+              settings.language === "ko"
+                ? "프로젝트 파일 트리 및 전체 텍스트 검색"
+                : "Browse project files and search text"
+            }
+          >
+            <span>{t(settings.language, "explorer")}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               if (rightOpen && rightTab === "preview") {
                 setRightOpen(false);
               } else {
@@ -994,7 +1066,11 @@ export default function App() {
                 ? "border-emerald-500 text-emerald-300 bg-emerald-950/30"
                 : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
             }`}
-            title="앱 내 localhost 미니 프리뷰 열기/닫기"
+            title={
+              settings.language === "ko"
+                ? "앱 내 localhost 미니 프리뷰 열기/닫기"
+                : "Toggle in-app localhost preview"
+            }
           >
             <span>{t(settings.language, "preview")}</span>
           </button>
@@ -1025,7 +1101,7 @@ export default function App() {
             type="button"
             onClick={() => setPaletteOpen(true)}
             className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 text-xs font-mono transition"
-            title={`커맨드 팔레트 (${modSymbol}K)`}
+            title={`Command Palette (${modSymbol}K)`}
           >
             {modSymbol}K
           </button>
@@ -1033,7 +1109,7 @@ export default function App() {
             type="button"
             onClick={() => setSettingsOpen(true)}
             className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-300 hover:border-zinc-500 text-xs transition"
-            title="설정 (테마·언어·CLI 안내)"
+            title={settings.language === "ko" ? "설정 (테마·언어·CLI 안내)" : "Settings"}
           >
             ⚙
           </button>
@@ -1060,6 +1136,7 @@ export default function App() {
           }}
           onCloseSession={closeSession}
           onOpenNewSession={(projectId) => setModalProjectId(projectId)}
+          onLaunchQuickChat={(title, command) => void launchQuickChat(title, command)}
           onOpenProjectWindow={(projectId, projectName) => {
             void openProjectWindow(projectId, projectName);
           }}
@@ -1090,7 +1167,7 @@ export default function App() {
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <main className="flex-1 flex min-w-0 min-h-0 relative">
-          {!activeProject ? (
+          {!activeWorkspaceId ? (
             <div className="flex-1 flex items-center justify-center p-6">
               <div className="max-w-md w-full space-y-5">
                 <div className="text-center space-y-2">
@@ -1148,7 +1225,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="text-center">
+                <div className="flex items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleAddProject()}
@@ -1158,35 +1235,79 @@ export default function App() {
                       ? "+ 첫 프로젝트 폴더 선택"
                       : "+ Add your first project folder"}
                   </button>
+                  {clis.find((c) => c.installed) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstCli = clis.find((c) => c.installed)!;
+                        void launchQuickChat(firstCli.name, firstCli.command);
+                      }}
+                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-blue-500 text-xs text-zinc-200 transition"
+                    >
+                      💬 {t(settings.language, "quickChat")}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
           ) : activeProjectSessions.length === 0 ? (
             <div className="flex-1 flex items-center justify-center p-6 text-center">
               <div className="max-w-sm space-y-3">
-                <h2 className="text-sm font-semibold text-zinc-100">{activeProject.name}</h2>
-                <p className="text-xs text-zinc-400 font-mono truncate">{activeProject.path}</p>
+                <h2 className="text-sm font-semibold text-zinc-100">
+                  {isQuickChat ? `💬 ${t(settings.language, "quickChat")}` : activeProject?.name}
+                </h2>
+                {activeProject && (
+                  <p className="text-xs text-zinc-400 font-mono truncate">{activeProject.path}</p>
+                )}
                 <p className="text-xs text-zinc-400">
-                  아직 실행 중인 작업이 없습니다. 버튼 하나로 에이전트나 터미널을 시작하세요.
+                  {isQuickChat
+                    ? t(settings.language, "quickChatDesc")
+                    : t(settings.language, "noActiveTasks")}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setModalProjectId(activeProject.id)}
-                  className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
-                >
-                  + 새 작업 시작
-                </button>
+                {isQuickChat ? (
+                  <div className="flex items-center justify-center gap-2">
+                    {clis
+                      .filter((c) => c.installed)
+                      .map((cli) => (
+                        <button
+                          key={cli.id}
+                          type="button"
+                          onClick={() => void launchQuickChat(cli.name, cli.command)}
+                          className="px-3.5 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                        >
+                          + {cli.name}
+                        </button>
+                      ))}
+                    <button
+                      type="button"
+                      onClick={() => void launchQuickChat(t(settings.language, "plainShell"))}
+                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-blue-500 text-xs text-zinc-200 transition"
+                    >
+                      + {t(settings.language, "plainShell")}
+                    </button>
+                  </div>
+                ) : (
+                  activeProject && (
+                    <button
+                      type="button"
+                      onClick={() => setModalProjectId(activeProject.id)}
+                      className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                    >
+                      {t(settings.language, "startNewTask")}
+                    </button>
+                  )
+                )}
               </div>
             </div>
           ) : null}
 
           {/* Mount every session across all projects; toggle visibility via CSS so PTYs never die */}
           {sessions.map((s) => {
-            const isPrimary = activeProject?.id === s.projectId && s.id === activeSessionId;
+            const isPrimary = activeWorkspaceId === s.projectId && s.id === activeSessionId;
             const isSecondary =
-              activeProject?.id === s.projectId && s.id === effectiveSecondaryId;
+              activeWorkspaceId === s.projectId && s.id === effectiveSecondaryId;
             const isVisible = isPrimary || isSecondary;
-            const otherSessions = activeProject
+            const otherSessions = activeWorkspaceId
               ? activeProjectSessions.filter((item) => item.id !== activeSessionId)
               : [];
             return (
@@ -1201,17 +1322,17 @@ export default function App() {
                 <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
-                    {isSecondary && activeProject && otherSessions.length > 1 ? (
+                    {isSecondary && activeWorkspaceId && otherSessions.length > 1 ? (
                       <select
                         value={s.id}
                         onChange={(e) =>
                           setSecondarySessionByProject((prev) => ({
                             ...prev,
-                            [activeProject.id]: e.target.value,
+                            [activeWorkspaceId]: e.target.value,
                           }))
                         }
                         className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-xs font-medium text-zinc-100 focus:outline-none focus:border-blue-500 cursor-pointer max-w-40"
-                        title="보조 패인 세션 선택"
+                        title={settings.language === "ko" ? "보조 패인 세션 선택" : "Select secondary pane"}
                       >
                         {otherSessions.map((opt) => (
                           <option key={opt.id} value={opt.id}>
@@ -1225,7 +1346,7 @@ export default function App() {
                     <span
                       className={`text-[11px] px-1.5 py-0.5 rounded border shrink-0 ${STATUS_BADGE[s.status].badge}`}
                     >
-                      {STATUS_BADGE[s.status].label}
+                      {statusLabel(settings.language, s.status)}
                     </span>
                     <span className="text-zinc-500 font-mono truncate">
                       {s.worktreeBranch ? `🌿 ${s.worktreeBranch}` : s.command ?? "shell"}
@@ -1366,29 +1487,34 @@ export default function App() {
           {splitOpen && activeProject && activeProjectSessions.length === 1 && (
             <div className="order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-zinc-800 bg-zinc-950">
               <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
-                <span className="text-zinc-400">보조 분할 패인</span>
+                <span className="text-zinc-400">{t(settings.language, "secondaryPane")}</span>
                 <button
                   type="button"
                   onClick={() => setSplitOpen(false)}
                   className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
                 >
-                  분할 닫기
+                  {t(settings.language, "closeSplit")}
                 </button>
               </div>
               <div className="flex-1 flex items-center justify-center p-6 text-center">
                 <div className="max-w-xs space-y-3">
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    오른쪽에 나란히 띄울 작업을 선택하세요.
+                    {t(settings.language, "pickSecondaryHint")}
                   </p>
                   <div className="grid grid-cols-1 gap-2">
                     <button
                       type="button"
                       onClick={() =>
-                        launchSession(activeProject.id, "Dev 서버", undefined, "npm run dev\r")
+                        launchSession(
+                          activeProject.id,
+                          t(settings.language, "devServer"),
+                          undefined,
+                          "npm run dev\r"
+                        )
                       }
                       className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-blue-500 text-xs font-medium text-zinc-100 transition"
                     >
-                      + Dev 서버 (npm run dev)
+                      + {t(settings.language, "devServer")} (npm run dev)
                     </button>
                     {clis
                       .filter((c) => c.installed)
@@ -1404,10 +1530,12 @@ export default function App() {
                       ))}
                     <button
                       type="button"
-                      onClick={() => launchSession(activeProject.id, "일반 셸")}
+                      onClick={() =>
+                        launchSession(activeProject.id, t(settings.language, "plainShell"))
+                      }
                       className="w-full py-2 px-3 rounded-md border border-zinc-800 bg-zinc-900/50 hover:border-zinc-600 text-xs text-zinc-300 transition"
                     >
-                      + 일반 셸
+                      + {t(settings.language, "plainShell")}
                     </button>
                   </div>
                 </div>
@@ -1415,8 +1543,9 @@ export default function App() {
             </div>
           )}
           </main>
-          {activeSessionId && activeProject && (
+          {activeSessionId && activeWorkspaceId && (
             <QuickPromptsBar
+              lang={settings.language}
               prompts={quickPrompts}
               onSendPrompt={(prompt) => {
                 void writeSession(activeSessionId, `${prompt}\r`);
@@ -1425,9 +1554,9 @@ export default function App() {
                   ...list.slice(-3),
                   {
                     id: toastId,
-                    projectId: activeProject.id,
+                    projectId: activeWorkspaceId,
                     sessionId: activeSessionId,
-                    title: "빠른 지시 전송됨",
+                    title: settings.language === "ko" ? "빠른 지시 전송됨" : "Prompt sent",
                     body: prompt,
                     kind: "done",
                   },
@@ -1454,7 +1583,7 @@ export default function App() {
           )}
         </div>
 
-        {/* Right Panel: Git Safety & Localhost Mini Preview */}
+        {/* Right Panel: Git Safety, Project File Explorer & Search, Localhost Mini Preview */}
         {rightOpen && (() => {
           const activeSession = activeProjectSessions.find((s) => s.id === activeSessionId) ?? null;
           const inspectedProject =
@@ -1474,43 +1603,54 @@ export default function App() {
           return (
             <aside
               className={`${
-                rightTab === "preview" ? "w-[420px]" : "w-80"
+                rightTab === "preview" ? "w-[420px]" : rightTab === "explorer" ? "w-96" : "w-80"
               } shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0`}
             >
               {/* Top Mode Switcher */}
               <div className="h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-1 text-xs">
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 min-w-0">
                   <button
                     type="button"
                     onClick={() => setRightTab("git")}
-                    className={`px-2 py-1 rounded transition ${
+                    className={`px-2 py-1 rounded transition truncate ${
                       rightTab === "git"
                         ? "bg-zinc-800 text-zinc-100 font-semibold"
                         : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
-                    Δ 변경·체크포인트
+                    {t(settings.language, "changesAndCheckpoints")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightTab("explorer")}
+                    className={`px-2 py-1 rounded transition truncate ${
+                      rightTab === "explorer"
+                        ? "bg-zinc-800 text-zinc-100 font-semibold"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {t(settings.language, "explorer")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setRightTab("preview")}
-                    className={`px-2 py-1 rounded flex items-center gap-1.5 transition ${
+                    className={`px-2 py-1 rounded flex items-center gap-1.5 transition truncate ${
                       rightTab === "preview"
                         ? "bg-zinc-800 text-zinc-100 font-semibold"
                         : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
                     {activeProjectUrl && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                     )}
-                    <span>🌐 미리보기</span>
+                    <span>{t(settings.language, "preview")}</span>
                   </button>
                 </div>
                 <button
                   type="button"
                   onClick={() => setRightOpen(false)}
-                  className="px-1.5 py-0.5 rounded text-zinc-500 hover:text-zinc-200"
-                  title="오른쪽 패널 닫기"
+                  className="px-1.5 py-0.5 rounded text-zinc-500 hover:text-zinc-200 shrink-0"
+                  title={settings.language === "ko" ? "오른쪽 패널 닫기" : "Close panel"}
                 >
                   ✕
                 </button>
@@ -1518,6 +1658,7 @@ export default function App() {
 
               {rightTab === "preview" ? (
                 <LocalPreviewPanel
+                  lang={settings.language}
                   detectedUrls={activeProjectDetectedUrls}
                   activeUrl={activePreviewUrl}
                   onSelectUrl={(url) => {
@@ -1529,8 +1670,35 @@ export default function App() {
                     }
                   }}
                 />
+              ) : rightTab === "explorer" ? (
+                <ProjectExplorerPanel
+                  lang={settings.language}
+                  project={inspectedProject}
+                  hasActiveSession={Boolean(activeSessionId)}
+                  onSendToAgent={(prompt) => {
+                    if (!activeSessionId || !activeWorkspaceId) return;
+                    void writeSession(activeSessionId, `${prompt}\r`);
+                    const toastId = `toast-exp-${Date.now()}`;
+                    setToasts((list) => [
+                      ...list.slice(-3),
+                      {
+                        id: toastId,
+                        projectId: activeWorkspaceId,
+                        sessionId: activeSessionId,
+                        title:
+                          settings.language === "ko" ? "에이전트에 전달됨" : "Sent to agent",
+                        body: prompt,
+                        kind: "done",
+                      },
+                    ]);
+                    setTimeout(() => {
+                      setToasts((list) => list.filter((t) => t.id !== toastId));
+                    }, 3500);
+                  }}
+                />
               ) : (
                 <GitSafetyPanel
+                  lang={settings.language}
                   project={inspectedProject}
                   refreshTrigger={gitRefreshTick}
                   hasActiveSession={Boolean(activeSessionId)}
@@ -1613,6 +1781,7 @@ export default function App() {
 
       {/* Zero-friction New Session Modal */}
       <NewSessionModal
+        lang={settings.language}
         open={modalProject !== null}
         project={modalProject}
         clis={clis}

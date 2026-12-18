@@ -3,7 +3,7 @@ export interface UpdateInfo {
   url: string;
 }
 
-export const CURRENT_VERSION = "0.4.3";
+export const CURRENT_VERSION = "0.5.0";
 
 function parseSemver(tag: string): [number, number, number] | null {
   const clean = tag.replace(/^v/i, "").split("-")[0];

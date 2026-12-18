@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import type { UiLanguage } from "../lib/settings";
 import { openExternalUrl } from "../lib/tauri";
 
 export interface LocalPreviewPanelProps {
+  lang?: UiLanguage;
   detectedUrls: string[];
   activeUrl: string | null;
   onSelectUrl: (url: string) => void;
@@ -28,10 +30,12 @@ export function sanitizeLocalPreviewUrl(raw: string): string | null {
 }
 
 export function LocalPreviewPanel({
+  lang = "ko",
   detectedUrls,
   activeUrl,
   onSelectUrl,
 }: LocalPreviewPanelProps) {
+  const isKo = lang === "ko";
   const [inputValue, setInputValue] = useState(activeUrl ?? "");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
@@ -48,7 +52,11 @@ export function LocalPreviewPanel({
     e.preventDefault();
     const safe = sanitizeLocalPreviewUrl(inputValue);
     if (!safe) {
-      setErrorMsg("보안을 위해 localhost 또는 127.0.0.1 주소만 미리보기할 수 있습니다.");
+      setErrorMsg(
+        isKo
+          ? "보안을 위해 localhost 또는 127.0.0.1 주소만 미리보기할 수 있습니다."
+          : "For security, only localhost or 127.0.0.1 URLs can be previewed."
+      );
       return;
     }
     setErrorMsg(null);
@@ -76,7 +84,7 @@ export function LocalPreviewPanel({
           <button
             type="submit"
             className="px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:border-blue-500 text-zinc-200 transition shrink-0"
-            title="이동 및 새로고침"
+            title={isKo ? "이동 및 새로고침" : "Go & Reload"}
           >
             ↻
           </button>
@@ -88,7 +96,15 @@ export function LocalPreviewPanel({
                 ? "border-blue-500 text-blue-300 bg-blue-950/40"
                 : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
             }`}
-            title={viewport === "mobile" ? "데스크톱 너비로 전환" : "모바일(375px) 너비로 전환"}
+            title={
+              viewport === "mobile"
+                ? isKo
+                  ? "데스크톱 너비로 전환"
+                  : "Switch to desktop width"
+                : isKo
+                  ? "모바일(375px) 너비로 전환"
+                  : "Switch to mobile (375px) width"
+            }
           >
             {viewport === "mobile" ? "📱" : "🖥"}
           </button>
@@ -97,7 +113,7 @@ export function LocalPreviewPanel({
               type="button"
               onClick={() => void openExternalUrl(safeActiveUrl)}
               className="px-2 py-1 rounded border border-zinc-700 text-zinc-300 hover:border-emerald-500 hover:text-emerald-300 transition shrink-0"
-              title="외부 브라우저에서 열기"
+              title={isKo ? "외부 브라우저에서 열기" : "Open in external browser"}
             >
               ↗
             </button>
@@ -152,10 +168,22 @@ export function LocalPreviewPanel({
       ) : (
         <div className="flex-1 flex items-center justify-center p-6 text-center">
           <div className="max-w-[240px] space-y-2.5">
-            <div className="text-zinc-300 font-medium">로컬 미리보기 대기 중</div>
+            <div className="text-zinc-300 font-medium">
+              {isKo ? "로컬 미리보기 대기 중" : "Waiting for local server"}
+            </div>
             <p className="text-[11px] text-zinc-500 leading-relaxed">
-              터미널에서 Dev 서버를 실행하면 <span className="font-mono text-zinc-400">localhost</span>{" "}
-              주소가 자동 감지되어 여기에 표시됩니다.
+              {isKo ? (
+                <>
+                  터미널에서 Dev 서버를 실행하면 <span className="font-mono text-zinc-400">localhost</span>{" "}
+                  주소가 자동 감지되어 여기에 표시됩니다.
+                </>
+              ) : (
+                <>
+                  Start a dev server in any terminal and its{" "}
+                  <span className="font-mono text-zinc-400">localhost</span> URL will appear here
+                  automatically.
+                </>
+              )}
             </p>
             <div className="flex flex-wrap justify-center gap-1.5 pt-1">
               {["http://localhost:5173", "http://localhost:3000"].map((sample) => (
