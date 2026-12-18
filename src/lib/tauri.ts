@@ -28,12 +28,22 @@ export interface DetectedCli {
 export interface ChangedFile {
   path: string;
   status: string;
+  additions: number;
+  deletions: number;
 }
 
 export interface GitStatusSummary {
   is_repo: boolean;
   branch: string | null;
   files: ChangedFile[];
+}
+
+export interface GitCheckpoint {
+  id: string;
+  ref_name: string;
+  label: string;
+  created_at: number;
+  commit: string;
 }
 
 export interface PtyOutputPayload {
@@ -93,6 +103,55 @@ export async function getGitStatus(projectDir: string): Promise<GitStatusSummary
     return { is_repo: true, branch: "main", files: [] };
   }
   return invoke<GitStatusSummary>("git_status", { projectDir });
+}
+
+export async function getGitFileDiff(projectDir: string, filePath: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    return "";
+  }
+  return invoke<string>("git_file_diff", { projectDir, filePath });
+}
+
+export async function initGitRepo(projectDir: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("git_init_repo", { projectDir });
+}
+
+export async function createGitCheckpoint(
+  projectDir: string,
+  label?: string
+): Promise<GitCheckpoint> {
+  if (!isTauriRuntime()) {
+    return {
+      id: `cp-${Date.now()}`,
+      ref_name: `refs/kitdeck/checkpoints/cp-${Date.now()}`,
+      label: label || "작업 체크포인트",
+      created_at: Math.floor(Date.now() / 1000),
+      commit: "preview",
+    };
+  }
+  return invoke<GitCheckpoint>("git_create_checkpoint", { projectDir, label });
+}
+
+export async function listGitCheckpoints(projectDir: string): Promise<GitCheckpoint[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<GitCheckpoint[]>("git_list_checkpoints", { projectDir });
+}
+
+export async function restoreGitCheckpoint(
+  projectDir: string,
+  refName: string
+): Promise<GitCheckpoint> {
+  if (!isTauriRuntime()) {
+    return {
+      id: `cp-bak-${Date.now()}`,
+      ref_name: `refs/kitdeck/checkpoints/cp-bak-${Date.now()}`,
+      label: "복구 전 자동 백업",
+      created_at: Math.floor(Date.now() / 1000),
+      commit: "preview",
+    };
+  }
+  return invoke<GitCheckpoint>("git_restore_checkpoint", { projectDir, refName });
 }
 
 export async function spawnSession(args: {

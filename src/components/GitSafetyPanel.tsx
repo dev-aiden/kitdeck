@@ -1,0 +1,434 @@
+import { useCallback, useEffect, useState } from "react";
+import type { Project } from "../lib/projects";
+import {
+  createGitCheckpoint,
+  getGitFileDiff,
+  getGitStatus,
+  initGitRepo,
+  listGitCheckpoints,
+  restoreGitCheckpoint,
+  type ChangedFile,
+  type GitCheckpoint,
+} from "../lib/tauri";
+
+export interface GitSafetyPanelProps {
+  project: Project | null;
+  refreshTrigger: number;
+  onBranchDetected?: (projectId: string, isGitRepo: boolean, branch: string | null) => void;
+  onChangedCount?: (count: number) => void;
+  onNotice?: (title: string, body: string) => void;
+}
+
+function formatRelativeTime(unixSeconds: number): string {
+  if (!unixSeconds) return "";
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
+  if (diffSec < 60) return "방금 전";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}분 전`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}시간 전`;
+  const days = Math.floor(hours / 24);
+  return `${days}일 전`;
+}
+
+export function GitSafetyPanel({
+  project,
+  refreshTrigger,
+  onBranchDetected,
+  onChangedCount,
+  onNotice,
+}: GitSafetyPanelProps) {
+  const [tab, setTab] = useState<"changes" | "checkpoints">("changes");
+  const [isRepo, setIsRepo] = useState<boolean>(true);
+  const [files, setFiles] = useState<ChangedFile[]>([]);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [diffText, setDiffText] = useState<string>("");
+  const [diffLoading, setDiffLoading] = useState<boolean>(false);
+
+  const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
+  const [cpLabel, setCpLabel] = useState<string>("");
+  const [busy, setBusy] = useState<boolean>(false);
+  const [confirmRestoreRef, setConfirmRestoreRef] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const refreshAll = useCallback(async () => {
+    if (!project) return;
+    try {
+      setErrorMsg(null);
+      const summary = await getGitStatus(project.path);
+      setIsRepo(summary.is_repo);
+      setFiles(summary.files);
+      onBranchDetected?.(project.id, summary.is_repo, summary.branch);
+      onChangedCount?.(summary.files.length);
+
+      if (summary.is_repo) {
+        const cps = await listGitCheckpoints(project.path);
+        setCheckpoints(cps);
+        setSelectedPath((prev) => {
+          if (prev && summary.files.some((f) => f.path === prev)) return prev;
+          return summary.files[0]?.path ?? null;
+        });
+      } else {
+        setCheckpoints([]);
+        setSelectedPath(null);
+        setDiffText("");
+      }
+    } catch (err) {
+      setErrorMsg(String(err));
+    }
+  }, [project, onBranchDetected, onChangedCount]);
+
+  // Initial load + gentle 4s polling while a project is active
+  useEffect(() => {
+    if (!project) {
+      setFiles([]);
+      setCheckpoints([]);
+      setSelectedPath(null);
+      setDiffText("");
+      onChangedCount?.(0);
+      return;
+    }
+    void refreshAll();
+    const timer = setInterval(() => {
+      void refreshAll();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [project?.id, project?.path, refreshTrigger, refreshAll, onChangedCount]);
+
+  // Fetch diff whenever the selected changed file changes
+  useEffect(() => {
+    if (!project || !isRepo || !selectedPath) {
+      setDiffText("");
+      return;
+    }
+    let cancelled = false;
+    setDiffLoading(true);
+    void getGitFileDiff(project.path, selectedPath)
+      .then((text) => {
+        if (!cancelled) setDiffText(text);
+      })
+      .catch((err) => {
+        if (!cancelled) setDiffText(`Diff를 불러오지 못했습니다: ${String(err)}`);
+      })
+      .finally(() => {
+        if (!cancelled) setDiffLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project?.path, isRepo, selectedPath, files]);
+
+  const handleInitGit = async () => {
+    if (!project) return;
+    setBusy(true);
+    try {
+      await initGitRepo(project.path);
+      onNotice?.("Git 저장소 초기화 완료", `${project.name}에서 변경 추적과 체크포인트를 사용할 수 있습니다.`);
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateCheckpoint = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!project) return;
+    setBusy(true);
+    try {
+      const created = await createGitCheckpoint(project.path, cpLabel.trim() || undefined);
+      setCpLabel("");
+      setTab("checkpoints");
+      onNotice?.("Git 체크포인트 저장됨", `"${created.label}" (${created.commit})`);
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestore = async (cp: GitCheckpoint) => {
+    if (!project) return;
+    setBusy(true);
+    try {
+      await restoreGitCheckpoint(project.path, cp.ref_name);
+      setConfirmRestoreRef(null);
+      onNotice?.(
+        "체크포인트 복구 완료",
+        `"${cp.label}" 시점으로 되돌렸습니다. 직전 상태는 자동 백업되었습니다.`
+      );
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!project) {
+    return (
+      <aside className="w-80 shrink-0 border-l border-zinc-800 bg-zinc-900/50 p-4 flex items-center justify-center text-center">
+        <p className="text-xs text-zinc-500 leading-relaxed">
+          프로젝트를 선택하면 실시간 변경 파일, 간단 Diff, Git 체크포인트가 여기에 표시됩니다.
+        </p>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="w-80 shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0">
+      {/* Panel Header Tabs */}
+      <div className="h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between gap-1">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setTab("changes")}
+            className={`px-2 py-1 rounded text-xs transition ${
+              tab === "changes"
+                ? "bg-zinc-800 text-zinc-100 font-semibold"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            변경 파일 ({files.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("checkpoints")}
+            className={`px-2 py-1 rounded text-xs transition ${
+              tab === "checkpoints"
+                ? "bg-zinc-800 text-zinc-100 font-semibold"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            체크포인트 ({checkpoints.length})
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => void refreshAll()}
+          className="px-1.5 py-0.5 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+          title="새로고침"
+        >
+          ↻
+        </button>
+      </div>
+
+      {errorMsg && (
+        <div className="px-3 py-2 bg-rose-950/50 border-b border-rose-800/60 text-xs text-rose-300">
+          {errorMsg}
+        </div>
+      )}
+
+      {!isRepo ? (
+        <div className="flex-1 p-4 flex flex-col items-center justify-center text-center space-y-3">
+          <div className="text-xs font-semibold text-zinc-200">Git 저장소가 아닙니다</div>
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            Git을 초기화하면 AI가 바꾼 파일을 바로 비교하고, 원클릭 체크포인트로 안전하게 되돌릴 수
+            있습니다.
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleInitGit()}
+            className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white transition"
+          >
+            Git 시작하기 (git init)
+          </button>
+        </div>
+      ) : tab === "changes" ? (
+        <div className="flex-1 flex flex-col min-h-0">
+          {/* Changed files list */}
+          <div className="p-2 border-b border-zinc-800 max-h-48 overflow-y-auto space-y-1">
+            {files.length === 0 ? (
+              <div className="py-4 text-center text-xs text-zinc-500">
+                변경된 파일이 없습니다.
+              </div>
+            ) : (
+              files.map((f) => {
+                const selected = f.path === selectedPath;
+                const statusColor =
+                  f.status === "A"
+                    ? "text-emerald-400"
+                    : f.status === "D"
+                      ? "text-rose-400"
+                      : "text-amber-400";
+                return (
+                  <button
+                    key={f.path}
+                    type="button"
+                    onClick={() => setSelectedPath(f.path)}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-xs text-left transition ${
+                      selected
+                        ? "bg-zinc-800 border border-blue-500/70"
+                        : "border border-transparent hover:bg-zinc-800/50"
+                    }`}
+                    title={f.path}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`font-mono font-bold shrink-0 ${statusColor}`}>
+                        {f.status}
+                      </span>
+                      <span className="font-mono text-zinc-200 truncate">{f.path}</span>
+                    </div>
+                    <div className="font-mono text-[11px] shrink-0 flex items-center gap-1">
+                      {f.additions > 0 && <span className="text-emerald-400">+{f.additions}</span>}
+                      {f.deletions > 0 && <span className="text-rose-400">-{f.deletions}</span>}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {/* Simple Diff Viewer */}
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="px-3 py-1.5 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
+              <span className="font-mono text-zinc-300 truncate">
+                {selectedPath ?? "파일을 선택하세요"}
+              </span>
+              <span className="text-zinc-500 shrink-0">Diff</span>
+            </div>
+            <div className="flex-1 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed bg-zinc-950 space-y-0.5">
+              {diffLoading ? (
+                <div className="text-zinc-500">불러오는 중…</div>
+              ) : !diffText ? (
+                <div className="text-zinc-500">표시할 변경 내용이 없습니다.</div>
+              ) : (
+                diffText.split("\n").map((line, i) => {
+                  if (line.startsWith("+") && !line.startsWith("+++")) {
+                    return (
+                      <div key={i} className="px-1 rounded bg-emerald-950/60 text-emerald-300 whitespace-pre">
+                        {line}
+                      </div>
+                    );
+                  }
+                  if (line.startsWith("-") && !line.startsWith("---")) {
+                    return (
+                      <div key={i} className="px-1 rounded bg-rose-950/60 text-rose-300 whitespace-pre">
+                        {line}
+                      </div>
+                    );
+                  }
+                  if (line.startsWith("@@")) {
+                    return (
+                      <div key={i} className="px-1 text-blue-400 whitespace-pre">
+                        {line}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={i} className="px-1 text-zinc-400 whitespace-pre">
+                      {line}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Footer Quick Save */}
+          <div className="p-2.5 border-t border-zinc-800 bg-zinc-900">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleCreateCheckpoint()}
+              className="w-full py-1.5 px-3 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white transition"
+            >
+              ⚑ 지금 상태 체크포인트 저장
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 flex flex-col min-h-0">
+          {/* Create checkpoint form */}
+          <form
+            onSubmit={(e) => void handleCreateCheckpoint(e)}
+            className="p-3 border-b border-zinc-800 bg-zinc-900 space-y-2"
+          >
+            <div className="text-xs text-zinc-400">
+              커밋 기록을 건드리지 않고 현재 폴더 상태를 안전하게 스냅샷으로 남깁니다.
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={cpLabel}
+                onChange={(e) => setCpLabel(e.target.value)}
+                placeholder="메모 (예: 결제 화면 작업 전)"
+                className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white shrink-0 transition"
+              >
+                저장
+              </button>
+            </div>
+          </form>
+
+          {/* Checkpoints List */}
+          <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            {checkpoints.length === 0 ? (
+              <div className="py-6 text-center text-xs text-zinc-500">
+                저장된 체크포인트가 없습니다.
+              </div>
+            ) : (
+              checkpoints.map((cp) => {
+                const confirming = confirmRestoreRef === cp.ref_name;
+                return (
+                  <div
+                    key={cp.ref_name}
+                    className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 space-y-2"
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-100">{cp.label}</div>
+                      <div className="text-[11px] text-zinc-500 font-mono mt-0.5">
+                        {formatRelativeTime(cp.created_at)} · {cp.commit}
+                      </div>
+                    </div>
+
+                    {confirming ? (
+                      <div className="space-y-1.5 pt-1 border-t border-zinc-800">
+                        <p className="text-[11px] text-amber-300">
+                          현재 상태는 자동 백업된 뒤 이 시점으로 되돌립니다. 진행할까요?
+                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRestore(cp)}
+                            className="flex-1 py-1 rounded bg-amber-600 hover:bg-amber-500 text-xs font-medium text-white transition"
+                          >
+                            복구 실행
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRestoreRef(null)}
+                            className="flex-1 py-1 rounded border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800 transition"
+                          >
+                            취소
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmRestoreRef(cp.ref_name)}
+                        className="w-full py-1 rounded border border-zinc-700 bg-zinc-950 hover:border-blue-500 text-xs text-zinc-200 transition"
+                      >
+                        ↩ 이 시점으로 되돌리기
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+}

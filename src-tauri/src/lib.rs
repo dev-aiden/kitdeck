@@ -13,6 +13,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             cli::detect_clis,
             git::git_status,
+            git::git_file_diff,
+            git::git_init_repo,
+            git::git_create_checkpoint,
+            git::git_list_checkpoints,
+            git::git_restore_checkpoint,
             pty::get_default_cwd,
             pty::spawn_session,
             pty::write_session,

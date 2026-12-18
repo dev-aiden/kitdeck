@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { NewSessionModal, type PresetLaunchSpec } from "./components/NewSessionModal";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { TerminalPane } from "./components/TerminalPane";
@@ -13,6 +14,7 @@ import {
 } from "./lib/projects";
 import { STATUS_BADGE, type TerminalSession } from "./lib/sessions";
 import {
+  createGitCheckpoint,
   detectClis,
   getGitStatus,
   pickProjectDirectory,
@@ -50,6 +52,8 @@ export default function App() {
 
   const [splitOpen, setSplitOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
+  const [changedCount, setChangedCount] = useState(0);
+  const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [fontSize, setFontSize] = useState(13);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
 
@@ -425,12 +429,46 @@ export default function App() {
           >
             ◫ 2분할
           </button>
+          {activeProject && activeProject.isGitRepo && (
+            <button
+              type="button"
+              onClick={() => {
+                void createGitCheckpoint(activeProject.path).then((cp) => {
+                  setGitRefreshTick((n) => n + 1);
+                  const toastId = `toast-${Date.now()}`;
+                  setToasts((list) => [
+                    ...list.slice(-3),
+                    {
+                      id: toastId,
+                      projectId: activeProject.id,
+                      sessionId: activeSessionId ?? "",
+                      title: "Git 체크포인트 저장됨",
+                      body: `${activeProject.name} · "${cp.label}" (${cp.commit})`,
+                      kind: "done",
+                    },
+                  ]);
+                  setTimeout(() => {
+                    setToasts((list) => list.filter((t) => t.id !== toastId));
+                  }, 4500);
+                });
+              }}
+              className="px-2.5 py-1 rounded-md border border-zinc-700 text-zinc-200 hover:border-blue-500 text-xs transition"
+              title="현재 프로젝트 상태 체크포인트 저장"
+            >
+              ⚑ 체크포인트
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setRightOpen((v) => !v)}
-            className="px-2.5 py-1 rounded-md border border-zinc-700 text-zinc-300 hover:border-zinc-500 text-xs transition"
+            className="px-2.5 py-1 rounded-md border border-zinc-700 text-zinc-300 hover:border-zinc-500 text-xs flex items-center gap-1.5 transition"
           >
-            Δ 변경·체크포인트
+            <span>Δ 변경·체크포인트</span>
+            {changedCount > 0 && (
+              <span className="px-1.5 rounded-full bg-zinc-800 text-zinc-200 text-[11px] font-semibold">
+                {changedCount}
+              </span>
+            )}
           </button>
         </div>
       </header>
@@ -658,17 +696,40 @@ export default function App() {
           )}
         </main>
 
-        {/* Right Safety Panel (placeholder for #5) */}
+        {/* Right Safety Panel */}
         {rightOpen && (
-          <aside className="w-72 shrink-0 border-l border-zinc-800 bg-zinc-900/50 p-3 flex flex-col justify-between">
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-zinc-300">변경 파일 & Git 체크포인트</div>
-              <p className="text-xs text-zinc-500 leading-relaxed">
-                #5 이슈에서 {activeProject ? <strong className="text-zinc-300">{activeProject.name}</strong> : "선택한 프로젝트"}의 실시간{" "}
-                <code className="text-zinc-300">git status</code>, 간단 Diff, 원클릭 체크포인트 복구가 연결됩니다.
-              </p>
-            </div>
-          </aside>
+          <GitSafetyPanel
+            project={activeProject}
+            refreshTrigger={gitRefreshTick}
+            onBranchDetected={(projectId, isGitRepo, branch) => {
+              setProjects((prev) =>
+                prev.map((p) =>
+                  p.id === projectId && (p.isGitRepo !== isGitRepo || p.branch !== branch)
+                    ? { ...p, isGitRepo, branch }
+                    : p
+                )
+              );
+            }}
+            onChangedCount={setChangedCount}
+            onNotice={(title, body) => {
+              if (!activeProject) return;
+              const toastId = `toast-${Date.now()}`;
+              setToasts((list) => [
+                ...list.slice(-3),
+                {
+                  id: toastId,
+                  projectId: activeProject.id,
+                  sessionId: activeSessionId ?? "",
+                  title,
+                  body,
+                  kind: "done",
+                },
+              ]);
+              setTimeout(() => {
+                setToasts((list) => list.filter((t) => t.id !== toastId));
+              }, 4500);
+            }}
+          />
         )}
       </div>
 
