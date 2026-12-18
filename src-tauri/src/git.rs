@@ -6,7 +6,9 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CHECKPOINT_REF_PREFIX: &str = "refs/kitdeck/checkpoints/";
-const MAX_DIFF_BYTES: usize = 200_000;
+const MAX_DIFF_BYTES: usize = 120_000;
+const MAX_UNTRACKED_COUNT_BYTES: u64 = 256_000;
+const MAX_STATUS_FILES: usize = 300;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChangedFile {
@@ -48,7 +50,6 @@ fn is_git_repo(dir: &Path) -> bool {
 
 fn parse_numstat(dir: &Path) -> HashMap<String, (usize, usize)> {
     let mut map = HashMap::new();
-    // Try diff against HEAD first; fall back to plain diff when HEAD does not exist yet.
     let output = run_git(dir, &["diff", "--numstat", "HEAD"])
         .ok()
         .filter(|o| o.status.success())
@@ -70,9 +71,7 @@ fn parse_numstat(dir: &Path) -> HashMap<String, (usize, usize)> {
     map
 }
 
-/// Read current Git branch and changed files using the user's local `git` CLI.
-#[tauri::command]
-pub fn git_status(project_dir: String) -> Result<GitStatusSummary, String> {
+fn git_status_sync(project_dir: String) -> Result<GitStatusSummary, String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() {
         return Err(format!("Project directory does not exist: {project_dir}"));
@@ -94,18 +93,18 @@ pub fn git_status(project_dir: String) -> Result<GitStatusSummary, String> {
         .filter(|s| !s.is_empty());
 
     let numstat = parse_numstat(dir);
-    let status_out = run_git(dir, &["status", "--porcelain", "-uall"])?;
+    // Use default `-unormal` (not `-uall`) so large untracked directories do not stall git.
+    let status_out = run_git(dir, &["status", "--porcelain"])?;
 
     let mut files = Vec::new();
     if status_out.status.success() {
         let stdout = String::from_utf8_lossy(&status_out.stdout);
-        for line in stdout.lines() {
+        for line in stdout.lines().take(MAX_STATUS_FILES) {
             if line.len() < 4 {
                 continue;
             }
             let raw_code = line[..2].trim();
             let raw_path = line[3..].trim();
-            // Handle rename syntax `old -> new`
             let path = raw_path
                 .split(" -> ")
                 .last()
@@ -121,8 +120,13 @@ pub fn git_status(project_dir: String) -> Result<GitStatusSummary, String> {
 
             let (mut additions, deletions) = numstat.get(&path).copied().unwrap_or((0, 0));
             if raw_code == "??" && additions == 0 {
-                if let Ok(content) = fs::read_to_string(dir.join(&path)) {
-                    additions = content.lines().count();
+                let full = dir.join(&path);
+                if let Ok(meta) = fs::metadata(&full) {
+                    if meta.is_file() && meta.len() <= MAX_UNTRACKED_COUNT_BYTES {
+                        if let Ok(content) = fs::read_to_string(&full) {
+                            additions = content.lines().count();
+                        }
+                    }
                 }
             }
 
@@ -142,9 +146,7 @@ pub fn git_status(project_dir: String) -> Result<GitStatusSummary, String> {
     })
 }
 
-/// Return a simple unified diff for a single file (including untracked new files).
-#[tauri::command]
-pub fn git_file_diff(project_dir: String, file_path: String) -> Result<String, String> {
+fn git_file_diff_sync(project_dir: String, file_path: String) -> Result<String, String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() {
         return Err(format!("Project directory does not exist: {project_dir}"));
@@ -153,7 +155,6 @@ pub fn git_file_diff(project_dir: String, file_path: String) -> Result<String, S
         return Err("Invalid file path".to_string());
     }
 
-    // Try `git diff HEAD -- <file>`, then `git diff -- <file>`.
     let diff_out = run_git(dir, &["diff", "HEAD", "--", &file_path])
         .ok()
         .filter(|o| o.status.success() && !o.stdout.is_empty())
@@ -166,13 +167,13 @@ pub fn git_file_diff(project_dir: String, file_path: String) -> Result<String, S
     if let Some(out) = diff_out {
         let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
         if text.len() > MAX_DIFF_BYTES {
-            text.truncate(MAX_DIFF_BYTES);
+            let boundary = text.floor_char_boundary(MAX_DIFF_BYTES);
+            text.truncate(boundary);
             text.push_str("\n… (diff truncated)");
         }
         return Ok(text);
     }
 
-    // Untracked or newly added file: render contents as added lines
     let full = dir.join(&file_path);
     if full.is_file() {
         let bytes = fs::read(&full).map_err(|e| format!("Failed to read file: {e}"))?;
@@ -200,9 +201,7 @@ pub fn git_file_diff(project_dir: String, file_path: String) -> Result<String, S
     Ok("(표시할 변경 내용이 없습니다.)".to_string())
 }
 
-/// Initialize a Git repository in a non-Git project directory.
-#[tauri::command]
-pub fn git_init_repo(project_dir: String) -> Result<(), String> {
+fn git_init_repo_sync(project_dir: String) -> Result<(), String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() {
         return Err(format!("Project directory does not exist: {project_dir}"));
@@ -226,7 +225,6 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
     let id = format!("cp-{ts}");
     let ref_name = format!("{CHECKPOINT_REF_PREFIX}{id}");
 
-    // Use a temporary index file so the user's real `.git/index` staging area is never modified.
     let tmp_index = std::env::temp_dir().join(format!(
         "kitdeck-index-{}-{ts}",
         std::process::id()
@@ -257,7 +255,6 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
     }
     let tree_hash = String::from_utf8_lossy(&tree_out.stdout).trim().to_string();
 
-    // Attach current HEAD as parent when available, otherwise create a root snapshot commit.
     let head_hash = run_git(dir, &["rev-parse", "--verify", "HEAD"])
         .ok()
         .filter(|o| o.status.success())
@@ -277,7 +274,6 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
         commit_cmd.args(["-p", parent]);
     }
     commit_cmd.args(["-m", clean_label]);
-    // Provide fallback author/committer identity so checkpoints work even before git config user.* is set.
     commit_cmd.env("GIT_AUTHOR_NAME", "Kitdeck Checkpoint");
     commit_cmd.env("GIT_AUTHOR_EMAIL", "checkpoint@kitdeck.local");
     commit_cmd.env("GIT_COMMITTER_NAME", "Kitdeck Checkpoint");
@@ -308,22 +304,7 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
     })
 }
 
-/// Create a non-destructive Git checkpoint under `refs/kitdeck/checkpoints/*`.
-#[tauri::command]
-pub fn git_create_checkpoint(
-    project_dir: String,
-    label: Option<String>,
-) -> Result<GitCheckpoint, String> {
-    let dir = Path::new(&project_dir);
-    if !dir.is_dir() {
-        return Err(format!("Project directory does not exist: {project_dir}"));
-    }
-    create_checkpoint_internal(dir, label.as_deref().unwrap_or("작업 체크포인트"))
-}
-
-/// List saved Kitdeck checkpoints newest first.
-#[tauri::command]
-pub fn git_list_checkpoints(project_dir: String) -> Result<Vec<GitCheckpoint>, String> {
+fn git_list_checkpoints_sync(project_dir: String) -> Result<Vec<GitCheckpoint>, String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() || !is_git_repo(dir) {
         return Ok(Vec::new());
@@ -369,10 +350,7 @@ pub fn git_list_checkpoints(project_dir: String) -> Result<Vec<GitCheckpoint>, S
     Ok(items)
 }
 
-/// Restore the working tree to a previously saved checkpoint.
-/// Always saves a safety backup checkpoint of the current state first.
-#[tauri::command]
-pub fn git_restore_checkpoint(
+fn git_restore_checkpoint_sync(
     project_dir: String,
     ref_name: String,
 ) -> Result<GitCheckpoint, String> {
@@ -384,19 +362,13 @@ pub fn git_restore_checkpoint(
         return Err("Invalid checkpoint reference".to_string());
     }
 
-    // Verify target ref exists
     let verify = run_git(dir, &["rev-parse", "--verify", &ref_name])?;
     if !verify.status.success() {
         return Err("체크포인트를 찾을 수 없습니다.".to_string());
     }
 
-    // 1. Always save an automatic backup of the current working tree before restoring.
     let backup = create_checkpoint_internal(dir, "복구 전 자동 백업")?;
 
-    // 2. Restore files from the target checkpoint tree into the working directory.
-    //    Use `read-tree --reset -u` to update tracked files and remove files not in the snapshot,
-    //    then clean untracked (non-ignored) files created after the checkpoint, and finally
-    //    reset the index back to HEAD so `git status` shows the restored state cleanly.
     let read_out = run_git(dir, &["read-tree", "--reset", "-u", &ref_name])?;
     if !read_out.status.success() {
         return Err(String::from_utf8_lossy(&read_out.stderr).trim().to_string());
@@ -404,7 +376,6 @@ pub fn git_restore_checkpoint(
 
     let _ = run_git(dir, &["clean", "-fd"]);
 
-    // Restore index to HEAD (mixed reset without touching working tree files) if HEAD exists.
     if run_git(dir, &["rev-parse", "--verify", "HEAD"])
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -413,6 +384,62 @@ pub fn git_restore_checkpoint(
     }
 
     Ok(backup)
+}
+
+// --- Async Tauri commands (all run off the main UI thread via spawn_blocking) ---
+
+#[tauri::command]
+pub async fn git_status(project_dir: String) -> Result<GitStatusSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || git_status_sync(project_dir))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_file_diff(project_dir: String, file_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_file_diff_sync(project_dir, file_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_init_repo(project_dir: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || git_init_repo_sync(project_dir))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_create_checkpoint(
+    project_dir: String,
+    label: Option<String>,
+) -> Result<GitCheckpoint, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = Path::new(&project_dir);
+        if !dir.is_dir() {
+            return Err(format!("Project directory does not exist: {project_dir}"));
+        }
+        create_checkpoint_internal(dir, label.as_deref().unwrap_or("작업 체크포인트"))
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_list_checkpoints(project_dir: String) -> Result<Vec<GitCheckpoint>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_list_checkpoints_sync(project_dir))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_restore_checkpoint(
+    project_dir: String,
+    ref_name: String,
+) -> Result<GitCheckpoint, String> {
+    tauri::async_runtime::spawn_blocking(move || git_restore_checkpoint_sync(project_dir, ref_name))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[cfg(test)]
@@ -431,34 +458,30 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let dir_str = tmp.to_string_lossy().into_owned();
 
-        git_init_repo(dir_str.clone()).expect("git init");
+        git_init_repo_sync(dir_str.clone()).expect("git init");
         fs::write(tmp.join("app.txt"), "v1\n").unwrap();
 
-        // Create initial checkpoint (even before any git commit exists)
-        let cp1 = git_create_checkpoint(dir_str.clone(), Some("초기 상태".into()))
-            .expect("create checkpoint");
+        let cp1 = create_checkpoint_internal(&tmp, "초기 상태").expect("create checkpoint");
         assert_eq!(cp1.label, "초기 상태");
 
-        // Modify existing file and create a new untracked file
         fs::write(tmp.join("app.txt"), "v2 broken\n").unwrap();
         fs::write(tmp.join("extra.txt"), "unwanted\n").unwrap();
 
-        let status = git_status(dir_str.clone()).expect("status");
+        let status = git_status_sync(dir_str.clone()).expect("status");
         assert!(status.is_repo);
         assert_eq!(status.files.len(), 2);
 
-        let diff = git_file_diff(dir_str.clone(), "app.txt".into()).expect("diff");
+        let diff = git_file_diff_sync(dir_str.clone(), "app.txt".into()).expect("diff");
         assert!(diff.contains("+v2 broken"));
 
-        // Restore back to cp1
-        let backup = git_restore_checkpoint(dir_str.clone(), cp1.ref_name.clone())
-            .expect("restore checkpoint");
+        let backup =
+            git_restore_checkpoint_sync(dir_str.clone(), cp1.ref_name.clone()).expect("restore");
         assert_eq!(backup.label, "복구 전 자동 백업");
 
         assert_eq!(fs::read_to_string(tmp.join("app.txt")).unwrap().trim(), "v1");
         assert!(!tmp.join("extra.txt").exists());
 
-        let list = git_list_checkpoints(dir_str).expect("list checkpoints");
+        let list = git_list_checkpoints_sync(dir_str).expect("list checkpoints");
         assert!(list.len() >= 2);
 
         let _ = fs::remove_dir_all(&tmp);

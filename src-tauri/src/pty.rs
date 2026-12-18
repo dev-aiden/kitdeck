@@ -122,7 +122,7 @@ pub fn get_default_cwd() -> String {
 }
 
 #[tauri::command]
-pub fn spawn_session(
+pub async fn spawn_session(
     app: AppHandle,
     manager: State<'_, PtyManager>,
     session_id: String,
@@ -131,197 +131,203 @@ pub fn spawn_session(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize {
-            rows: rows.max(4),
-            cols: cols.max(20),
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(|e| format!("Failed to open PTY: {e}"))?;
+    let sessions_arc = Arc::clone(&manager.sessions);
+    tauri::async_runtime::spawn_blocking(move || {
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows: rows.max(4),
+                cols: cols.max(20),
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-    let program = command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(default_shell);
+        let program = command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(crate::cli::resolve_command)
+            .unwrap_or_else(default_shell);
 
-    let mut cmd = CommandBuilder::new(program);
-    cmd.cwd(cwd);
-    cmd.env("PATH", resolved_path());
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("COLORTERM", "truecolor");
-    #[cfg(not(target_os = "windows"))]
-    if std::env::var("LANG").is_err() {
-        cmd.env("LANG", "en_US.UTF-8");
-    }
-
-    let mut child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("Failed to spawn session process: {e}"))?;
-    let killer = child.clone_killer();
-
-    let mut reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|e| format!("Failed to clone PTY reader: {e}"))?;
-    let writer = pair
-        .master
-        .take_writer()
-        .map_err(|e| format!("Failed to acquire PTY writer: {e}"))?;
-
-    {
-        let mut sessions = manager.sessions.lock().map_err(|e| e.to_string())?;
-        if let Some(mut old) = sessions.insert(
-            session_id.clone(),
-            PtyHandle {
-                master: pair.master,
-                writer,
-                killer,
-            },
-        ) {
-            let _ = old.killer.kill();
+        let mut cmd = CommandBuilder::new(program);
+        cmd.cwd(cwd);
+        cmd.env("PATH", resolved_path());
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        #[cfg(not(target_os = "windows"))]
+        if std::env::var("LANG").is_err() {
+            cmd.env("LANG", "en_US.UTF-8");
         }
-    }
 
-    let sessions_ref = Arc::clone(&manager.sessions);
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    let emit_app = app.clone();
-    let emit_session_id = session_id.clone();
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| format!("Failed to spawn session process: {e}"))?;
+        let killer = child.clone_killer();
 
-    // Emitter thread: coalesces bursts of PTY output into ~16ms (or 32KB) batches
-    // so heavy build logs never saturate Tauri IPC or freeze xterm.js.
-    std::thread::spawn(move || {
-        use std::sync::mpsc::RecvTimeoutError;
-        use std::time::{Duration, Instant};
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| format!("Failed to clone PTY reader: {e}"))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| format!("Failed to acquire PTY writer: {e}"))?;
 
-        const FLUSH_INTERVAL: Duration = Duration::from_millis(16);
-        const MAX_BATCH_BYTES: usize = 32 * 1024;
-
-        let mut batch = String::new();
-        let mut last_flush = Instant::now();
-
-        loop {
-            let timeout = if batch.is_empty() {
-                Duration::from_secs(60)
-            } else {
-                FLUSH_INTERVAL.saturating_sub(last_flush.elapsed())
-            };
-
-            match rx.recv_timeout(timeout) {
-                Ok(chunk) => {
-                    batch.push_str(&chunk);
-                    if batch.len() >= MAX_BATCH_BYTES || last_flush.elapsed() >= FLUSH_INTERVAL {
-                        let data = std::mem::take(&mut batch);
-                        let _ = emit_app.emit(
-                            "pty-output",
-                            PtyOutputEvent {
-                                session_id: emit_session_id.clone(),
-                                data,
-                            },
-                        );
-                        last_flush = Instant::now();
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    if !batch.is_empty() {
-                        let data = std::mem::take(&mut batch);
-                        let _ = emit_app.emit(
-                            "pty-output",
-                            PtyOutputEvent {
-                                session_id: emit_session_id.clone(),
-                                data,
-                            },
-                        );
-                        last_flush = Instant::now();
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    if !batch.is_empty() {
-                        let _ = emit_app.emit(
-                            "pty-output",
-                            PtyOutputEvent {
-                                session_id: emit_session_id.clone(),
-                                data: batch,
-                            },
-                        );
-                    }
-                    break;
-                }
+        {
+            let mut sessions = sessions_arc.lock().map_err(|e| e.to_string())?;
+            if let Some(mut old) = sessions.insert(
+                session_id.clone(),
+                PtyHandle {
+                    master: pair.master,
+                    writer,
+                    killer,
+                },
+            ) {
+                let _ = old.killer.kill();
             }
         }
-    });
 
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 4096];
-        let mut pending = Vec::with_capacity(4096);
-        let mut saw_osc = false;
-        let mut last_url: Option<String> = None;
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    pending.extend_from_slice(&buf[..n]);
-                    let chunk = drain_valid_utf8(&mut pending);
-                    if chunk.is_empty() {
-                        continue;
+        let sessions_ref = Arc::clone(&sessions_arc);
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let emit_app = app.clone();
+        let emit_session_id = session_id.clone();
+
+        // Emitter thread: coalesces bursts of PTY output into ~16ms (or 32KB) batches
+        // so heavy build logs never saturate Tauri IPC or freeze xterm.js.
+        std::thread::spawn(move || {
+            use std::sync::mpsc::RecvTimeoutError;
+            use std::time::{Duration, Instant};
+
+            const FLUSH_INTERVAL: Duration = Duration::from_millis(16);
+            const MAX_BATCH_BYTES: usize = 32 * 1024;
+
+            let mut batch = String::new();
+            let mut last_flush = Instant::now();
+
+            loop {
+                let timeout = if batch.is_empty() {
+                    Duration::from_secs(60)
+                } else {
+                    FLUSH_INTERVAL.saturating_sub(last_flush.elapsed())
+                };
+
+                match rx.recv_timeout(timeout) {
+                    Ok(chunk) => {
+                        batch.push_str(&chunk);
+                        if batch.len() >= MAX_BATCH_BYTES || last_flush.elapsed() >= FLUSH_INTERVAL
+                        {
+                            let data = std::mem::take(&mut batch);
+                            let _ = emit_app.emit(
+                                "pty-output",
+                                PtyOutputEvent {
+                                    session_id: emit_session_id.clone(),
+                                    data,
+                                },
+                            );
+                            last_flush = Instant::now();
+                        }
                     }
-                    if let Some(url) = extract_local_url(&chunk) {
-                        if last_url.as_deref() != Some(url.as_str()) {
-                            last_url = Some(url.clone());
-                            let _ = app.emit(
-                                "pty-url",
-                                PtyUrlEvent {
-                                    session_id: session_id.clone(),
-                                    url,
+                    Err(RecvTimeoutError::Timeout) => {
+                        if !batch.is_empty() {
+                            let data = std::mem::take(&mut batch);
+                            let _ = emit_app.emit(
+                                "pty-output",
+                                PtyOutputEvent {
+                                    session_id: emit_session_id.clone(),
+                                    data,
+                                },
+                            );
+                            last_flush = Instant::now();
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
+                        if !batch.is_empty() {
+                            let _ = emit_app.emit(
+                                "pty-output",
+                                PtyOutputEvent {
+                                    session_id: emit_session_id.clone(),
+                                    data: batch,
                                 },
                             );
                         }
+                        break;
                     }
-                    let osc_updates = parse_osc_7501(&chunk);
-                    if !osc_updates.is_empty() {
-                        saw_osc = true;
-                        for update in osc_updates {
-                            let _ = app.emit(
-                                "pty-status",
-                                PtyStatusEvent {
-                                    session_id: session_id.clone(),
-                                    update,
-                                },
-                            );
-                        }
-                    } else if !saw_osc {
-                        if let Some(update) = detect_heuristic_prompt(&chunk) {
-                            let _ = app.emit(
-                                "pty-status",
-                                PtyStatusEvent {
-                                    session_id: session_id.clone(),
-                                    update,
-                                },
-                            );
-                        }
-                    }
-                    let _ = tx.send(chunk);
                 }
-                Err(_) => break,
             }
-        }
-        if !pending.is_empty() {
-            let tail = String::from_utf8_lossy(&pending).into_owned();
-            let _ = tx.send(tail);
-        }
-        drop(tx);
-        let code = child.wait().ok().map(|s| s.exit_code());
-        if let Ok(mut guard) = sessions_ref.lock() {
-            guard.remove(&session_id);
-        }
-        let _ = app.emit("pty-exit", PtyExitEvent { session_id, code });
-    });
+        });
 
-    Ok(())
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            let mut pending = Vec::with_capacity(4096);
+            let mut saw_osc = false;
+            let mut last_url: Option<String> = None;
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        pending.extend_from_slice(&buf[..n]);
+                        let chunk = drain_valid_utf8(&mut pending);
+                        if chunk.is_empty() {
+                            continue;
+                        }
+                        if let Some(url) = extract_local_url(&chunk) {
+                            if last_url.as_deref() != Some(url.as_str()) {
+                                last_url = Some(url.clone());
+                                let _ = app.emit(
+                                    "pty-url",
+                                    PtyUrlEvent {
+                                        session_id: session_id.clone(),
+                                        url,
+                                    },
+                                );
+                            }
+                        }
+                        let osc_updates = parse_osc_7501(&chunk);
+                        if !osc_updates.is_empty() {
+                            saw_osc = true;
+                            for update in osc_updates {
+                                let _ = app.emit(
+                                    "pty-status",
+                                    PtyStatusEvent {
+                                        session_id: session_id.clone(),
+                                        update,
+                                    },
+                                );
+                            }
+                        } else if !saw_osc {
+                            if let Some(update) = detect_heuristic_prompt(&chunk) {
+                                let _ = app.emit(
+                                    "pty-status",
+                                    PtyStatusEvent {
+                                        session_id: session_id.clone(),
+                                        update,
+                                    },
+                                );
+                            }
+                        }
+                        let _ = tx.send(chunk);
+                    }
+                    Err(_) => break,
+                }
+            }
+            if !pending.is_empty() {
+                let tail = String::from_utf8_lossy(&pending).into_owned();
+                let _ = tx.send(tail);
+            }
+            drop(tx);
+            let code = child.wait().ok().map(|s| s.exit_code());
+            if let Ok(mut guard) = sessions_ref.lock() {
+                guard.remove(&session_id);
+            }
+            let _ = app.emit("pty-exit", PtyExitEvent { session_id, code });
+        });
+
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]

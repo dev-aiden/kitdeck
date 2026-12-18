@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "../lib/projects";
 import {
   createGitCheckpoint,
@@ -19,6 +19,8 @@ export interface GitSafetyPanelProps {
   onNotice?: (title: string, body: string) => void;
 }
 
+const MAX_DIFF_LINES = 400;
+
 function formatRelativeTime(unixSeconds: number): string {
   if (!unixSeconds) return "";
   const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
@@ -29,6 +31,10 @@ function formatRelativeTime(unixSeconds: number): string {
   if (hours < 24) return `${hours}시간 전`;
   const days = Math.floor(hours / 24);
   return `${days}일 전`;
+}
+
+function filesSignature(list: ChangedFile[]): string {
+  return list.map((f) => `${f.status}:${f.path}:${f.additions}:${f.deletions}`).join("|");
 }
 
 export function GitSafetyPanel({
@@ -51,18 +57,41 @@ export function GitSafetyPanel({
   const [confirmRestoreRef, setConfirmRestoreRef] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Keep callback props in refs so re-renders of App never re-trigger polling effects.
+  const onBranchRef = useRef(onBranchDetected);
+  const onCountRef = useRef(onChangedCount);
+  const onNoticeRef = useRef(onNotice);
+  onBranchRef.current = onBranchDetected;
+  onCountRef.current = onChangedCount;
+  onNoticeRef.current = onNotice;
+
+  const projectId = project?.id ?? null;
+  const projectPath = project?.path ?? null;
+  const projectName = project?.name ?? "";
+
+  const inFlightRef = useRef(false);
+  const lastFilesSigRef = useRef("");
+  const [filesVersion, setFilesVersion] = useState(0);
+
   const refreshAll = useCallback(async () => {
-    if (!project) return;
+    if (!projectId || !projectPath || inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       setErrorMsg(null);
-      const summary = await getGitStatus(project.path);
+      const summary = await getGitStatus(projectPath);
       setIsRepo(summary.is_repo);
-      setFiles(summary.files);
-      onBranchDetected?.(project.id, summary.is_repo, summary.branch);
-      onChangedCount?.(summary.files.length);
+      onBranchRef.current?.(projectId, summary.is_repo, summary.branch);
+      onCountRef.current?.(summary.files.length);
+
+      const nextSig = filesSignature(summary.files);
+      if (nextSig !== lastFilesSigRef.current) {
+        lastFilesSigRef.current = nextSig;
+        setFiles(summary.files);
+        setFilesVersion((v) => v + 1);
+      }
 
       if (summary.is_repo) {
-        const cps = await listGitCheckpoints(project.path);
+        const cps = await listGitCheckpoints(projectPath);
         setCheckpoints(cps);
         setSelectedPath((prev) => {
           if (prev && summary.files.some((f) => f.path === prev)) return prev;
@@ -75,35 +104,39 @@ export function GitSafetyPanel({
       }
     } catch (err) {
       setErrorMsg(String(err));
+    } finally {
+      inFlightRef.current = false;
     }
-  }, [project, onBranchDetected, onChangedCount]);
+  }, [projectId, projectPath]);
 
-  // Initial load + gentle 4s polling while a project is active
+  // Initial load + gentle 5s polling (paused when window is unfocused)
   useEffect(() => {
-    if (!project) {
+    lastFilesSigRef.current = "";
+    if (!projectId || !projectPath) {
       setFiles([]);
       setCheckpoints([]);
       setSelectedPath(null);
       setDiffText("");
-      onChangedCount?.(0);
+      onCountRef.current?.(0);
       return;
     }
     void refreshAll();
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && !document.hasFocus()) return;
       void refreshAll();
-    }, 4000);
+    }, 5000);
     return () => clearInterval(timer);
-  }, [project?.id, project?.path, refreshTrigger, refreshAll, onChangedCount]);
+  }, [projectId, projectPath, refreshTrigger, refreshAll]);
 
-  // Fetch diff whenever the selected changed file changes
+  // Fetch diff only when selected file or filesVersion actually changes
   useEffect(() => {
-    if (!project || !isRepo || !selectedPath) {
+    if (!projectPath || !isRepo || !selectedPath) {
       setDiffText("");
       return;
     }
     let cancelled = false;
     setDiffLoading(true);
-    void getGitFileDiff(project.path, selectedPath)
+    void getGitFileDiff(projectPath, selectedPath)
       .then((text) => {
         if (!cancelled) setDiffText(text);
       })
@@ -116,14 +149,17 @@ export function GitSafetyPanel({
     return () => {
       cancelled = true;
     };
-  }, [project?.path, isRepo, selectedPath, files]);
+  }, [projectPath, isRepo, selectedPath, filesVersion]);
 
   const handleInitGit = async () => {
-    if (!project) return;
+    if (!projectPath) return;
     setBusy(true);
     try {
-      await initGitRepo(project.path);
-      onNotice?.("Git 저장소 초기화 완료", `${project.name}에서 변경 추적과 체크포인트를 사용할 수 있습니다.`);
+      await initGitRepo(projectPath);
+      onNoticeRef.current?.(
+        "Git 저장소 초기화 완료",
+        `${projectName}에서 변경 추적과 체크포인트를 사용할 수 있습니다.`
+      );
       await refreshAll();
     } catch (err) {
       setErrorMsg(String(err));
@@ -134,13 +170,13 @@ export function GitSafetyPanel({
 
   const handleCreateCheckpoint = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!project) return;
+    if (!projectPath) return;
     setBusy(true);
     try {
-      const created = await createGitCheckpoint(project.path, cpLabel.trim() || undefined);
+      const created = await createGitCheckpoint(projectPath, cpLabel.trim() || undefined);
       setCpLabel("");
       setTab("checkpoints");
-      onNotice?.("Git 체크포인트 저장됨", `"${created.label}" (${created.commit})`);
+      onNoticeRef.current?.("Git 체크포인트 저장됨", `"${created.label}" (${created.commit})`);
       await refreshAll();
     } catch (err) {
       setErrorMsg(String(err));
@@ -150,12 +186,12 @@ export function GitSafetyPanel({
   };
 
   const handleRestore = async (cp: GitCheckpoint) => {
-    if (!project) return;
+    if (!projectPath) return;
     setBusy(true);
     try {
-      await restoreGitCheckpoint(project.path, cp.ref_name);
+      await restoreGitCheckpoint(projectPath, cp.ref_name);
       setConfirmRestoreRef(null);
-      onNotice?.(
+      onNoticeRef.current?.(
         "체크포인트 복구 완료",
         `"${cp.label}" 시점으로 되돌렸습니다. 직전 상태는 자동 백업되었습니다.`
       );
@@ -176,6 +212,10 @@ export function GitSafetyPanel({
       </aside>
     );
   }
+
+  const allDiffLines = diffText ? diffText.split("\n") : [];
+  const visibleDiffLines = allDiffLines.slice(0, MAX_DIFF_LINES);
+  const truncatedLines = Math.max(0, allDiffLines.length - MAX_DIFF_LINES);
 
   return (
     <aside className="w-80 shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0">
@@ -293,37 +333,50 @@ export function GitSafetyPanel({
             <div className="flex-1 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed bg-zinc-950 space-y-0.5">
               {diffLoading ? (
                 <div className="text-zinc-500">불러오는 중…</div>
-              ) : !diffText ? (
+              ) : visibleDiffLines.length === 0 ? (
                 <div className="text-zinc-500">표시할 변경 내용이 없습니다.</div>
               ) : (
-                diffText.split("\n").map((line, i) => {
-                  if (line.startsWith("+") && !line.startsWith("+++")) {
+                <>
+                  {visibleDiffLines.map((line, i) => {
+                    if (line.startsWith("+") && !line.startsWith("+++")) {
+                      return (
+                        <div
+                          key={i}
+                          className="px-1 rounded bg-emerald-950/60 text-emerald-300 whitespace-pre"
+                        >
+                          {line}
+                        </div>
+                      );
+                    }
+                    if (line.startsWith("-") && !line.startsWith("---")) {
+                      return (
+                        <div
+                          key={i}
+                          className="px-1 rounded bg-rose-950/60 text-rose-300 whitespace-pre"
+                        >
+                          {line}
+                        </div>
+                      );
+                    }
+                    if (line.startsWith("@@")) {
+                      return (
+                        <div key={i} className="px-1 text-blue-400 whitespace-pre">
+                          {line}
+                        </div>
+                      );
+                    }
                     return (
-                      <div key={i} className="px-1 rounded bg-emerald-950/60 text-emerald-300 whitespace-pre">
+                      <div key={i} className="px-1 text-zinc-400 whitespace-pre">
                         {line}
                       </div>
                     );
-                  }
-                  if (line.startsWith("-") && !line.startsWith("---")) {
-                    return (
-                      <div key={i} className="px-1 rounded bg-rose-950/60 text-rose-300 whitespace-pre">
-                        {line}
-                      </div>
-                    );
-                  }
-                  if (line.startsWith("@@")) {
-                    return (
-                      <div key={i} className="px-1 text-blue-400 whitespace-pre">
-                        {line}
-                      </div>
-                    );
-                  }
-                  return (
-                    <div key={i} className="px-1 text-zinc-400 whitespace-pre">
-                      {line}
+                  })}
+                  {truncatedLines > 0 && (
+                    <div className="pt-2 text-zinc-500">
+                      … {truncatedLines}줄 생략됨 (성능을 위해 상위 {MAX_DIFF_LINES}줄만 표시)
                     </div>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
           </div>

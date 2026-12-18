@@ -112,37 +112,51 @@ pub fn resolved_path() -> &'static OsString {
     })
 }
 
-/// Detect installed AI coding CLIs using the resolved login-shell / Windows PATH
-/// without invoking them or reading any auth files.
-#[tauri::command]
-pub fn detect_clis() -> Vec<DetectedCli> {
+/// Resolve a command name (e.g. `claude`, `codex`) to its full executable path
+/// using the enriched login-shell / Windows PATH.
+pub fn resolve_command(command: &str) -> String {
     let path_env = resolved_path();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    which::which_in(command, Some(path_env), &cwd)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| command.to_string())
+}
 
-    // Ensure Windows PATHEXT covers `.CMD` / `.BAT` (npm global shims like claude.cmd / codex.cmd).
-    #[cfg(target_os = "windows")]
-    if std::env::var_os("PATHEXT").is_none() {
-        std::env::set_var("PATHEXT", ".COM;.EXE;.BAT;.CMD");
-    }
+/// Detect installed AI coding CLIs using the resolved login-shell / Windows PATH
+/// on a background blocking thread so the UI thread never stalls.
+#[tauri::command]
+pub async fn detect_clis() -> Vec<DetectedCli> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let path_env = resolved_path();
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
-    let candidates = [
-        ("claude", "Claude Code", "claude"),
-        ("codex", "Codex CLI", "codex"),
-    ];
+        // Ensure Windows PATHEXT covers `.CMD` / `.BAT` (npm global shims like claude.cmd / codex.cmd).
+        #[cfg(target_os = "windows")]
+        if std::env::var_os("PATHEXT").is_none() {
+            std::env::set_var("PATHEXT", ".COM;.EXE;.BAT;.CMD");
+        }
 
-    candidates
-        .into_iter()
-        .map(|(id, name, command)| {
-            let found = which::which_in(command, Some(path_env), &cwd).ok();
-            DetectedCli {
-                id,
-                name,
-                command,
-                installed: found.is_some(),
-                path: found.map(|p| p.to_string_lossy().into_owned()),
-            }
-        })
-        .collect()
+        let candidates = [
+            ("claude", "Claude Code", "claude"),
+            ("codex", "Codex CLI", "codex"),
+        ];
+
+        candidates
+            .into_iter()
+            .map(|(id, name, command)| {
+                let found = which::which_in(command, Some(path_env), &cwd).ok();
+                DetectedCli {
+                    id,
+                    name,
+                    command,
+                    installed: found.is_some(),
+                    path: found.map(|p| p.to_string_lossy().into_owned()),
+                }
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[cfg(test)]
