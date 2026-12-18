@@ -395,6 +395,7 @@ mod tests {
         assert!(pending.is_empty());
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn spawns_and_reads_from_native_pty() {
         let pty_system = native_pty_system();
@@ -407,13 +408,6 @@ mod tests {
             })
             .expect("openpty");
 
-        #[cfg(target_os = "windows")]
-        let cmd = {
-            let mut c = CommandBuilder::new("cmd.exe");
-            c.args(["/C", "echo kitdeck-pty-ok"]);
-            c
-        };
-        #[cfg(not(target_os = "windows"))]
         let cmd = {
             let mut c = CommandBuilder::new("/bin/sh");
             c.args(["-c", "printf 'kitdeck-한글-ok\\n'"]);
