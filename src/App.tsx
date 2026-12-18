@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NewSessionModal } from "./components/NewSessionModal";
+import { NewSessionModal, type PresetLaunchSpec } from "./components/NewSessionModal";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { TerminalPane } from "./components/TerminalPane";
 import {
@@ -142,7 +142,7 @@ export default function App() {
   );
 
   const launchSession = useCallback(
-    (projectId: string, title: string, command?: string) => {
+    (projectId: string, title: string, command?: string, initialInput?: string) => {
       const proj = projects.find((p) => p.id === projectId);
       if (!proj) return;
 
@@ -153,6 +153,7 @@ export default function App() {
         title,
         cwd: proj.path,
         command,
+        initialInput,
         status: "idle",
         statusMessage: null,
       };
@@ -168,6 +169,45 @@ export default function App() {
       }
     },
     [projects, splitOpen, activeSessionByProject, secondarySessionByProject]
+  );
+
+  const launchPreset = useCallback(
+    (projectId: string, preset: PresetLaunchSpec) => {
+      const proj = projects.find((p) => p.id === projectId);
+      if (!proj) return;
+
+      const now = Date.now();
+      const primaryId = `sess-${now}-p-${Math.random().toString(36).slice(2, 5)}`;
+      const secondaryId = `sess-${now}-s-${Math.random().toString(36).slice(2, 5)}`;
+
+      const primarySession: TerminalSession = {
+        id: primaryId,
+        projectId: proj.id,
+        title: preset.primary.title,
+        cwd: proj.path,
+        command: preset.primary.command,
+        initialInput: preset.primary.initialInput,
+        status: "idle",
+        statusMessage: null,
+      };
+      const secondarySession: TerminalSession = {
+        id: secondaryId,
+        projectId: proj.id,
+        title: preset.secondary.title,
+        cwd: proj.path,
+        command: preset.secondary.command,
+        initialInput: preset.secondary.initialInput,
+        status: "idle",
+        statusMessage: null,
+      };
+
+      setSessions((prev) => [...prev, primarySession, secondarySession]);
+      setActiveProjectId(proj.id);
+      setActiveSessionByProject((prev) => ({ ...prev, [proj.id]: primaryId }));
+      setSecondarySessionByProject((prev) => ({ ...prev, [proj.id]: secondaryId }));
+      setSplitOpen(true);
+    },
+    [projects]
   );
 
   const closeSession = useCallback((sessionId: string) => {
@@ -462,19 +502,42 @@ export default function App() {
             const isSecondary =
               activeProject?.id === s.projectId && s.id === effectiveSecondaryId;
             const isVisible = isPrimary || isSecondary;
+            const otherSessions = activeProject
+              ? activeProjectSessions.filter((item) => item.id !== activeSessionId)
+              : [];
             return (
               <div
                 key={s.id}
                 className={`${
                   isVisible ? "flex" : "hidden"
                 } flex-1 flex-col min-w-0 min-h-0 ${
-                  isSecondary ? "border-l border-zinc-800" : ""
+                  isSecondary ? "order-2 border-l border-zinc-800" : "order-1"
                 }`}
               >
-                <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
+                <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
-                    <span className="font-medium truncate">{s.title}</span>
+                    {isSecondary && activeProject && otherSessions.length > 1 ? (
+                      <select
+                        value={s.id}
+                        onChange={(e) =>
+                          setSecondarySessionByProject((prev) => ({
+                            ...prev,
+                            [activeProject.id]: e.target.value,
+                          }))
+                        }
+                        className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-xs font-medium text-zinc-100 focus:outline-none focus:border-blue-500 cursor-pointer max-w-40"
+                        title="보조 패인 세션 선택"
+                      >
+                        {otherSessions.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.title}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="font-medium truncate">{s.title}</span>
+                    )}
                     <span
                       className={`text-[11px] px-1.5 py-0.5 rounded border shrink-0 ${STATUS_BADGE[s.status].badge}`}
                     >
@@ -484,26 +547,115 @@ export default function App() {
                       {s.command ?? "shell"}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => closeSession(s.id)}
-                    className="text-zinc-500 hover:text-zinc-200 px-1"
-                    title="세션 종료"
-                  >
-                    ✕
-                  </button>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {isSecondary && activeProject && activeSessionId && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const prevPrimary = activeSessionId;
+                            const prevSecondary = s.id;
+                            setActiveSessionByProject((prev) => ({
+                              ...prev,
+                              [activeProject.id]: prevSecondary,
+                            }));
+                            setSecondarySessionByProject((prev) => ({
+                              ...prev,
+                              [activeProject.id]: prevPrimary,
+                            }));
+                          }}
+                          className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                          title="좌우 패인 교체"
+                        >
+                          ⇄
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSplitOpen(false)}
+                          className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                          title="2분할 닫기 (세션은 백그라운드 유지)"
+                        >
+                          분할 닫기
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => closeSession(s.id)}
+                      className="text-zinc-500 hover:text-zinc-200 px-1"
+                      title="세션 종료"
+                    >
+                      ✕
+                    </button>
+                  </div>
                 </div>
                 <TerminalPane
                   sessionId={s.id}
                   cwd={s.cwd}
                   command={s.command}
+                  initialInput={s.initialInput}
                   fontSize={fontSize}
                   visible={isVisible}
+                  layoutKey={`${splitOpen}-${rightOpen}-${effectiveSecondaryId ?? ""}`}
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
                 />
               </div>
             );
           })}
+
+          {/* Helpful right split placeholder when split is enabled with only 1 session */}
+          {splitOpen && activeProject && activeProjectSessions.length === 1 && (
+            <div className="order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-zinc-800 bg-zinc-950">
+              <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
+                <span className="text-zinc-400">보조 분할 패인</span>
+                <button
+                  type="button"
+                  onClick={() => setSplitOpen(false)}
+                  className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                >
+                  분할 닫기
+                </button>
+              </div>
+              <div className="flex-1 flex items-center justify-center p-6 text-center">
+                <div className="max-w-xs space-y-3">
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    오른쪽에 나란히 띄울 작업을 선택하세요.
+                  </p>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        launchSession(activeProject.id, "Dev 서버", undefined, "npm run dev\r")
+                      }
+                      className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-blue-500 text-xs font-medium text-zinc-100 transition"
+                    >
+                      + Dev 서버 (npm run dev)
+                    </button>
+                    {clis
+                      .filter((c) => c.installed)
+                      .map((cli) => (
+                        <button
+                          key={cli.id}
+                          type="button"
+                          onClick={() => launchSession(activeProject.id, cli.name, cli.command)}
+                          className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-blue-500 text-xs font-medium text-zinc-100 transition"
+                        >
+                          + {cli.name}
+                        </button>
+                      ))}
+                    <button
+                      type="button"
+                      onClick={() => launchSession(activeProject.id, "일반 셸")}
+                      className="w-full py-2 px-3 rounded-md border border-zinc-800 bg-zinc-900/50 hover:border-zinc-600 text-xs text-zinc-300 transition"
+                    >
+                      + 일반 셸
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </main>
 
         {/* Right Safety Panel (placeholder for #5) */}
@@ -526,9 +678,14 @@ export default function App() {
         project={modalProject}
         clis={clis}
         onClose={() => setModalProjectId(null)}
-        onLaunch={(title, command) => {
+        onLaunch={(title, command, initialInput) => {
           if (modalProject) {
-            launchSession(modalProject.id, title, command);
+            launchSession(modalProject.id, title, command, initialInput);
+          }
+        }}
+        onLaunchPreset={(preset) => {
+          if (modalProject) {
+            launchPreset(modalProject.id, preset);
           }
         }}
       />

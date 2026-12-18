@@ -1,13 +1,19 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Project } from "../lib/projects";
 import type { DetectedCli } from "../lib/tauri";
+
+export interface PresetLaunchSpec {
+  primary: { title: string; command?: string; initialInput?: string };
+  secondary: { title: string; command?: string; initialInput?: string };
+}
 
 export interface NewSessionModalProps {
   open: boolean;
   project: Project | null;
   clis: DetectedCli[];
   onClose: () => void;
-  onLaunch: (title: string, command?: string) => void;
+  onLaunch: (title: string, command?: string, initialInput?: string) => void;
+  onLaunchPreset: (preset: PresetLaunchSpec) => void;
 }
 
 export function NewSessionModal({
@@ -16,7 +22,10 @@ export function NewSessionModal({
   clis,
   onClose,
   onLaunch,
+  onLaunchPreset,
 }: NewSessionModalProps) {
+  const [devCommand, setDevCommand] = useState("npm run dev");
+
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -54,67 +63,143 @@ export function NewSessionModal({
           </button>
         </div>
 
-        <div className="p-4 space-y-2.5">
-          <p className="text-xs text-zinc-400">
-            명령어를 입력할 필요 없이 원하는 도구를 눌러 바로 실행합니다.
-          </p>
-
-          <button
-            type="button"
-            disabled={!claude?.installed}
-            onClick={() => {
-              onLaunch("Claude Code", claude?.command ?? "claude");
-              onClose();
-            }}
-            className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2"
-          >
-            <div>
-              <div className="text-xs font-semibold text-zinc-100">Claude Code</div>
-              <div className="text-xs text-zinc-400 mt-0.5">
-                설계·구현·리팩토링 에이전트 시작
-              </div>
+        <div className="p-4 space-y-4">
+          {/* Single session launchers */}
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+              단일 작업
             </div>
-            <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 shrink-0">
-              {claude?.installed ? "추천" : "미설치"}
-            </span>
-          </button>
 
-          <button
-            type="button"
-            disabled={!codex?.installed}
-            onClick={() => {
-              onLaunch("Codex CLI", codex?.command ?? "codex");
-              onClose();
-            }}
-            className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2"
-          >
-            <div>
-              <div className="text-xs font-semibold text-zinc-100">Codex CLI</div>
-              <div className="text-xs text-zinc-400 mt-0.5">
-                병렬 테스트·코드 리뷰·보조 에이전트 시작
+            <button
+              type="button"
+              disabled={!claude?.installed}
+              onClick={() => {
+                onLaunch("Claude Code", claude?.command ?? "claude");
+                onClose();
+              }}
+              className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2"
+            >
+              <div>
+                <div className="text-xs font-semibold text-zinc-100">Claude Code</div>
+                <div className="text-xs text-zinc-400 mt-0.5">
+                  설계·구현·리팩토링 에이전트 시작
+                </div>
               </div>
-            </div>
-            <span className="text-xs text-zinc-400 shrink-0">
-              {codex?.installed ? "→" : "미설치"}
-            </span>
-          </button>
+              <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 shrink-0">
+                {claude?.installed ? "추천" : "미설치"}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onLaunch("일반 셸");
-              onClose();
-            }}
-            className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 transition flex items-center justify-between gap-2"
-          >
-            <div>
-              <div className="text-xs font-semibold text-zinc-100">일반 터미널 (Shell)</div>
-              <div className="text-xs text-zinc-400 mt-0.5">
-                Dev 서버 실행이나 직접 명령어 입력용
+            <button
+              type="button"
+              disabled={!codex?.installed}
+              onClick={() => {
+                onLaunch("Codex CLI", codex?.command ?? "codex");
+                onClose();
+              }}
+              className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2"
+            >
+              <div>
+                <div className="text-xs font-semibold text-zinc-100">Codex CLI</div>
+                <div className="text-xs text-zinc-400 mt-0.5">
+                  병렬 테스트·코드 리뷰·보조 에이전트 시작
+                </div>
               </div>
+              <span className="text-xs text-zinc-400 shrink-0">
+                {codex?.installed ? "→" : "미설치"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onLaunch("일반 셸");
+                onClose();
+              }}
+              className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 transition flex items-center justify-between gap-2"
+            >
+              <div>
+                <div className="text-xs font-semibold text-zinc-100">일반 터미널 (Shell)</div>
+                <div className="text-xs text-zinc-400 mt-0.5">
+                  Dev 서버 실행이나 직접 명령어 입력용
+                </div>
+              </div>
+              <span className="text-xs text-zinc-400 shrink-0">→</span>
+            </button>
+          </div>
+
+          {/* One-click 2-pane split presets */}
+          <div className="pt-3 border-t border-zinc-800 space-y-2.5">
+            <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
+              원클릭 2분할 프리셋
             </div>
-            <span className="text-xs text-zinc-400 shrink-0">→</span>
-          </button>
+
+            <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-zinc-100">
+                    ⚡ 웹 개발 프리셋 (2분할)
+                  </div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    왼쪽 {claude?.installed ? "Claude Code" : "기본 셸"} + 오른쪽 Dev 서버 동시 실행
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = devCommand.trim();
+                    onLaunchPreset({
+                      primary: claude?.installed
+                        ? { title: "Claude Code", command: claude.command }
+                        : { title: "기본 셸" },
+                      secondary: {
+                        title: "Dev 서버",
+                        initialInput: trimmed ? `${trimmed}\r` : undefined,
+                      },
+                    });
+                    onClose();
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0 transition"
+                >
+                  실행
+                </button>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-zinc-400">
+                <span className="shrink-0">서버 명령</span>
+                <input
+                  type="text"
+                  value={devCommand}
+                  onChange={(e) => setDevCommand(e.target.value)}
+                  placeholder="예: npm run dev (비워두면 셸만 열기)"
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 font-mono text-xs focus:outline-none focus:border-blue-500"
+                />
+              </label>
+            </div>
+
+            {claude?.installed && codex?.installed && (
+              <button
+                type="button"
+                onClick={() => {
+                  onLaunchPreset({
+                    primary: { title: "Claude Code", command: claude.command },
+                    secondary: { title: "Codex CLI", command: codex.command },
+                  });
+                  onClose();
+                }}
+                className="w-full text-left p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 transition flex items-center justify-between gap-2"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-zinc-100">
+                    ⚡ 병렬 에이전트 프리셋 (2분할)
+                  </div>
+                  <div className="text-xs text-zinc-400 mt-0.5">
+                    Claude Code와 Codex CLI를 좌우로 나란히 실행
+                  </div>
+                </div>
+                <span className="text-xs text-zinc-400 shrink-0">→</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -6,6 +6,7 @@ export interface TerminalSession {
   title: string;
   cwd: string;
   command?: string;
+  initialInput?: string;
   status: AgentStatus;
   statusMessage: string | null;
 }

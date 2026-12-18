@@ -21,8 +21,10 @@ export interface TerminalPaneProps {
   sessionId: string;
   cwd: string;
   command?: string;
+  initialInput?: string;
   fontSize?: number;
   visible?: boolean;
+  layoutKey?: string;
   onStatusChange?: (update: StatusUpdate) => void;
   onExit?: (code: number | null) => void;
 }
@@ -31,8 +33,10 @@ export function TerminalPane({
   sessionId,
   cwd,
   command,
+  initialInput,
   fontSize = 13,
   visible = true,
+  layoutKey,
   onStatusChange,
   onExit,
 }: TerminalPaneProps) {
@@ -271,6 +275,13 @@ export function TerminalPane({
           cols: term.cols || 80,
           rows: term.rows || 24,
         });
+        if (initialInput && !disposed) {
+          setTimeout(() => {
+            if (!disposed) {
+              void writeSession(sessionId, initialInput);
+            }
+          }, 250);
+        }
       } catch (err) {
         term.writeln(`\x1b[31m[터미널 시작 실패] ${String(err)}\x1b[0m`);
       }
@@ -295,7 +306,7 @@ export function TerminalPane({
       fitRef.current = null;
       searchRef.current = null;
     };
-  }, [sessionId, cwd, command]);
+  }, [sessionId, cwd, command, initialInput]);
 
   // Update font size live without restarting the PTY session
   useEffect(() => {
@@ -307,17 +318,21 @@ export function TerminalPane({
     }
   }, [fontSize, sessionId]);
 
-  // Refit & focus when pane becomes visible again
+  // Refit & focus when pane becomes visible or split/panel layout changes
   useEffect(() => {
     if (!visible || !termRef.current || !fitRef.current) return;
-    requestAnimationFrame(() => {
-      fitRef.current?.fit();
-      if (isTauriRuntime() && termRef.current) {
-        void resizeSession(sessionId, termRef.current.cols, termRef.current.rows);
+    const raf = requestAnimationFrame(() => {
+      try {
+        fitRef.current?.fit();
+        if (isTauriRuntime() && termRef.current) {
+          void resizeSession(sessionId, termRef.current.cols, termRef.current.rows);
+        }
+      } catch {
+        // Ignore transient layout measurements
       }
-      termRef.current?.focus();
     });
-  }, [visible, sessionId]);
+    return () => cancelAnimationFrame(raf);
+  }, [visible, layoutKey, sessionId]);
 
   const handleFind = (direction: "next" | "prev") => {
     if (!searchQuery) return;
