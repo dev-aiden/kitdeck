@@ -33,6 +33,7 @@ Download the latest installer for your OS from **[Releases](https://github.com/d
 
 ```sh
 brew tap dev-aiden/kitdeck https://github.com/dev-aiden/kitdeck.git
+brew trust dev-aiden/kitdeck
 brew install --cask kitdeck
 xattr -cr /Applications/Kitdeck.app
 ```
