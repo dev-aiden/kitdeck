@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { FileTypeIcon, FolderIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import type { UiLanguage } from "../lib/settings";
@@ -188,9 +189,14 @@ export function ProjectExplorerPanel({
             }`}
             title={item.rel_path}
           >
-            <span className="text-[10px] text-zinc-500 w-3 shrink-0">
-              {item.is_dir ? (isOpen ? "▼" : "▶") : "·"}
+            <span className="text-[10px] text-zinc-500 w-3 shrink-0 text-center">
+              {item.is_dir ? (isOpen ? "▾" : "▸") : ""}
             </span>
+            {item.is_dir ? (
+              <FolderIcon open={isOpen} />
+            ) : (
+              <FileTypeIcon filename={item.name} />
+            )}
             <span className="truncate font-mono text-[11px]">{item.name}</span>
           </button>
           {item.is_dir && isOpen && renderTree(item.rel_path, depth + 1)}
@@ -286,10 +292,13 @@ export function ProjectExplorerPanel({
                       <button
                         type="button"
                         onClick={() => void openFile(m.rel_path, m.line_number)}
-                        className="text-left font-mono text-[11px] text-blue-300 hover:underline truncate"
+                        className="text-left font-mono text-[11px] text-blue-300 hover:underline truncate flex items-center gap-1.5 min-w-0"
                         title={`${m.rel_path}:${m.line_number}`}
                       >
-                        {m.rel_path}:{m.line_number}
+                        <FileTypeIcon filename={m.rel_path.split("/").pop() ?? m.rel_path} />
+                        <span className="truncate">
+                          {m.rel_path}:{m.line_number}
+                        </span>
                       </button>
                       {hasActiveSession && onSendToAgent && (
                         <button
@@ -339,6 +348,7 @@ export function ProjectExplorerPanel({
             >
               <div className="px-4 py-2.5 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between gap-2 shrink-0">
                 <div className="min-w-0 flex items-center gap-2">
+                  <FileTypeIcon filename={preview.rel_path.split("/").pop() ?? preview.rel_path} />
                   <span
                     className="font-mono text-xs font-semibold text-zinc-100 truncate"
                     title={preview.rel_path}

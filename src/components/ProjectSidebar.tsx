@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { FolderIcon, SessionKindIcon } from "./Icons";
 import { statusLabel, t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "../lib/sessions";
@@ -106,8 +107,13 @@ export function ProjectSidebar({
         }`}
       >
         <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} />
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dot}`} />
+            <SessionKindIcon
+              command={s.command}
+              title={s.title}
+              hasWorktree={Boolean(s.worktreePath)}
+            />
             <span className="text-xs font-medium truncate">{s.title}</span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -326,6 +332,7 @@ export function ProjectSidebar({
                       >
                         {isExpanded ? "▼" : "▶"}
                       </button>
+                      <FolderIcon open={isExpanded} isGit={proj.isGitRepo} />
                       <span className="text-xs font-semibold truncate">{proj.name}</span>
                       {!isExpanded && hasBlocked && (
                         <span

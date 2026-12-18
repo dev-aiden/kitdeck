@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
+import { SessionKindIcon } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
 import {
@@ -1425,8 +1426,13 @@ export default function App() {
                 }`}
               >
                 <div className="kitdeck-chrome text-zinc-100 h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
+                    <SessionKindIcon
+                      command={s.command}
+                      title={s.title}
+                      hasWorktree={Boolean(s.worktreePath)}
+                    />
                     {isSecondary && activeWorkspaceId && otherSessions.length > 1 ? (
                       <select
                         value={s.id}
