@@ -31,6 +31,8 @@ import {
   getGitStatus,
   mergeGitWorktree,
   openExternalUrl,
+  openInKitroom,
+  openProjectWindow,
   pickProjectDirectory,
   removeGitWorktree,
   sendOsNotification,
@@ -56,6 +58,11 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>(() => loadSavedProjects());
   const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
     const saved = loadSavedProjects();
+    const urlProject =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("project")
+        : null;
+    if (urlProject && saved.some((p) => p.id === urlProject)) return urlProject;
     const lastId = loadActiveProjectId();
     if (lastId && saved.some((p) => p.id === lastId)) return lastId;
     return saved[0]?.id ?? null;
@@ -619,6 +626,31 @@ export default function App() {
           }}
           onCloseSession={closeSession}
           onOpenNewSession={(projectId) => setModalProjectId(projectId)}
+          onOpenProjectWindow={(projectId, projectName) => {
+            void openProjectWindow(projectId, projectName);
+          }}
+          onOpenKitroom={() => {
+            void openInKitroom(activeProject?.path).then((status) => {
+              if (status === "not_installed") {
+                void openExternalUrl("https://github.com/dev-aiden/kitroom/releases/latest");
+                const toastId = `toast-${Date.now()}`;
+                setToasts((list) => [
+                  ...list.slice(-3),
+                  {
+                    id: toastId,
+                    projectId: activeProject?.id ?? "",
+                    sessionId: "",
+                    title: "Kitroom이 설치되어 있지 않습니다",
+                    body: "Kitroom 다운로드 페이지를 브라우저에서 열었습니다.",
+                    kind: "done",
+                  },
+                ]);
+                setTimeout(() => {
+                  setToasts((list) => list.filter((t) => t.id !== toastId));
+                }, 5000);
+              }
+            });
+          }}
         />
 
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}

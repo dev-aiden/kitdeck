@@ -15,6 +15,8 @@ export interface ProjectSidebarProps {
   onSelectSession: (projectId: string, sessionId: string) => void;
   onCloseSession: (sessionId: string) => void;
   onOpenNewSession: (projectId: string) => void;
+  onOpenProjectWindow: (projectId: string, projectName: string) => void;
+  onOpenKitroom: () => void;
 }
 
 export function ProjectSidebar({
@@ -30,6 +32,8 @@ export function ProjectSidebar({
   onSelectSession,
   onCloseSession,
   onOpenNewSession,
+  onOpenProjectWindow,
+  onOpenKitroom,
 }: ProjectSidebarProps) {
   const blockedSessions = sessions.filter((s) => s.status === "blocked");
 
@@ -142,6 +146,17 @@ export function ProjectSidebar({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          onOpenProjectWindow(proj.id, proj.name);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 px-1 text-xs text-zinc-500 hover:text-zinc-200 transition"
+                        title="새 창으로 열기 (듀얼 모니터)"
+                      >
+                        ⧉
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
                           onRemoveProject(proj.id);
                         }}
                         className="opacity-0 group-hover:opacity-100 px-1 text-xs text-zinc-500 hover:text-zinc-200 transition"
@@ -220,24 +235,35 @@ export function ProjectSidebar({
         )}
       </div>
 
-      {/* Footer: Detected CLIs */}
-      <div className="p-3 border-t border-zinc-800 space-y-1.5 shrink-0">
-        <div className="text-xs text-zinc-500">감지된 도구</div>
-        <div className="flex flex-wrap gap-1.5">
-          {clis.map((cli) => (
-            <span
-              key={cli.id}
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-xs"
-            >
+      {/* Footer: Detected CLIs + Kitroom Integration */}
+      <div className="p-3 border-t border-zinc-800 space-y-2.5 shrink-0">
+        <div className="space-y-1.5">
+          <div className="text-xs text-zinc-500">감지된 도구</div>
+          <div className="flex flex-wrap gap-1.5">
+            {clis.map((cli) => (
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  cli.installed ? "bg-emerald-400" : "bg-zinc-500"
-                }`}
-              />
-              {cli.name}
-            </span>
-          ))}
+                key={cli.id}
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-xs"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    cli.installed ? "bg-emerald-400" : "bg-zinc-500"
+                  }`}
+                />
+                {cli.name}
+              </span>
+            ))}
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={onOpenKitroom}
+          className="w-full py-1.5 px-2.5 rounded-md border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 text-xs text-zinc-300 hover:text-zinc-100 flex items-center justify-between transition"
+          title="자매 앱 Kitroom에서 에이전트·스킬·MCP·권한 설정 열기"
+        >
+          <span>⚙ Kitroom에서 설정 관리</span>
+          <span className="text-zinc-500">↗</span>
+        </button>
       </div>
     </aside>
   );

@@ -277,3 +277,18 @@ export async function sendOsNotification(title: string, body: string): Promise<v
   }
 }
 
+export async function openProjectWindow(projectId: string, projectName: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(`/?project=${encodeURIComponent(projectId)}`, "_blank");
+    return;
+  }
+  return invoke("open_project_window", { projectId, projectName });
+}
+
+export async function openInKitroom(projectDir?: string): Promise<"opened" | "not_installed"> {
+  if (!isTauriRuntime()) return "not_installed";
+  const res = await invoke<string>("open_in_kitroom", { projectDir: projectDir ?? null });
+  return res === "opened" ? "opened" : "not_installed";
+}
+
+
