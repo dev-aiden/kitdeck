@@ -19,6 +19,8 @@ pub struct DaemonEndpoint {
     pub pid: u32,
     pub port: u16,
     pub token: String,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +214,59 @@ fn send_json_line(stream: &mut TcpStream, msg: &DaemonResponse) -> std::io::Resu
     stream.flush()
 }
 
+#[cfg(not(target_os = "windows"))]
+fn shell_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn build_session_command(command: Option<&str>) -> CommandBuilder {
+    let trimmed = command.map(str::trim).filter(|s| !s.is_empty());
+
+    #[cfg(target_os = "windows")]
+    {
+        let program = trimmed.map(resolve_command).unwrap_or_else(|| {
+            std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
+        });
+        CommandBuilder::new(program)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+        match trimmed {
+            None => {
+                // Login shell inside a real PTY runs both ~/.zprofile and ~/.zshrc (like iTerm2).
+                let mut cmd = CommandBuilder::new(&shell);
+                cmd.arg("-l");
+                cmd
+            }
+            Some("/bin/sh") => CommandBuilder::new("/bin/sh"),
+            Some(raw) => {
+                // Run CLI commands through the user's login + interactive shell so company
+                // tokens, proxy vars, aliases, and functions from ~/.zprofile / ~/.zshrc
+                // are inherited automatically without requiring re-login.
+                let resolved = resolve_command(raw);
+                let script = if shell.ends_with("fish") {
+                    raw.to_string()
+                } else if raw
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+                {
+                    format!(
+                        "if type {raw} >/dev/null 2>&1; then {raw}; else {}; fi",
+                        shell_single_quote(&resolved)
+                    )
+                } else {
+                    shell_single_quote(&resolved)
+                };
+                let mut cmd = CommandBuilder::new(&shell);
+                cmd.args(["-l", "-i", "-c", &script]);
+                cmd
+            }
+        }
+    }
+}
+
 fn spawn_in_daemon(
     state: Arc<Mutex<DaemonState>>,
     req: SessionMeta,
@@ -228,24 +283,7 @@ fn spawn_in_daemon(
         })
         .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-    let program = req
-        .command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(resolve_command)
-        .unwrap_or_else(|| {
-            #[cfg(target_os = "windows")]
-            {
-                std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string())
-            }
-        });
-
-    let mut cmd = CommandBuilder::new(program);
+    let mut cmd = build_session_command(req.command.as_deref());
     cmd.cwd(&req.cwd);
     cmd.env("PATH", resolved_path());
     cmd.env("TERM", "xterm-256color");
@@ -634,6 +672,7 @@ pub fn run_daemon() {
         pid: std::process::id(),
         port,
         token: (*token).clone(),
+        version: Some(env!("CARGO_PKG_VERSION").to_string()),
     };
     if let Err(e) = write_endpoint(&endpoint) {
         eprintln!("kitdeck-daemon write_endpoint failed: {e}");
@@ -776,5 +815,15 @@ mod tests {
             .unwrap();
             s2.write_all(format!("{kill}\n").as_bytes()).unwrap();
         }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn quotes_shell_paths_safely() {
+        assert_eq!(
+            shell_single_quote("/opt/homebrew/bin/claude"),
+            "'/opt/homebrew/bin/claude'"
+        );
+        assert_eq!(shell_single_quote("it's/bin"), "'it'\\''s/bin'");
     }
 }

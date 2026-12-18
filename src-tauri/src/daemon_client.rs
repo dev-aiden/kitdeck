@@ -69,10 +69,41 @@ fn spawn_detached_daemon() -> Result<(), String> {
 }
 
 fn establish_connection(app: AppHandle) -> Result<ActiveConn, String> {
+    let current_ver = env!("CARGO_PKG_VERSION");
+
     // 1. Try existing daemon endpoint first.
     if let Some(ep) = read_endpoint() {
-        if let Some((writer, reader)) = try_connect(&ep) {
-            return Ok(start_reader_loop(app, writer, reader));
+        if let Some((mut writer, mut reader)) = try_connect(&ep) {
+            if ep.version.as_deref() == Some(current_ver) {
+                return Ok(start_reader_loop(app, writer, reader));
+            }
+            // Older daemon detected (e.g. after upgrading Kitdeck).
+            // Only replace it automatically if it has 0 active sessions so running work is never lost.
+            let list_req = serde_json::to_string(&DaemonRequest::ListSessions).unwrap_or_default();
+            let is_idle = writer
+                .write_all(format!("{list_req}\n").as_bytes())
+                .and_then(|_| writer.flush())
+                .ok()
+                .and_then(|_| {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).ok()?;
+                    match serde_json::from_str::<DaemonResponse>(line.trim()).ok()? {
+                        DaemonResponse::Sessions { sessions } => Some(sessions.is_empty()),
+                        _ => None,
+                    }
+                })
+                .unwrap_or(false);
+
+            if is_idle {
+                let stop_req = serde_json::to_string(&DaemonRequest::Shutdown).unwrap_or_default();
+                let _ = writer.write_all(format!("{stop_req}\n").as_bytes());
+                let _ = writer.flush();
+                drop(writer);
+                drop(reader);
+                std::thread::sleep(Duration::from_millis(120));
+            } else {
+                return Ok(start_reader_loop(app, writer, reader));
+            }
         }
     }
 
@@ -82,8 +113,10 @@ fn establish_connection(app: AppHandle) -> Result<ActiveConn, String> {
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(80));
         if let Some(ep) = read_endpoint() {
-            if let Some((writer, reader)) = try_connect(&ep) {
-                return Ok(start_reader_loop(app, writer, reader));
+            if ep.version.as_deref() == Some(current_ver) {
+                if let Some((writer, reader)) = try_connect(&ep) {
+                    return Ok(start_reader_loop(app, writer, reader));
+                }
             }
         }
     }
