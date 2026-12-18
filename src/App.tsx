@@ -27,6 +27,7 @@ import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prom
 import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "./lib/sessions";
 import {
   loadSettings,
+  resolveTerminalFontCss,
   resolveTheme,
   saveSettings,
   type AppSettings,
@@ -878,10 +879,17 @@ export default function App() {
     handleShutdownDaemon,
   ]);
 
+  const resolvedTheme = resolveTheme(settings.theme);
+  const terminalFontCss = resolveTerminalFontCss(settings.fontFamily);
+
   return (
-    <div className="h-full flex flex-col bg-zinc-950 text-zinc-100 kitdeck-chrome">
+    <div
+      className={`h-full flex flex-col ${
+        resolvedTheme === "light" ? "bg-white text-zinc-900" : "bg-zinc-950 text-zinc-100"
+      }`}
+    >
       {/* Top Bar */}
-      <header className="h-11 shrink-0 border-b border-zinc-800 bg-zinc-900/80 px-3 flex items-center justify-between gap-2">
+      <header className="kitdeck-chrome h-11 shrink-0 border-b border-zinc-800 bg-zinc-900/80 px-3 flex items-center justify-between gap-2 text-zinc-100">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-6 h-6 rounded-md bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
             K
@@ -1319,7 +1327,7 @@ export default function App() {
                   isSecondary ? "order-2 border-l border-zinc-800" : "order-1"
                 }`}
               >
-                <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
+                <div className="kitdeck-chrome text-zinc-100 h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
                     {isSecondary && activeWorkspaceId && otherSessions.length > 1 ? (
@@ -1474,6 +1482,8 @@ export default function App() {
                   worktreeBranch={s.worktreeBranch}
                   reattached={s.reattached}
                   fontSize={fontSize}
+                  fontFamily={terminalFontCss}
+                  themeMode={resolvedTheme}
                   visible={isVisible}
                   layoutKey={`${splitOpen}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
@@ -1602,7 +1612,7 @@ export default function App() {
 
           return (
             <aside
-              className={`${
+              className={`kitdeck-chrome text-zinc-100 ${
                 rightTab === "preview" ? "w-[420px]" : rightTab === "explorer" ? "w-96" : "w-80"
               } shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0`}
             >

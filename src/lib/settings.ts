@@ -1,10 +1,52 @@
 export type ThemeMode = "dark" | "light" | "system";
 export type UiLanguage = "ko" | "en";
 
+export const TERMINAL_FONT_PRESETS = [
+  {
+    id: "system",
+    labelKo: "시스템 기본 (Menlo / SF Mono)",
+    labelEn: "System Default (Menlo / SF Mono)",
+    css: 'Menlo, "SFMono-Regular", ui-monospace, "JetBrains Mono", "Cascadia Code", "D2Coding", Consolas, monospace',
+  },
+  {
+    id: "jetbrains",
+    labelKo: "JetBrains Mono",
+    labelEn: "JetBrains Mono",
+    css: '"JetBrains Mono", Menlo, "SFMono-Regular", "D2Coding", Consolas, monospace',
+  },
+  {
+    id: "d2coding",
+    labelKo: "D2Coding (한글 최적화)",
+    labelEn: "D2Coding (Korean)",
+    css: '"D2Coding", Menlo, "SFMono-Regular", Consolas, monospace',
+  },
+  {
+    id: "meslo",
+    labelKo: "MesloLGS NF (Powerlevel10k)",
+    labelEn: "MesloLGS NF (Powerlevel10k)",
+    css: '"MesloLGS NF", Menlo, "SFMono-Regular", "D2Coding", Consolas, monospace',
+  },
+  {
+    id: "cascadia",
+    labelKo: "Cascadia Code",
+    labelEn: "Cascadia Code",
+    css: '"Cascadia Code", Menlo, "SFMono-Regular", Consolas, monospace',
+  },
+] as const;
+
+export type TerminalFontId = (typeof TERMINAL_FONT_PRESETS)[number]["id"];
+
+export function resolveTerminalFontCss(id: TerminalFontId): string {
+  return (
+    TERMINAL_FONT_PRESETS.find((p) => p.id === id)?.css ?? TERMINAL_FONT_PRESETS[0].css
+  );
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   language: UiLanguage;
   fontSize: number;
+  fontFamily: TerminalFontId;
   checkUpdates: boolean;
 }
 
@@ -14,6 +56,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   language: "ko",
   fontSize: 13,
+  fontFamily: "system",
   checkUpdates: true,
 };
 
@@ -22,6 +65,9 @@ export function loadSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw);
+    const validFont = TERMINAL_FONT_PRESETS.some((p) => p.id === parsed?.fontFamily)
+      ? (parsed.fontFamily as TerminalFontId)
+      : DEFAULT_SETTINGS.fontFamily;
     return {
       theme:
         parsed?.theme === "light" || parsed?.theme === "dark" || parsed?.theme === "system"
@@ -32,6 +78,7 @@ export function loadSettings(): AppSettings {
         typeof parsed?.fontSize === "number" && parsed.fontSize >= 10 && parsed.fontSize <= 22
           ? parsed.fontSize
           : DEFAULT_SETTINGS.fontSize,
+      fontFamily: validFont,
       checkUpdates:
         typeof parsed?.checkUpdates === "boolean"
           ? parsed.checkUpdates

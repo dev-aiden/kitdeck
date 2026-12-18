@@ -1,5 +1,10 @@
 import { useEffect } from "react";
-import type { AppSettings, ThemeMode, UiLanguage } from "../lib/settings";
+import {
+  TERMINAL_FONT_PRESETS,
+  type AppSettings,
+  type ThemeMode,
+  type UiLanguage,
+} from "../lib/settings";
 import { openExternalUrl, type DetectedCli } from "../lib/tauri";
 import { CURRENT_VERSION } from "../lib/update";
 
@@ -133,6 +138,31 @@ export function SettingsModal({
                 English
               </button>
             </div>
+          </div>
+
+          {/* Terminal Font Family */}
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="font-medium text-zinc-200">
+                {isKo ? "터미널 글꼴" : "Terminal font"}
+              </div>
+              <div className="text-zinc-400">
+                {isKo ? "시스템에 설치된 모노스페이스 글꼴" : "Installed monospace font"}
+              </div>
+            </div>
+            <select
+              value={settings.fontFamily}
+              onChange={(e) =>
+                onChange({ ...settings, fontFamily: e.target.value as AppSettings["fontFamily"] })
+              }
+              className="max-w-[180px] px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 text-xs text-zinc-100 focus:outline-none focus:border-blue-500"
+            >
+              {TERMINAL_FONT_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {isKo ? preset.labelKo : preset.labelEn}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Terminal Font Size */}

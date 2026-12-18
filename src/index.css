@@ -8,18 +8,19 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Segoe UI",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Light theme surface mapping (keeps terminal panes crisp dark by design) */
+/* Light theme surface mapping — applies only to chrome panels so xterm.js renders
+   with a native Light theme and crisp subpixel font rendering (no CSS filter blur). */
 html[data-theme="light"] body {
-  background-color: #fafafa;
+  background-color: #ffffff;
   color: #18181b;
 }
 
 html[data-theme="light"] .kitdeck-chrome {
-  filter: invert(0.92) hue-rotate(180deg);
-}
-
-html[data-theme="light"] .kitdeck-keep-dark {
-  filter: invert(1) hue-rotate(180deg);
+  filter: invert(0.93) hue-rotate(180deg);
 }
