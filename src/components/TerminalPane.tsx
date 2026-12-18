@@ -4,9 +4,9 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import {
+  attachSession,
   isMacOS,
   isTauriRuntime,
-  killSession,
   onPtyExit,
   onPtyOutput,
   onPtyStatus,
@@ -20,9 +20,14 @@ import {
 
 export interface TerminalPaneProps {
   sessionId: string;
+  projectId: string;
+  title: string;
   cwd: string;
   command?: string;
   initialInput?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
+  reattached?: boolean;
   fontSize?: number;
   visible?: boolean;
   layoutKey?: string;
@@ -33,9 +38,14 @@ export interface TerminalPaneProps {
 
 export function TerminalPane({
   sessionId,
+  projectId,
+  title,
   cwd,
   command,
   initialInput,
+  worktreePath,
+  worktreeBranch,
+  reattached = false,
   fontSize = 13,
   visible = true,
   layoutKey,
@@ -280,20 +290,35 @@ export function TerminalPane({
       if (disposed) return;
 
       try {
-        await spawnSession({
-          sessionId,
-          cwd,
-          command,
-          cols: term.cols || 80,
-          rows: term.rows || 24,
-        });
-        if (initialInput && !disposed) {
-          const delayMs = command ? 1500 : 250;
-          setTimeout(() => {
-            if (!disposed) {
-              void writeSession(sessionId, initialInput);
+        if (reattached) {
+          const attached = await attachSession(sessionId);
+          if (attached && !disposed) {
+            if (attached.data) {
+              term.write(attached.data);
             }
-          }, delayMs);
+            term.writeln("\r\n\x1b[90m[백그라운드 세션에 다시 연결되었습니다]\x1b[0m");
+            void resizeSession(sessionId, term.cols || 80, term.rows || 24);
+          }
+        } else {
+          await spawnSession({
+            sessionId,
+            projectId,
+            title,
+            cwd,
+            command,
+            worktreePath,
+            worktreeBranch,
+            cols: term.cols || 80,
+            rows: term.rows || 24,
+          });
+          if (initialInput && !disposed) {
+            const delayMs = command ? 1500 : 250;
+            setTimeout(() => {
+              if (!disposed) {
+                void writeSession(sessionId, initialInput);
+              }
+            }, delayMs);
+          }
         }
       } catch (err) {
         term.writeln(`\x1b[31m[터미널 시작 실패] ${String(err)}\x1b[0m`);
@@ -312,15 +337,14 @@ export function TerminalPane({
       unlistenStatus?.();
       unlistenUrl?.();
       unlistenExit?.();
-      if (isTauriRuntime()) {
-        void killSession(sessionId);
-      }
+      // Do NOT killSession here: sessions live in the local background daemon
+      // so closing/restarting Kitdeck preserves running agents and dev servers.
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
       searchRef.current = null;
     };
-  }, [sessionId, cwd, command, initialInput]);
+  }, [sessionId, projectId, title, cwd, command, initialInput, worktreePath, worktreeBranch, reattached]);
 
   // Update font size live without restarting the PTY session
   useEffect(() => {

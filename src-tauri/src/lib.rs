@@ -1,12 +1,19 @@
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 
 mod cli;
+mod daemon;
+mod daemon_client;
 mod git;
 mod osc;
 mod pty;
+
+/// Entry point for the headless local daemon (`kitdeck --daemon`).
+pub fn run_daemon() {
+    daemon::run_daemon();
+}
 
 /// Open a new Kitdeck window focused on a specific project (for dual-monitor workflows).
 #[tauri::command]
@@ -102,11 +109,11 @@ async fn open_in_kitroom(project_dir: Option<String>) -> Result<String, String> 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(pty::PtyManager::default())
+        .manage(daemon_client::DaemonClient::default())
         .invoke_handler(tauri::generate_handler![
             open_project_window,
             open_in_kitroom,
@@ -121,21 +128,14 @@ pub fn run() {
             git::git_merge_worktree,
             git::git_remove_worktree,
             pty::get_default_cwd,
-            pty::spawn_session,
-            pty::write_session,
-            pty::resize_session,
-            pty::kill_session,
+            daemon_client::list_sessions,
+            daemon_client::spawn_session,
+            daemon_client::attach_session,
+            daemon_client::write_session,
+            daemon_client::resize_session,
+            daemon_client::kill_session,
+            daemon_client::shutdown_daemon,
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building Kitdeck");
-
-    app.run(|app_handle, event| {
-        if matches!(
-            event,
-            tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
-        ) {
-            let manager = app_handle.state::<pty::PtyManager>();
-            manager.kill_all();
-        }
-    });
+        .run(tauri::generate_context!())
+        .expect("error while running Kitdeck");
 }

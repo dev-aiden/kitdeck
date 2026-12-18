@@ -7,8 +7,10 @@ export interface SettingsModalProps {
   open: boolean;
   settings: AppSettings;
   clis: DetectedCli[];
+  daemonSessionCount: number;
   onChange: (next: AppSettings) => void;
   onRefreshClis: () => void;
+  onShutdownDaemon: () => void;
   onClose: () => void;
 }
 
@@ -21,8 +23,10 @@ export function SettingsModal({
   open,
   settings,
   clis,
+  daemonSessionCount,
   onChange,
   onRefreshClis,
+  onShutdownDaemon,
   onClose,
 }: SettingsModalProps) {
   useEffect(() => {
@@ -215,6 +219,29 @@ export function SettingsModal({
                   )}
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Background Daemon Session Management */}
+          <div className="pt-3 border-t border-zinc-800 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-medium text-zinc-200">
+                  {isKo ? "백그라운드 세션 데몬" : "Background session daemon"}
+                </div>
+                <div className="text-zinc-400">
+                  {isKo
+                    ? `창을 닫아도 실행 중인 ${daemonSessionCount}개 세션이 유지됩니다.`
+                    : `${daemonSessionCount} active session(s) stay alive even if you close the window.`}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onShutdownDaemon}
+                className="px-2.5 py-1.5 rounded-md border border-rose-500/50 bg-rose-950/30 text-rose-300 hover:bg-rose-900/50 transition shrink-0"
+              >
+                {isKo ? "모든 세션·데몬 종료" : "Stop all & daemon"}
+              </button>
             </div>
           </div>
         </div>

@@ -193,15 +193,47 @@ export async function removeGitWorktree(
   return invoke("git_remove_worktree", { projectDir, worktreePath, branchName });
 }
 
+export interface SessionMeta {
+  session_id: string;
+  project_id: string;
+  title: string;
+  cwd: string;
+  command: string | null;
+  worktree_path: string | null;
+  worktree_branch: string | null;
+  detected_url: string | null;
+  status: StatusUpdate | null;
+}
+
+export interface AttachedSession {
+  session_id: string;
+  data: string;
+  meta: SessionMeta;
+}
+
+export async function listSessions(): Promise<SessionMeta[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SessionMeta[]>("list_sessions");
+}
+
 export async function spawnSession(args: {
   sessionId: string;
+  projectId?: string;
+  title?: string;
   cwd: string;
   command?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
   cols: number;
   rows: number;
 }): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("spawn_session", args);
+}
+
+export async function attachSession(sessionId: string): Promise<AttachedSession | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AttachedSession>("attach_session", { sessionId });
 }
 
 export async function writeSession(sessionId: string, data: string): Promise<void> {
@@ -217,6 +249,11 @@ export async function resizeSession(sessionId: string, cols: number, rows: numbe
 export async function killSession(sessionId: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("kill_session", { sessionId });
+}
+
+export async function shutdownDaemon(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("shutdown_daemon");
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

@@ -2,5 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    kitdeck_lib::run()
+    if std::env::args().any(|arg| arg == "--daemon") {
+        kitdeck_lib::run_daemon();
+        return;
+    }
+    kitdeck_lib::run();
 }

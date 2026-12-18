@@ -1,0 +1,347 @@
+use crate::daemon::{read_endpoint, DaemonEndpoint, DaemonRequest, DaemonResponse, SessionMeta};
+use crate::pty::{PtyExitEvent, PtyOutputEvent, PtyStatusEvent, PtyUrlEvent};
+use serde::Serialize;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AttachedSession {
+    pub session_id: String,
+    pub data: String,
+    pub meta: SessionMeta,
+}
+
+struct ActiveConn {
+    writer: TcpStream,
+    reply_rx: Receiver<DaemonResponse>,
+}
+
+#[derive(Default)]
+pub struct DaemonClient {
+    conn: Arc<Mutex<Option<ActiveConn>>>,
+}
+
+fn try_connect(ep: &DaemonEndpoint) -> Option<(TcpStream, BufReader<TcpStream>)> {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], ep.port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
+    let auth = serde_json::to_string(&DaemonRequest::Auth {
+        token: ep.token.clone(),
+    })
+    .ok()?;
+    stream.write_all(format!("{auth}\n").as_bytes()).ok()?;
+    stream.flush().ok()?;
+
+    let mut reader = BufReader::new(stream.try_clone().ok()?);
+    let mut line = String::new();
+    if reader.read_line(&mut line).ok()? == 0 {
+        return None;
+    }
+    match serde_json::from_str::<DaemonResponse>(line.trim()).ok()? {
+        DaemonResponse::Ok { .. } => Some((stream, reader)),
+        _ => None,
+    }
+}
+
+fn spawn_detached_daemon() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Failed to locate executable: {e}"))?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--daemon")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        const DETACHED_PROCESS: u32 = 0x00000008;
+        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    }
+
+    cmd.spawn()
+        .map_err(|e| format!("Failed to spawn kitdeck --daemon: {e}"))?;
+    Ok(())
+}
+
+fn establish_connection(app: AppHandle) -> Result<ActiveConn, String> {
+    // 1. Try existing daemon endpoint first.
+    if let Some(ep) = read_endpoint() {
+        if let Some((writer, reader)) = try_connect(&ep) {
+            return Ok(start_reader_loop(app, writer, reader));
+        }
+    }
+
+    // 2. Otherwise launch a detached `--daemon` process and wait briefly for it to bind.
+    spawn_detached_daemon()?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(80));
+        if let Some(ep) = read_endpoint() {
+            if let Some((writer, reader)) = try_connect(&ep) {
+                return Ok(start_reader_loop(app, writer, reader));
+            }
+        }
+    }
+
+    Err("백그라운드 데몬에 연결하지 못했습니다.".to_string())
+}
+
+fn start_reader_loop(
+    app: AppHandle,
+    writer: TcpStream,
+    mut reader: BufReader<TcpStream>,
+) -> ActiveConn {
+    let (reply_tx, reply_rx): (Sender<DaemonResponse>, Receiver<DaemonResponse>) = mpsc::channel();
+
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let Ok(msg) = serde_json::from_str::<DaemonResponse>(line.trim()) else {
+                        continue;
+                    };
+                    match msg {
+                        DaemonResponse::Output { session_id, data } => {
+                            let _ = app.emit("pty-output", PtyOutputEvent { session_id, data });
+                        }
+                        DaemonResponse::Status { session_id, update } => {
+                            let _ = app.emit("pty-status", PtyStatusEvent { session_id, update });
+                        }
+                        DaemonResponse::Url { session_id, url } => {
+                            let _ = app.emit("pty-url", PtyUrlEvent { session_id, url });
+                        }
+                        DaemonResponse::Exit { session_id, code } => {
+                            let _ = app.emit("pty-exit", PtyExitEvent { session_id, code });
+                        }
+                        other => {
+                            let _ = reply_tx.send(other);
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    ActiveConn { writer, reply_rx }
+}
+
+impl DaemonClient {
+    fn send_and_recv(
+        &self,
+        app: &AppHandle,
+        req: &DaemonRequest,
+        expect_reply: bool,
+    ) -> Result<Option<DaemonResponse>, String> {
+        let mut guard = self.conn.lock().map_err(|e| e.to_string())?;
+        if guard.is_none() {
+            *guard = Some(establish_connection(app.clone())?);
+        }
+
+        let payload = format!(
+            "{}\n",
+            serde_json::to_string(req).map_err(|e| e.to_string())?
+        );
+
+        let write_ok = if let Some(conn) = guard.as_mut() {
+            conn.writer
+                .write_all(payload.as_bytes())
+                .and_then(|_| conn.writer.flush())
+                .is_ok()
+        } else {
+            false
+        };
+
+        // Reconnect once transparently if the previous daemon socket dropped.
+        if !write_ok {
+            *guard = Some(establish_connection(app.clone())?);
+            let conn = guard.as_mut().ok_or("Daemon connection unavailable")?;
+            conn.writer
+                .write_all(payload.as_bytes())
+                .and_then(|_| conn.writer.flush())
+                .map_err(|e| format!("Failed to write to daemon: {e}"))?;
+        }
+
+        if !expect_reply {
+            return Ok(None);
+        }
+
+        let conn = guard.as_mut().ok_or("Daemon connection unavailable")?;
+        let resp = conn
+            .reply_rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "데몬 응답 시간이 초과되었습니다.".to_string())?;
+        Ok(Some(resp))
+    }
+
+    fn reset(&self) {
+        if let Ok(mut guard) = self.conn.lock() {
+            *guard = None;
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn list_sessions(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+) -> Result<Vec<SessionMeta>, String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        match c.send_and_recv(&app, &DaemonRequest::ListSessions, true)? {
+            Some(DaemonResponse::Sessions { sessions }) => Ok(sessions),
+            Some(DaemonResponse::Error { error }) => Err(error),
+            _ => Ok(Vec::new()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn spawn_session(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    session_id: String,
+    project_id: Option<String>,
+    title: Option<String>,
+    cwd: String,
+    command: Option<String>,
+    worktree_path: Option<String>,
+    worktree_branch: Option<String>,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        let req = DaemonRequest::Spawn {
+            session_id,
+            project_id: project_id.unwrap_or_default(),
+            title: title.unwrap_or_else(|| "터미널".to_string()),
+            cwd,
+            command,
+            worktree_path,
+            worktree_branch,
+            cols,
+            rows,
+        };
+        match c.send_and_recv(&app, &req, true)? {
+            Some(DaemonResponse::Ok { .. }) => Ok(()),
+            Some(DaemonResponse::Error { error }) => Err(error),
+            _ => Err("Unexpected daemon response".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn attach_session(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    session_id: String,
+) -> Result<AttachedSession, String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        match c.send_and_recv(&app, &DaemonRequest::Attach { session_id }, true)? {
+            Some(DaemonResponse::Replay {
+                session_id,
+                data,
+                meta,
+            }) => Ok(AttachedSession {
+                session_id,
+                data,
+                meta,
+            }),
+            Some(DaemonResponse::Error { error }) => Err(error),
+            _ => Err("Unexpected daemon response".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn write_session(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        c.send_and_recv(&app, &DaemonRequest::Write { session_id, data }, false)?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn resize_session(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        c.send_and_recv(
+            &app,
+            &DaemonRequest::Resize {
+                session_id,
+                cols,
+                rows,
+            },
+            false,
+        )?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn kill_session(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    session_id: String,
+) -> Result<(), String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        let _ = c.send_and_recv(&app, &DaemonRequest::Kill { session_id }, true);
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn shutdown_daemon(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+) -> Result<(), String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        let _ = c.send_and_recv(&app, &DaemonRequest::Shutdown, true);
+        c.reset();
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}

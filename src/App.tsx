@@ -29,6 +29,8 @@ import {
   createGitWorktree,
   detectClis,
   getGitStatus,
+  killSession,
+  listSessions,
   mergeGitWorktree,
   openExternalUrl,
   openInKitroom,
@@ -36,6 +38,7 @@ import {
   pickProjectDirectory,
   removeGitWorktree,
   sendOsNotification,
+  shutdownDaemon,
   writeSession,
   type DetectedCli,
   type StatusUpdate,
@@ -99,6 +102,114 @@ export default function App() {
     refreshClis();
   }, [refreshClis]);
 
+  // Refresh Git branch metadata for registered projects
+  const refreshProjectGit = useCallback((projectId: string, dirPath: string) => {
+    void getGitStatus(dirPath)
+      .then((summary) => {
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.id === projectId
+              ? { ...p, isGitRepo: summary.is_repo, branch: summary.branch }
+              : p
+          )
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  // Restore any live sessions still running in the local background daemon
+  useEffect(() => {
+    let cancelled = false;
+    void listSessions()
+      .then((live) => {
+        if (cancelled || live.length === 0) return;
+
+        const restoredProjects: Project[] = [];
+        const existingProjects = projectsRef.current;
+
+        const mapped: TerminalSession[] = live.map((meta) => {
+          let proj =
+            existingProjects.find((p) => p.id === meta.project_id) ??
+            restoredProjects.find((p) => p.id === meta.project_id) ??
+            existingProjects.find(
+              (p) => normalizePathKey(p.path) === normalizePathKey(meta.cwd)
+            ) ??
+            restoredProjects.find(
+              (p) => normalizePathKey(p.path) === normalizePathKey(meta.cwd)
+            );
+
+          if (!proj) {
+            proj = {
+              id: meta.project_id || `proj-daemon-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              name: folderNameFromPath(meta.cwd),
+              path: meta.cwd,
+              branch: null,
+              isGitRepo: false,
+            };
+            restoredProjects.push(proj);
+          }
+
+          return {
+            id: meta.session_id,
+            projectId: proj.id,
+            title: meta.title || "터미널",
+            cwd: meta.cwd,
+            command: meta.command ?? undefined,
+            detectedUrl: meta.detected_url ?? undefined,
+            worktreePath: meta.worktree_path ?? undefined,
+            worktreeBranch: meta.worktree_branch ?? undefined,
+            reattached: true,
+            status: meta.status?.status ?? "idle",
+            statusMessage:
+              meta.status?.message ?? (meta.worktree_branch ? `🌿 ${meta.worktree_branch}` : null),
+          };
+        });
+
+        if (restoredProjects.length > 0) {
+          setProjects((prev) => [...prev, ...restoredProjects]);
+          restoredProjects.forEach((p) => refreshProjectGit(p.id, p.path));
+        }
+
+        setSessions((prev) => {
+          const seen = new Set(prev.map((s) => s.id));
+          const unique = mapped.filter((s) => !seen.has(s.id));
+          return [...prev, ...unique];
+        });
+
+        setActiveSessionByProject((prev) => {
+          const next = { ...prev };
+          for (const s of mapped) {
+            if (!next[s.projectId]) next[s.projectId] = s.id;
+          }
+          return next;
+        });
+
+        setActiveProjectId((curr) => curr ?? mapped[0]?.projectId ?? null);
+
+        const toastId = `toast-reattach-${Date.now()}`;
+        setToasts((list) => [
+          ...list.slice(-3),
+          {
+            id: toastId,
+            projectId: mapped[0].projectId,
+            sessionId: mapped[0].id,
+            title: `백그라운드 세션 ${mapped.length}개 복구됨`,
+            body: "앱을 닫은 동안 계속 실행되던 작업에 다시 연결했습니다.",
+            kind: "done",
+          },
+        ]);
+        setTimeout(() => {
+          setToasts((list) => list.filter((t) => t.id !== toastId));
+        }, 5000);
+      })
+      .catch(() => {
+        // Ignore if daemon is not available (e.g. browser preview)
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshProjectGit]);
+
   // Persist settings & apply light/dark theme attribute
   useEffect(() => {
     saveSettings(settings);
@@ -122,21 +233,6 @@ export default function App() {
   useEffect(() => {
     saveActiveProjectId(activeProjectId);
   }, [activeProjectId]);
-
-  // Refresh Git branch metadata for registered projects
-  const refreshProjectGit = useCallback((projectId: string, dirPath: string) => {
-    void getGitStatus(dirPath)
-      .then((summary) => {
-        setProjects((prev) =>
-          prev.map((p) =>
-            p.id === projectId
-              ? { ...p, isGitRepo: summary.is_repo, branch: summary.branch }
-              : p
-          )
-        );
-      })
-      .catch(() => {});
-  }, []);
 
   useEffect(() => {
     projects.forEach((p) => {
@@ -173,7 +269,14 @@ export default function App() {
 
   const handleRemoveProject = useCallback(
     (projectId: string) => {
-      setSessions((prev) => prev.filter((s) => s.projectId !== projectId));
+      setSessions((prev) => {
+        prev
+          .filter((s) => s.projectId === projectId)
+          .forEach((s) => {
+            void killSession(s.id);
+          });
+        return prev.filter((s) => s.projectId !== projectId);
+      });
       setActiveSessionByProject((prev) => {
         const next = { ...prev };
         delete next[projectId];
@@ -305,6 +408,7 @@ export default function App() {
   );
 
   const closeSession = useCallback((sessionId: string) => {
+    void killSession(sessionId);
     setSessions((prev) => {
       const target = prev.find((s) => s.id === sessionId);
       const remaining = prev.filter((s) => s.id !== sessionId);
@@ -322,6 +426,30 @@ export default function App() {
       return remaining;
     });
   }, []);
+
+  const handleShutdownDaemon = useCallback(() => {
+    void shutdownDaemon().then(() => {
+      setSessions([]);
+      setActiveSessionByProject({});
+      setSecondarySessionByProject({});
+      setSettingsOpen(false);
+      const toastId = `toast-daemon-stop-${Date.now()}`;
+      setToasts((list) => [
+        ...list.slice(-3),
+        {
+          id: toastId,
+          projectId: activeProjectId ?? "",
+          sessionId: "",
+          title: "백그라운드 데몬 종료됨",
+          body: "모든 실행 중인 세션과 로컬 데몬을 안전하게 정리했습니다.",
+          kind: "done",
+        },
+      ]);
+      setTimeout(() => {
+        setToasts((list) => list.filter((t) => t.id !== toastId));
+      }, 4500);
+    });
+  }, [activeProjectId]);
 
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
     try {
@@ -909,9 +1037,14 @@ export default function App() {
                 </div>
                 <TerminalPane
                   sessionId={s.id}
+                  projectId={s.projectId}
+                  title={s.title}
                   cwd={s.cwd}
                   command={s.command}
                   initialInput={s.initialInput}
+                  worktreePath={s.worktreePath}
+                  worktreeBranch={s.worktreeBranch}
+                  reattached={s.reattached}
                   fontSize={fontSize}
                   visible={isVisible}
                   layoutKey={`${splitOpen}-${rightOpen}-${effectiveSecondaryId ?? ""}`}
@@ -1096,8 +1229,10 @@ export default function App() {
         open={settingsOpen}
         settings={settings}
         clis={clis}
+        daemonSessionCount={sessions.length}
         onChange={setSettings}
         onRefreshClis={refreshClis}
+        onShutdownDaemon={handleShutdownDaemon}
         onClose={() => setSettingsOpen(false)}
       />
 

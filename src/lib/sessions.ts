@@ -10,6 +10,7 @@ export interface TerminalSession {
   detectedUrl?: string;
   worktreePath?: string;
   worktreeBranch?: string;
+  reattached?: boolean;
   status: AgentStatus;
   statusMessage: string | null;
 }
