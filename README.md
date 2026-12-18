@@ -33,11 +33,12 @@ Download the latest installer for your OS from **[Releases](https://github.com/d
 
 ```sh
 brew tap dev-aiden/kitdeck https://github.com/dev-aiden/kitdeck.git
-brew install --cask --no-quarantine kitdeck
+brew install --cask kitdeck
+xattr -cr /Applications/Kitdeck.app
 ```
 
 > **Unsigned beta notice:** Early beta builds are not code-signed yet.
-> - **macOS**: If you download the `.dmg` manually and Gatekeeper blocks it, run `xattr -cr "/Applications/Kitdeck.app"` once in Terminal (or install via Homebrew `--no-quarantine` above).
+> - **macOS**: Run `xattr -cr /Applications/Kitdeck.app` once in Terminal after installing (whether via Homebrew or `.dmg`).
 > - **Windows**: In SmartScreen, click **More info → Run anyway**.
 
 ## Privacy & Security

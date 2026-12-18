@@ -58,7 +58,7 @@ jobs:
           releaseBody: |
             See [README.md](https://github.com/dev-aiden/kitdeck#install) for installation notes.
 
-            > Note: Beta builds are not code-signed yet. On macOS, install with `brew install --cask --no-quarantine kitdeck` or run `xattr -cr "/Applications/Kitdeck.app"` once; on Windows choose **More info → Run anyway**.
+            > Note: Beta builds are not code-signed yet. On macOS, run `xattr -cr /Applications/Kitdeck.app` once after installing (via Homebrew or `.dmg`); on Windows choose **More info → Run anyway**.
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
