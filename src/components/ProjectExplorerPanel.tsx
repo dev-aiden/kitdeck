@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { FileTypeIcon, FolderIcon } from "./Icons";
+import { useCallback, useEffect, useState } from "react";
+import { FileViewerModal } from "./FileViewerModal";
+import { ChevronIcon, FileTypeIcon, FolderIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import type { UiLanguage } from "../lib/settings";
 import {
   listProjectFiles,
   readProjectFile,
+  searchProjectFiles,
   searchProjectText,
   type FileEntry,
   type FilePreview,
@@ -38,29 +39,41 @@ export function ProjectExplorerPanel({
 
   const [preview, setPreview] = useState<FilePreview | null>(null);
   const [highlightLine, setHighlightLine] = useState<number | null>(null);
-  const [copiedPath, setCopiedPath] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const highlightRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!preview) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPreview(null);
-        setHighlightLine(null);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [preview]);
-
-  useEffect(() => {
-    if (preview && highlightLine && highlightRef.current) {
-      highlightRef.current.scrollIntoView({ block: "center" });
-    }
-  }, [preview, highlightLine]);
+  // 파일 트리 위 파일명 검색 (하위 폴더까지)
+  const [nameQuery, setNameQuery] = useState("");
+  const [nameResults, setNameResults] = useState<FileEntry[]>([]);
+  const [nameSearching, setNameSearching] = useState(false);
 
   const projectPath = project?.path ?? null;
+
+  useEffect(() => {
+    const q = nameQuery.trim();
+    if (!projectPath || !q) {
+      setNameResults([]);
+      setNameSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setNameSearching(true);
+    const timer = setTimeout(() => {
+      searchProjectFiles(projectPath, q)
+        .then((res) => {
+          if (!cancelled) setNameResults(res);
+        })
+        .catch((err) => {
+          if (!cancelled) setErrorMsg(String(err));
+        })
+        .finally(() => {
+          if (!cancelled) setNameSearching(false);
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [nameQuery, projectPath]);
 
   const loadDir = useCallback(
     async (relDir: string) => {
@@ -91,6 +104,7 @@ export function ProjectExplorerPanel({
     setMatches([]);
     setHasSearched(false);
     setErrorMsg(null);
+    setNameQuery("");
     if (projectPath) {
       void loadDir("");
     }
@@ -109,6 +123,21 @@ export function ProjectExplorerPanel({
       }
       return next;
     });
+  };
+
+  // 검색 결과의 폴더를 누르면 상위 폴더부터 모두 펼쳐 트리에서 보여 준다.
+  const revealDir = (relPath: string) => {
+    const parts = relPath.split("/");
+    const chain = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+    setExpandedDirs((prev) => {
+      const next = new Set(prev);
+      chain.forEach((d) => next.add(d));
+      return next;
+    });
+    chain.forEach((d) => {
+      if (!childrenByDir[d]) void loadDir(d);
+    });
+    setNameQuery("");
   };
 
   const openFile = async (relPath: string, line?: number) => {
@@ -189,8 +218,8 @@ export function ProjectExplorerPanel({
             }`}
             title={item.rel_path}
           >
-            <span className="text-[10px] text-zinc-500 w-3 shrink-0 text-center">
-              {item.is_dir ? (isOpen ? "▾" : "▸") : ""}
+            <span className="w-3.5 shrink-0 flex items-center justify-center text-zinc-300">
+              {item.is_dir ? <ChevronIcon open={isOpen} /> : null}
             </span>
             {item.is_dir ? (
               <FolderIcon open={isOpen} />
@@ -258,7 +287,63 @@ export function ProjectExplorerPanel({
       {/* Main list area (Tree or Search Results) — always full height since preview opens as modal */}
       <div className="flex-1 flex flex-col min-h-0">
         {mode === "tree" ? (
-          <div className="flex-1 overflow-y-auto py-1">{renderTree("", 0)}</div>
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="p-2 border-b border-zinc-800 shrink-0 relative">
+              <input
+                type="text"
+                value={nameQuery}
+                onChange={(e) => setNameQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setNameQuery("");
+                }}
+                placeholder={isKo ? "파일명 검색" : "Search file names"}
+                className="w-full px-2 py-1 pr-6 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+              />
+              {nameQuery && (
+                <button
+                  type="button"
+                  onClick={() => setNameQuery("")}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] text-zinc-500 hover:text-zinc-200"
+                  title={isKo ? "검색 지우기" : "Clear"}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            {nameQuery.trim() ? (
+              <div className="flex-1 overflow-y-auto py-1">
+                {nameSearching && nameResults.length === 0 ? (
+                  <div className="p-3 text-zinc-500">{t(lang, "searching")}</div>
+                ) : nameResults.length === 0 ? (
+                  <div className="p-3 text-zinc-500">{t(lang, "noMatches")}</div>
+                ) : (
+                  nameResults.map((item) => {
+                    const slash = item.rel_path.lastIndexOf("/");
+                    const parent = slash > 0 ? item.rel_path.slice(0, slash) : "";
+                    return (
+                      <button
+                        key={item.rel_path}
+                        type="button"
+                        onClick={() =>
+                          item.is_dir ? revealDir(item.rel_path) : void openFile(item.rel_path)
+                        }
+                        className="w-full px-2 py-1 text-left flex items-center gap-1.5 text-xs text-zinc-300 hover:bg-zinc-800/60 transition"
+                        title={item.rel_path}
+                      >
+                        {item.is_dir ? <FolderIcon /> : <FileTypeIcon filename={item.name} />}
+                        <span className="font-mono text-[11px] shrink-0">{item.name}</span>
+                        {parent && (
+                          <span className="font-mono text-[10px] text-zinc-500 truncate">{parent}</span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto py-1">{renderTree("", 0)}</div>
+            )}
+          </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0">
             <form onSubmit={(e) => void handleSearch(e)} className="p-2 border-b border-zinc-800 flex gap-1.5 shrink-0">
@@ -331,112 +416,22 @@ export function ProjectExplorerPanel({
         )}
       </div>
 
-      {/* Read-only File Viewer Modal (portaled to body so filter on aside doesn't trap fixed positioning) */}
-      {preview &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6"
-            onClick={() => {
-              setPreview(null);
-              setHighlightLine(null);
-            }}
-          >
-            <div
-              className="kitdeck-chrome w-full max-w-4xl h-[82vh] rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl flex flex-col overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="px-4 py-2.5 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between gap-2 shrink-0">
-                <div className="min-w-0 flex items-center gap-2">
-                  <FileTypeIcon filename={preview.rel_path.split("/").pop() ?? preview.rel_path} />
-                  <span
-                    className="font-mono text-xs font-semibold text-zinc-100 truncate"
-                    title={preview.rel_path}
-                  >
-                    {preview.rel_path}
-                    {highlightLine ? `:${highlightLine}` : ""}
-                  </span>
-                  <span className="text-[11px] text-zinc-400 shrink-0">
-                    ({preview.total_lines} {isKo ? "줄" : "lines"})
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(
-                        highlightLine ? `${preview.rel_path}:${highlightLine}` : preview.rel_path
-                      );
-                      setCopiedPath(true);
-                      setTimeout(() => setCopiedPath(false), 1500);
-                    }}
-                    className="px-2 py-1 rounded border border-zinc-700 hover:border-zinc-500 text-[11px] text-zinc-300 transition"
-                  >
-                    {copiedPath ? (isKo ? "복사됨" : "Copied") : isKo ? "경로 복사" : "Copy path"}
-                  </button>
-                  {hasActiveSession && onSendToAgent && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSendToAgent(
-                          highlightLine
-                            ? isKo
-                              ? `${preview.rel_path}:${highlightLine} 부분을 확인해줘.`
-                              : `Please check ${preview.rel_path}:${highlightLine}.`
-                            : isKo
-                              ? `${preview.rel_path} 파일을 확인해줘.`
-                              : `Please inspect ${preview.rel_path}.`
-                        );
-                        setPreview(null);
-                        setHighlightLine(null);
-                      }}
-                      className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-[11px] font-medium text-white transition"
-                    >
-                      {t(lang, "sendToAgent")}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreview(null);
-                      setHighlightLine(null);
-                    }}
-                    className="px-2 py-1 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
-                    title={t(lang, "closePreview")}
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-              <div className="flex-1 overflow-auto p-3 bg-zinc-950 font-mono text-xs leading-relaxed">
-                {preview.content.split("\n").map((line, i) => {
-                  const ln = i + 1;
-                  const isHit = highlightLine === ln;
-                  return (
-                    <div
-                      key={ln}
-                      ref={isHit ? highlightRef : undefined}
-                      className={`flex gap-3 whitespace-pre px-1 rounded ${
-                        isHit ? "bg-amber-500/20 text-amber-200" : "text-zinc-200"
-                      }`}
-                    >
-                      <span className="w-10 text-right text-zinc-500 select-none shrink-0">
-                        {ln}
-                      </span>
-                      <span>{line || " "}</span>
-                    </div>
-                  );
-                })}
-                {preview.truncated && (
-                  <div className="mt-3 pt-2 border-t border-zinc-800 text-[11px] text-zinc-400">
-                    {t(lang, "truncatedNotice")} ({preview.total_lines} lines)
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+      {preview && projectPath && (
+        <FileViewerModal
+          key={preview.rel_path}
+          lang={lang}
+          projectPath={projectPath}
+          preview={preview}
+          highlightLine={highlightLine}
+          hasActiveSession={hasActiveSession}
+          onSendToAgent={onSendToAgent}
+          onClose={() => {
+            setPreview(null);
+            setHighlightLine(null);
+          }}
+          onSaved={(next) => setPreview(next)}
+        />
+      )}
     </div>
   );
 }

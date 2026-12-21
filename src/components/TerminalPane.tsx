@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { WebglAddon } from "@xterm/addon-webgl";
 import {
   attachSession,
   isMacOS,
@@ -44,7 +45,21 @@ const DARK_XTERM_THEME = {
   cursor: "#60a5fa",
   selectionBackground: "#2563eb55",
   black: "#141417",
+  red: "#f87171",
+  green: "#4ade80",
+  yellow: "#facc15",
+  blue: "#60a5fa",
+  magenta: "#c084fc",
+  cyan: "#22d3ee",
+  white: "#d4d4d8",
   brightBlack: "#71717a",
+  brightRed: "#fca5a5",
+  brightGreen: "#86efac",
+  brightYellow: "#fde047",
+  brightBlue: "#93c5fd",
+  brightMagenta: "#d8b4fe",
+  brightCyan: "#67e8f9",
+  brightWhite: "#fafafa",
 };
 
 const LIGHT_XTERM_THEME = {
@@ -69,6 +84,10 @@ const LIGHT_XTERM_THEME = {
   brightCyan: "#0891b2",
   brightWhite: "#fafafa",
 };
+
+// Claude Code·Codex 는 어두운 배경 기준의 옅은 24비트 색(연보라·하늘색)을 쓴다.
+// 밝은 테마에서는 배경 대비가 낮아 잘 안 보이므로 xterm 이 글자색을 대비 4.5:1 이상으로 보정한다.
+const MIN_CONTRAST = { dark: 3, light: 4.5 } as const;
 
 const DEFAULT_FONT_FAMILY =
   'Menlo, "SFMono-Regular", ui-monospace, "JetBrains Mono", "Cascadia Code", "D2Coding", Consolas, monospace';
@@ -134,6 +153,7 @@ export function TerminalPane({
       scrollback: 5000,
       convertEol: false,
       theme: themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME,
+      minimumContrastRatio: MIN_CONTRAST[themeMode],
     });
 
     const fitAddon = new FitAddon();
@@ -146,6 +166,17 @@ export function TerminalPane({
     term.loadAddon(searchAddon);
     term.loadAddon(webLinksAddon);
     term.open(container);
+
+    // customGlyphs(블록 문자 ▛▜▝▘ 를 칸에 꽉 채워 그리기)는 DOM 렌더러에서는 동작하지 않는다.
+    // WebGL 렌더러를 써야 Claude 마스코트 같은 블록 아트가 틈 없이 그려진다.
+    // WebGL 을 못 쓰거나 컨텍스트를 잃으면 기본 DOM 렌더러로 돌아간다.
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      term.loadAddon(webgl);
+    } catch {
+      // DOM renderer fallback
+    }
 
     termRef.current = term;
     fitRef.current = fitAddon;
@@ -446,6 +477,7 @@ export function TerminalPane({
     if (!termRef.current) return;
     termRef.current.options.theme =
       themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
+    termRef.current.options.minimumContrastRatio = MIN_CONTRAST[themeMode];
   }, [themeMode]);
 
   // Refit when pane becomes visible or split/panel layout changes — without firing redundant SIGWINCH

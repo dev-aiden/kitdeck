@@ -286,6 +286,109 @@ fn search_project_text_sync(
     Ok(matches)
 }
 
+const MAX_NAME_MATCHES: usize = 200;
+const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
+
+fn walk_name_search(root: &Path, dir: &Path, query_lower: &str, out: &mut Vec<FileEntry>) {
+    if out.len() >= MAX_NAME_MATCHES {
+        return;
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = read_dir.flatten().collect();
+    entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
+
+    let mut subdirs = Vec::new();
+    for entry in entries {
+        if out.len() >= MAX_NAME_MATCHES {
+            return;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        // 심볼릭 링크 폴더는 따라가지 않는다 (순환·프로젝트 바깥 방지).
+        if file_type.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_dir = file_type.is_dir();
+        if is_dir && is_ignored_dir(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if name.to_lowercase().contains(query_lower) {
+            let size = if is_dir {
+                0
+            } else {
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            };
+            out.push(FileEntry {
+                name: name.clone(),
+                rel_path: normalize_rel(root, &path),
+                is_dir,
+                size,
+            });
+        }
+        if is_dir {
+            subdirs.push(path);
+        }
+    }
+    for sub in subdirs {
+        walk_name_search(root, &sub, query_lower, out);
+    }
+}
+
+fn search_project_files_sync(project_dir: String, query: String) -> Result<Vec<FileEntry>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (root, _) = resolve_safe_path(&project_dir, None)?;
+    let mut out = Vec::new();
+    walk_name_search(&root, &root, &trimmed.to_lowercase(), &mut out);
+    Ok(out)
+}
+
+fn write_project_file_sync(
+    project_dir: String,
+    rel_path: String,
+    content: String,
+) -> Result<(), String> {
+    if content.len() > MAX_WRITE_BYTES {
+        return Err("파일이 너무 커서 저장할 수 없습니다.".to_string());
+    }
+    // 이미 있는 파일만 고친다 (새 파일 만들기·프로젝트 밖 쓰기 방지).
+    let (_, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
+    if !target.is_file() {
+        return Err("파일이 아닙니다.".to_string());
+    }
+    fs::write(&target, content).map_err(|e| format!("파일 저장 실패: {e}"))
+}
+
+#[tauri::command]
+pub async fn search_project_files(
+    project_dir: String,
+    query: String,
+) -> Result<Vec<FileEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_project_files_sync(project_dir, query))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn write_project_file(
+    project_dir: String,
+    rel_path: String,
+    content: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        write_project_file_sync(project_dir, rel_path, content)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 #[tauri::command]
 pub async fn list_project_files(
     project_dir: String,
@@ -350,10 +453,25 @@ mod tests {
         let traversal = read_project_file_sync(root_str.clone(), "../etc/passwd".into());
         assert!(traversal.is_err());
 
-        let matches = search_project_text_sync(root_str, "kitdeck".into()).expect("search");
+        let matches = search_project_text_sync(root_str.clone(), "kitdeck".into()).expect("search");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].rel_path, "src/hello.ts");
         assert_eq!(matches[0].line_number, 1);
+
+        // File name search skips ignored folders and matches case-insensitively
+        let by_name = search_project_files_sync(root_str.clone(), "HELLO".into()).expect("name search");
+        assert_eq!(by_name.len(), 1);
+        assert_eq!(by_name[0].rel_path, "src/hello.ts");
+        assert!(!by_name[0].is_dir);
+        let ignored = search_project_files_sync(root_str.clone(), "index".into()).expect("name search");
+        assert!(ignored.is_empty());
+
+        // Editing an existing file writes it; new files and traversal are refused
+        write_project_file_sync(root_str.clone(), "src/hello.ts".into(), "edited\n".into())
+            .expect("write");
+        assert_eq!(fs::read_to_string(root.join("src/hello.ts")).unwrap(), "edited\n");
+        assert!(write_project_file_sync(root_str.clone(), "src/new.ts".into(), "x".into()).is_err());
+        assert!(write_project_file_sync(root_str, "../evil.txt".into(), "x".into()).is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

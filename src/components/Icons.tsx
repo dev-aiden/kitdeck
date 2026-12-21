@@ -5,6 +5,26 @@ interface IconProps {
 }
 
 /** Crisp 14px inline SVG icons for projects, AI sessions, folders, and file types. */
+/** 펼치기/접기 화살표. 회전으로 열림 상태를 보여 준다. */
+export function ChevronIcon({ open = false, className = "w-3 h-3" }: IconProps & { open?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      className={`${className} shrink-0 transition-transform duration-100 ${open ? "rotate-90" : ""}`}
+      aria-hidden="true"
+    >
+      <path
+        d="M6 3.5 10.5 8 6 12.5"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function FolderIcon({ open = false, isGit = false, className = "w-3.5 h-3.5" }: IconProps & { open?: boolean; isGit?: boolean }) {
   const color = isGit ? "text-blue-400" : "text-amber-400";
   if (open) {

@@ -109,9 +109,132 @@ async fn open_in_kitroom(project_dir: Option<String>) -> Result<String, String> 
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+/// 미리보기 전에 로컬 개발 서버 포트가 열려 있는지 확인한다 (localhost 전용, 0.8초 제한).
+#[tauri::command]
+async fn probe_local_port(port: u16) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::net::{SocketAddr, TcpStream};
+        use std::time::Duration;
+        let addrs: [SocketAddr; 2] = [
+            SocketAddr::from(([127, 0, 0, 1], port)),
+            SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port)),
+        ];
+        addrs
+            .iter()
+            .any(|addr| TcpStream::connect_timeout(addr, Duration::from_millis(800)).is_ok())
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// macOS 기본 메뉴의 "Close Window"(⌘W)는 창 하나뿐인 Kitdeck 에서는 앱을 끄는 것과 같다.
+/// 터미널 앱처럼 ⌘W 는 현재 탭(세션)만 닫고, 창 닫기는 ⇧⌘W 로 옮긴 메뉴를 직접 만든다.
+#[cfg(target_os = "macos")]
+fn build_macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+
+    let app_menu = Submenu::with_items(
+        app,
+        "Kitdeck",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let file_menu = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &MenuItem::with_id(app, MENU_CLOSE_TAB, "Close Tab", true, Some("CmdOrCtrl+W"))?,
+            &MenuItem::with_id(
+                app,
+                MENU_CLOSE_WINDOW,
+                "Close Window",
+                true,
+                Some("CmdOrCtrl+Shift+W"),
+            )?,
+        ],
+    )?;
+    let edit_menu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let view_menu = Submenu::with_items(
+        app,
+        "View",
+        true,
+        &[&PredefinedMenuItem::fullscreen(app, None)?],
+    )?;
+    let window_menu = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+        ],
+    )?;
+    Menu::with_items(
+        app,
+        &[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu],
+    )
+}
+
+#[cfg(target_os = "macos")]
+const MENU_CLOSE_TAB: &str = "close-tab";
+#[cfg(target_os = "macos")]
+const MENU_CLOSE_WINDOW: &str = "close-window";
+
+#[cfg(target_os = "macos")]
+fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
+    use tauri::{Emitter, Manager};
+
+    let Some(window) = app
+        .webview_windows()
+        .into_values()
+        .find(|w| w.is_focused().unwrap_or(false))
+    else {
+        return;
+    };
+    match event.id().as_ref() {
+        MENU_CLOSE_TAB => {
+            let _ = app.emit_to(window.label(), "menu-close-tab", ());
+        }
+        MENU_CLOSE_WINDOW => {
+            let _ = window.close();
+        }
+        _ => {}
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(build_macos_menu)
+        .on_menu_event(handle_menu_event);
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -119,6 +242,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_project_window,
             open_in_kitroom,
+            probe_local_port,
             cli::detect_clis,
             git::git_status,
             git::git_file_diff,
@@ -136,6 +260,8 @@ pub fn run() {
             files::list_project_files,
             files::read_project_file,
             files::search_project_text,
+            files::search_project_files,
+            files::write_project_file,
             pty::get_default_cwd,
             daemon_client::list_sessions,
             daemon_client::spawn_session,

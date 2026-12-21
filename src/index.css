@@ -24,3 +24,17 @@ html[data-theme="light"] body {
 html[data-theme="light"] .kitdeck-chrome {
   filter: invert(0.93) hue-rotate(180deg);
 }
+
+/* 미리보기 탭: 패널에는 필터를 걸지 않아 웹 페이지가 실제 색으로 보이게 하고, 바탕만 밝게 맞춘다. */
+html[data-theme="light"] .kitdeck-preview-host {
+  background-color: #f4f4f5;
+  border-color: #e4e4e7;
+}
+
+.kitdeck-preview-viewport {
+  background-color: #09090b;
+}
+
+html[data-theme="light"] .kitdeck-preview-viewport {
+  background-color: #e4e4e7;
+}

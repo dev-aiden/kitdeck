@@ -43,6 +43,7 @@ import {
   killSession,
   listSessions,
   mergeGitWorktree,
+  onMenuCloseTab,
   openExternalUrl,
   openInKitroom,
   openProjectWindow,
@@ -766,6 +767,34 @@ export default function App() {
   const mac = isMacOS();
   const modSymbol = mac ? "⌘" : "Ctrl+";
 
+  // ⌘W (macOS 메뉴) / Ctrl+Shift+W: 앱을 끄지 않고 포커스된 터미널 탭(세션)만 닫는다.
+  // 2분할이면 키보드 포커스가 있는 쪽 패인을 닫고, 없으면 주 패인을 닫는다.
+  const closeFocusedTabRef = useRef<() => void>(() => {});
+  closeFocusedTabRef.current = () => {
+    const pane = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(
+      "[data-session-pane]"
+    );
+    const focusedId = pane?.dataset.sessionPane;
+    const target =
+      focusedId && (focusedId === activeSessionId || focusedId === effectiveSecondaryId)
+        ? focusedId
+        : activeSessionId;
+    if (target) closeSession(target);
+  };
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void onMenuCloseTab(() => closeFocusedTabRef.current()).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
   // Global keyboard shortcuts (⌘K / Ctrl+K command palette, split, new task, preview, settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -774,7 +803,11 @@ export default function App() {
       if (!mod || e.altKey) return;
 
       const key = e.key.toLowerCase();
-      if (key === "k" && !e.shiftKey) {
+      if (!mac && key === "w" && e.shiftKey) {
+        // Windows/Linux: Ctrl+W 는 셸의 단어 지우기라 그대로 두고 Ctrl+Shift+W 로 탭을 닫는다.
+        e.preventDefault();
+        closeFocusedTabRef.current();
+      } else if (key === "k" && !e.shiftKey) {
         e.preventDefault();
         setPaletteOpen((v) => !v);
       } else if (key === "n" && (mac ? !e.shiftKey : e.shiftKey)) {
@@ -1460,6 +1493,7 @@ export default function App() {
             return (
               <div
                 key={s.id}
+                data-session-pane={s.id}
                 className={`${
                   isVisible ? "flex" : "hidden"
                 } flex-1 flex-col min-w-0 min-h-0 ${
@@ -1773,12 +1807,20 @@ export default function App() {
                     : "bg-transparent hover:bg-blue-500/60"
                 }`}
               />
+              {/* 밝은 테마는 kitdeck-chrome 의 색 반전 필터로 만든다. 미리보기 탭에서는 웹 페이지(iframe)까지
+                  반전되어 흰 페이지가 검게 보이므로, 패널 전체 대신 탭 줄과 주소창에만 필터를 건다. */}
               <aside
                 style={{ width: rightWidth }}
-                className="kitdeck-chrome text-zinc-100 shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0"
+                className={`${
+                  rightTab === "preview" ? "kitdeck-preview-host" : "kitdeck-chrome"
+                } text-zinc-100 shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0`}
               >
                 {/* Top Mode Switcher: Explorer -> Changes -> Preview */}
-                <div className="h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-1 text-xs">
+                <div
+                  className={`${
+                    rightTab === "preview" ? "kitdeck-chrome" : ""
+                  } h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-1 text-xs`}
+                >
                   <div className="flex items-center gap-1 min-w-0">
                     <button
                       type="button"

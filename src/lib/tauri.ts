@@ -268,6 +268,16 @@ export async function shutdownDaemon(): Promise<void> {
   return invoke("shutdown_daemon");
 }
 
+/** 로컬 개발 서버 포트가 열려 있는지. 브라우저(개발 모드)에서는 알 수 없으므로 true. */
+export async function probeLocalPort(port: number): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  try {
+    return await invoke<boolean>("probe_local_port", { port });
+  } catch {
+    return true;
+  }
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (!isTauriRuntime()) {
     window.open(url, "_blank", "noopener,noreferrer");
@@ -289,6 +299,12 @@ export async function onPtyStatus(handler: (payload: PtyStatusPayload) => void):
 export async function onPtyExit(handler: (payload: PtyExitPayload) => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<PtyExitPayload>("pty-exit", (e) => handler(e.payload));
+}
+
+/** macOS 앱 메뉴의 "탭 닫기"(⌘W)를 눌렀을 때, 포커스된 창에만 온다. */
+export async function onMenuCloseTab(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("menu-close-tab", () => handler());
 }
 
 export interface PtyUrlPayload {
@@ -410,6 +426,20 @@ export async function readProjectFile(
     return { rel_path: relPath, content: "", truncated: false, total_lines: 0 };
   }
   return invoke<FilePreview>("read_project_file", { projectDir, relPath });
+}
+
+export async function searchProjectFiles(projectDir: string, query: string): Promise<FileEntry[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<FileEntry[]>("search_project_files", { projectDir, query });
+}
+
+export async function writeProjectFile(
+  projectDir: string,
+  relPath: string,
+  content: string
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("write_project_file", { projectDir, relPath, content });
 }
 
 export async function searchProjectText(

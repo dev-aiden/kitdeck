@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { UiLanguage } from "../lib/settings";
-import { openExternalUrl } from "../lib/tauri";
+import { openExternalUrl, probeLocalPort } from "../lib/tauri";
 
 export interface LocalPreviewPanelProps {
   lang?: UiLanguage;
@@ -40,6 +40,9 @@ export function LocalPreviewPanel({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // 서버가 없으면 iframe 이 빈 화면으로 남아 아무 일도 안 일어난 것처럼 보인다. 불러오는 중·응답 없음을 표시한다.
+  const [loadState, setLoadState] = useState<"loading" | "loaded" | "slow" | "down">("loading");
+  const slowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (activeUrl) {
@@ -66,12 +69,34 @@ export function LocalPreviewPanel({
 
   const safeActiveUrl = activeUrl ? sanitizeLocalPreviewUrl(activeUrl) : null;
 
+  useEffect(() => {
+    if (!safeActiveUrl) return;
+    let cancelled = false;
+    setLoadState("loading");
+    if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
+    slowTimerRef.current = setTimeout(() => {
+      setLoadState((s) => (s === "loading" ? "slow" : s));
+    }, 6000);
+    const parsed = new URL(safeActiveUrl);
+    const port = Number(parsed.port) || (parsed.protocol === "https:" ? 443 : 80);
+    void probeLocalPort(port).then((open) => {
+      if (!cancelled && !open) {
+        if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
+        setLoadState("down");
+      }
+    });
+    return () => {
+      cancelled = true;
+      if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
+    };
+  }, [safeActiveUrl, reloadNonce]);
+
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-zinc-950 text-xs">
+    <div className="flex-1 flex flex-col min-h-0 text-xs">
       {/* Address bar & Controls */}
       <form
         onSubmit={handleSubmit}
-        className="shrink-0 p-2 border-b border-zinc-800 bg-zinc-900/70 space-y-1.5"
+        className="kitdeck-chrome shrink-0 p-2 border-b border-zinc-800 bg-zinc-900 space-y-1.5"
       >
         <div className="flex items-center gap-1.5">
           <input
@@ -150,9 +175,9 @@ export function LocalPreviewPanel({
 
       {/* Preview Viewport */}
       {safeActiveUrl ? (
-        <div className="flex-1 min-h-0 bg-zinc-950 flex items-stretch justify-center overflow-auto p-1.5">
+        <div className="kitdeck-preview-viewport flex-1 min-h-0 flex items-stretch justify-center overflow-auto p-1.5">
           <div
-            className={`bg-white rounded-md overflow-hidden border border-zinc-800 shadow-inner flex flex-col ${
+            className={`relative bg-white rounded-md overflow-hidden border border-zinc-300 shadow-inner flex flex-col ${
               viewport === "mobile" ? "w-[375px] max-w-full" : "w-full"
             }`}
           >
@@ -162,11 +187,47 @@ export function LocalPreviewPanel({
               title="Kitdeck Localhost Preview"
               className="w-full flex-1 border-0 bg-white"
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+              onLoad={() => {
+                if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
+                // 서버가 꺼져 있어도 오류 페이지로 load 가 올 수 있으니 "down" 은 유지한다.
+                setLoadState((s) => (s === "down" ? s : "loaded"));
+              }}
             />
+            {loadState !== "loaded" && (
+              <div className="absolute inset-0 flex items-center justify-center bg-white/90 p-4 text-center text-zinc-600">
+                {loadState === "loading" ? (
+                  <span className="text-[11px]">{isKo ? "불러오는 중…" : "Loading…"}</span>
+                ) : (
+                  <div className="space-y-2 max-w-[240px]">
+                    <p className="text-[11px] leading-relaxed">
+                      {isKo
+                        ? `${safeActiveUrl} 에서 응답이 없습니다. 개발 서버가 켜져 있는지 확인해 주세요.`
+                        : `No response from ${safeActiveUrl}. Make sure the dev server is running.`}
+                    </p>
+                    <div className="flex justify-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setReloadNonce((n) => n + 1)}
+                        className="px-2 py-1 rounded border border-zinc-300 hover:border-blue-500 text-[11px] text-zinc-700"
+                      >
+                        {isKo ? "다시 시도" : "Retry"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openExternalUrl(safeActiveUrl)}
+                        className="px-2 py-1 rounded border border-zinc-300 hover:border-blue-500 text-[11px] text-zinc-700"
+                      >
+                        {isKo ? "브라우저로 열기" : "Open in browser"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       ) : (
-        <div className="flex-1 flex items-center justify-center p-6 text-center">
+        <div className="kitdeck-chrome flex-1 flex items-center justify-center p-6 text-center bg-zinc-950">
           <div className="max-w-[240px] space-y-2.5">
             <div className="text-zinc-300 font-medium">
               {isKo ? "로컬 미리보기 대기 중" : "Waiting for local server"}

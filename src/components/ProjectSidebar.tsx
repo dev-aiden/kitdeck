@@ -114,7 +114,12 @@ export function ProjectSidebar({
               title={s.title}
               hasWorktree={Boolean(s.worktreePath)}
             />
-            <span className="text-xs font-medium truncate">{s.title}</span>
+            <span
+              className="text-xs font-medium truncate"
+              title={s.worktreeBranch ? `${s.title} (${s.worktreeBranch})` : s.title}
+            >
+              {s.title}
+            </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <span className={`text-[11px] px-1.5 py-0.5 rounded border ${meta.badge}`}>
@@ -223,15 +228,14 @@ export function ProjectSidebar({
                   + Codex
                 </button>
               )}
-              {!claude?.installed && !codex?.installed && (
-                <button
-                  type="button"
-                  onClick={() => onLaunchQuickChat(t(lang, "plainShell"))}
-                  className="px-1.5 py-0.5 rounded border border-zinc-700 hover:border-blue-500 text-[10px] text-zinc-300 transition"
-                >
-                  {t(lang, "quickChatNew")}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => onLaunchQuickChat(t(lang, "plainShell"))}
+                className="px-1.5 py-0.5 rounded border border-zinc-700 hover:border-blue-500 text-[10px] text-zinc-300 hover:text-white transition"
+                title={isKo ? "프로젝트 없이 일반 셸 열기" : "Open a plain shell without a project"}
+              >
+                {t(lang, "quickChatShell")}
+              </button>
             </div>
           </div>
 
@@ -333,7 +337,17 @@ export function ProjectSidebar({
                         {isExpanded ? "▼" : "▶"}
                       </button>
                       <FolderIcon open={isExpanded} isGit={proj.isGitRepo} />
-                      <span className="text-xs font-semibold truncate">{proj.name}</span>
+                      <div className="min-w-0 flex flex-col">
+                        <span className="text-xs font-semibold truncate">{proj.name}</span>
+                        {proj.branch && (
+                          <span
+                            className="text-[11px] font-mono text-zinc-400 break-all leading-tight"
+                            title={proj.branch}
+                          >
+                            {proj.branch}
+                          </span>
+                        )}
+                      </div>
                       {!isExpanded && hasBlocked && (
                         <span
                           className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0"
@@ -349,11 +363,6 @@ export function ProjectSidebar({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      {proj.branch && (
-                        <span className="text-[11px] font-mono text-zinc-400 max-w-20 truncate">
-                          {proj.branch}
-                        </span>
-                      )}
                       {!isExpanded && projSessions.length > 0 && (
                         <span className="text-[11px] px-1.5 rounded-full bg-zinc-800 text-zinc-400">
                           {projSessions.length}
