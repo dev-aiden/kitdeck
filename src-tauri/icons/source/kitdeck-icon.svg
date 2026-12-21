@@ -1,72 +1,65 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#262a5e"/>
-      <stop offset="0.55" stop-color="#121433"/>
-      <stop offset="1" stop-color="#07080f"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff6e9"/>
+      <stop offset="1" stop-color="#ffd9b8"/>
     </linearGradient>
-    <radialGradient id="glow1" cx="0.78" cy="0.85" r="0.6">
-      <stop offset="0" stop-color="#8b5cf6" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#8b5cf6" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="glow2" cx="0.18" cy="0.12" r="0.55">
-      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.35"/>
-      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#67e8f9"/>
-      <stop offset="1" stop-color="#a78bfa"/>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff9a3d"/>
+      <stop offset="1" stop-color="#f26b1d"/>
     </linearGradient>
     <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1b1f3b"/>
-      <stop offset="1" stop-color="#0d1022"/>
+      <stop offset="0" stop-color="#2b2f45"/>
+      <stop offset="1" stop-color="#1b1e2e"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#22d3ee"/>
-      <stop offset="1" stop-color="#a78bfa"/>
-    </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
-      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/>
-    </linearGradient>
-    <filter id="shadow" filterUnits="userSpaceOnUse" x="150" y="300" width="650" height="540">
-      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000" flood-opacity="0.55"/>
+    <filter id="sh" filterUnits="userSpaceOnUse" x="100" y="500" width="824" height="450">
+      <feGaussianBlur stdDeviation="18"/>
     </filter>
-    <filter id="blur" filterUnits="userSpaceOnUse" x="150" y="280" width="700" height="600"><feGaussianBlur stdDeviation="24"/></filter>
-    <filter id="soft" filterUnits="userSpaceOnUse" x="200" y="440" width="480" height="300">
-      <feGaussianBlur stdDeviation="14"/>
-    </filter>
+    <clipPath id="head"><path d="M512 352 C650 352 760 420 772 540 C780 610 740 668 690 690 L334 690 C284 668 244 610 252 540 C264 420 374 352 512 352 Z"/></clipPath>
     <clipPath id="sq"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
   </defs>
 
-  <!-- base squircle -->
   <g clip-path="url(#sq)">
     <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
-    <rect x="100" y="100" width="824" height="824" fill="url(#glow1)"/>
-    <rect x="100" y="100" width="824" height="824" fill="url(#glow2)"/>
+    <circle cx="512" cy="470" r="330" fill="#ffffff" opacity="0.35"/>
+
+    <!-- ears -->
+    <path d="M318 470 C300 380 300 290 318 236 C360 262 430 320 468 384 Z" fill="url(#fur)" stroke="#f26b1d" stroke-width="18" stroke-linejoin="round"/>
+    <path d="M706 470 C724 380 724 290 706 236 C664 262 594 320 556 384 Z" fill="url(#fur)" stroke="#f26b1d" stroke-width="18" stroke-linejoin="round"/>
+    <path d="M342 430 C334 372 336 322 344 292 C372 314 410 350 432 392 Z" fill="#ffe3c7"/>
+    <path d="M682 430 C690 372 688 322 680 292 C652 314 614 350 592 392 Z" fill="#ffe3c7"/>
+
+    <!-- head -->
+    <path d="M512 352 C650 352 760 420 772 540 C780 610 740 668 690 690 L334 690 C284 668 244 610 252 540 C264 420 374 352 512 352 Z" fill="url(#fur)"/>
+    <!-- white cheeks / muzzle -->
+    <path clip-path="url(#head)" d="M240 586 C318 586 400 600 450 640 C478 662 494 676 512 676 C530 676 546 662 574 640 C624 600 706 586 762 586 C790 640 726 684 690 700 L334 700 C298 684 234 640 240 586 Z" fill="#fffaf3"/>
+
+    <!-- eyes -->
+    <ellipse cx="430" cy="536" rx="26" ry="34" fill="#2a1f1a"/>
+    <ellipse cx="594" cy="536" rx="26" ry="34" fill="#2a1f1a"/>
+    <circle cx="439" cy="523" r="9" fill="#fff"/>
+    <circle cx="603" cy="523" r="9" fill="#fff"/>
+    <!-- blush -->
+    <ellipse cx="372" cy="600" rx="30" ry="18" fill="#ff7a8a" opacity="0.45"/>
+    <ellipse cx="652" cy="600" rx="30" ry="18" fill="#ff7a8a" opacity="0.45"/>
+    <!-- nose + mouth -->
+    <path d="M492 600 Q512 590 532 600 Q526 618 512 624 Q498 618 492 600 Z" fill="#2a1f1a" stroke="#2a1f1a" stroke-width="8" stroke-linejoin="round"/>
+    <path d="M512 626 Q512 646 492 650 M512 626 Q512 646 532 650" fill="none" stroke="#2a1f1a" stroke-width="8" stroke-linecap="round"/>
+
+    <!-- terminal card -->
+    <rect x="216" y="694" width="592" height="210" rx="52" fill="#000" opacity="0.18" filter="url(#sh)"/>
+    <rect x="206" y="672" width="612" height="210" rx="52" fill="url(#card)"/>
+    <rect x="208" y="674" width="608" height="206" rx="50" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="4"/>
+    <path d="M306 740 L362 778 L306 816" fill="none" stroke="#5eead4" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="398" y="800" width="110" height="28" rx="14" fill="#5eead4"/>
+
+    <!-- paws on the card edge -->
+    <g>
+      <ellipse cx="392" cy="684" rx="64" ry="40" fill="url(#fur)"/>
+      <ellipse cx="632" cy="684" rx="64" ry="40" fill="url(#fur)"/>
+      <path d="M372 664 L372 690 M412 664 L412 690" stroke="#d9560f" stroke-width="8" stroke-linecap="round"/>
+      <path d="M612 664 L612 690 M652 664 L652 690" stroke="#d9560f" stroke-width="8" stroke-linecap="round"/>
+    </g>
   </g>
-  <rect x="101.5" y="101.5" width="821" height="821" rx="185" fill="none" stroke="url(#rim)" stroke-width="3"/>
-
-  <!-- back cards (the "deck") -->
-  <rect x="320" y="250" width="500" height="370" rx="46" fill="#a78bfa" fill-opacity="0.16" stroke="#a78bfa" stroke-opacity="0.45" stroke-width="4"/>
-  <rect x="282" y="302" width="500" height="370" rx="46" fill="#22d3ee" fill-opacity="0.12" stroke="#67e8f9" stroke-opacity="0.5" stroke-width="4"/>
-
-  <!-- front terminal card -->
-  <rect x="244" y="380" width="500" height="390" rx="46" fill="#000" fill-opacity="0.5" filter="url(#blur)"/>
-  <rect x="244" y="356" width="500" height="390" rx="46" fill="url(#card)"/>
-  <rect x="246" y="358" width="496" height="386" rx="44" fill="none" stroke="url(#edge)" stroke-width="5"/>
-  <!-- title bar dots -->
-  <circle cx="304" cy="414" r="14" fill="#f87171"/>
-  <circle cx="348" cy="414" r="14" fill="#fbbf24"/>
-  <circle cx="392" cy="414" r="14" fill="#34d399"/>
-  <line x1="246" y1="458" x2="742" y2="458" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
-
-  <!-- prompt chevron + cursor -->
-  <g filter="url(#soft)" opacity="0.8">
-    <path d="M320 532 L402 600 L320 668" fill="none" stroke="#22d3ee" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="450" y="640" width="150" height="34" rx="17" fill="#a78bfa"/>
-  </g>
-  <path d="M320 532 L402 600 L320 668" fill="none" stroke="url(#accent)" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="450" y="640" width="150" height="34" rx="17" fill="url(#accent)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="185" fill="none" stroke="#ffffff" stroke-opacity="0.6" stroke-width="3"/>
 </svg>

@@ -22,7 +22,7 @@ import {
   saveProjects,
   type Project,
 } from "./lib/projects";
-import { statusLabel, t } from "./lib/i18n";
+import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
 import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "./lib/sessions";
@@ -123,6 +123,9 @@ export default function App() {
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 콜백 안에서도 지금 언어를 쓰도록 ref 로 들고 있는다.
+  const langRef = useRef(settings.language);
+  langRef.current = settings.language;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickPrompts, setQuickPrompts] = useState<QuickPrompt[]>(() => loadQuickPrompts());
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => loadCustomPresets());
@@ -256,7 +259,7 @@ export default function App() {
           return {
             id: meta.session_id,
             projectId: proj.id,
-            title: meta.title || "터미널",
+            title: meta.title || tr(langRef.current, "터미널", "Terminal"),
             cwd: meta.cwd,
             command: meta.command ?? undefined,
             detectedUrl: meta.detected_url ?? undefined,
@@ -297,8 +300,8 @@ export default function App() {
             id: toastId,
             projectId: mapped[0].projectId,
             sessionId: mapped[0].id,
-            title: `백그라운드 세션 ${mapped.length}개 복구됨`,
-            body: "앱을 닫은 동안 계속 실행되던 작업에 다시 연결했습니다.",
+            title: tr(langRef.current, `백그라운드 세션 ${mapped.length}개 복구됨`, `Restored ${mapped.length} background session(s)`),
+            body: tr(langRef.current, "앱을 닫은 동안 계속 실행되던 작업에 다시 연결했습니다.", "Reconnected to tasks that kept running while the app was closed."),
             kind: "done",
           },
         ]);
@@ -441,8 +444,8 @@ export default function App() {
                 id: toastId,
                 projectId: proj.id,
                 sessionId: "",
-                title: "독립 작업 공간 준비 완료",
-                body: `환경변수 파일 자동 복사됨: ${wt.copied_env_files!.join(", ")}`,
+                title: tr(langRef.current, "독립 작업 공간 준비 완료", "Isolated workspace ready"),
+                body: tr(langRef.current, `환경변수 파일 자동 복사됨: ${wt.copied_env_files!.join(", ")}`, `Copied env files: ${wt.copied_env_files!.join(", ")}`),
                 kind: "done",
               },
             ]);
@@ -458,7 +461,7 @@ export default function App() {
               id: toastId,
               projectId: proj.id,
               sessionId: "",
-              title: "독립 작업 공간 생성 실패",
+              title: tr(langRef.current, "독립 작업 공간 생성 실패", "Failed to create isolated workspace"),
               body: String(err),
               kind: "blocked",
             },
@@ -569,8 +572,8 @@ export default function App() {
           id: toastId,
           projectId: activeProjectId ?? "",
           sessionId: "",
-          title: "백그라운드 데몬 종료됨",
-          body: "모든 실행 중인 세션과 로컬 데몬을 안전하게 정리했습니다.",
+          title: tr(langRef.current, "백그라운드 데몬 종료됨", "Background daemon stopped"),
+          body: tr(langRef.current, "모든 실행 중인 세션과 로컬 데몬을 안전하게 정리했습니다.", "All running sessions and the local daemon were shut down safely."),
           kind: "done",
         },
       ]);
@@ -623,13 +626,13 @@ export default function App() {
 
         const title =
           update.status === "blocked"
-            ? `${target.title} 확인 필요 (${projName})`
-            : `${target.title} 작업 완료 (${projName})`;
+            ? tr(langRef.current, `${target.title} 확인 필요 (${projName})`, `${target.title} needs attention (${projName})`)
+            : tr(langRef.current, `${target.title} 작업 완료 (${projName})`, `${target.title} finished (${projName})`);
         const body =
           update.message ??
           (update.status === "blocked"
-            ? "승인 또는 입력을 기다리고 있습니다."
-            : "작업이 마무리되었습니다.");
+            ? tr(langRef.current, "승인 또는 입력을 기다리고 있습니다.", "Waiting for your approval or input.")
+            : tr(langRef.current, "작업이 마무리되었습니다.", "The task is done."));
 
         if (isWindowUnfocused || isBackgroundSession) {
           void sendOsNotification(title, body);
@@ -934,7 +937,7 @@ export default function App() {
                 id: toastId,
                 projectId: activeProject.id,
                 sessionId: activeSessionId ?? "",
-                title: "Git 체크포인트 저장됨",
+                title: tr(langRef.current, "Git 체크포인트 저장됨", "Git checkpoint saved"),
                 body: `${activeProject.name} · "${cp.label}" (${cp.commit})`,
                 kind: "done",
               },
@@ -982,7 +985,7 @@ export default function App() {
       items.push({
         id: `sess-${sess.id}`,
         group: isKo ? "실행 중인 세션" : "Active Sessions",
-        label: `${sess.title} · ${STATUS_BADGE[sess.status].label}`,
+        label: `${displaySessionTitle(settings.language, sess.title)} · ${statusLabel(settings.language, sess.status)}`,
         detail: projName ? `${projName} — ${sess.cwd}` : sess.cwd,
         keywords: `session ${sess.command ?? "shell"} ${projName}`,
         onSelect: () => {
@@ -1031,7 +1034,7 @@ export default function App() {
               type="button"
               onClick={() => void openExternalUrl(updateInfo.url)}
               className="px-2 py-0.5 rounded-full border border-blue-500/60 bg-blue-950/40 text-blue-300 text-[11px] hover:border-blue-400 shrink-0 transition"
-              title="GitHub Releases에서 새 버전 보기"
+              title={tr(settings.language, "GitHub Releases에서 새 버전 보기", "See the new version on GitHub Releases")}
             >
               v{updateInfo.version} ↗
             </button>
@@ -1067,7 +1070,7 @@ export default function App() {
                   setRightOpen(true);
                 }}
                 className="flex items-center gap-1.5 px-2.5 py-1 hover:bg-emerald-900/40 transition"
-                title={`앱 내 미니 프리뷰로 열기: ${activeProjectUrl}`}
+                title={tr(settings.language, `앱 내 미니 프리뷰로 열기: ${activeProjectUrl}`, `Open in the in-app preview: ${activeProjectUrl}`)}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 <span className="font-mono">
@@ -1078,7 +1081,7 @@ export default function App() {
                 type="button"
                 onClick={() => void openExternalUrl(activeProjectUrl)}
                 className="px-1.5 py-1 border-l border-emerald-500/30 hover:bg-emerald-900/40 transition"
-                title={`외부 브라우저에서 열기: ${activeProjectUrl}`}
+                title={tr(settings.language, `외부 브라우저에서 열기: ${activeProjectUrl}`, `Open in browser: ${activeProjectUrl}`)}
               >
                 ↗
               </button>
@@ -1141,7 +1144,11 @@ export default function App() {
                 ? "border-zinc-700 text-zinc-300 hover:border-zinc-500"
                 : "border-zinc-800 text-zinc-500 hover:text-zinc-300"
             }`}
-            title={notificationsEnabled ? "OS 알림 켜짐 (클릭해 끄기)" : "OS 알림 꺼짐 (클릭해 켜기)"}
+            title={
+              notificationsEnabled
+                ? tr(settings.language, "OS 알림 켜짐 (클릭해 끄기)", "OS notifications on (click to turn off)")
+                : tr(settings.language, "OS 알림 꺼짐 (클릭해 켜기)", "OS notifications off (click to turn on)")
+            }
           >
             {notificationsEnabled ? "🔔" : "🔕"}
           </button>
@@ -1170,7 +1177,7 @@ export default function App() {
                       id: toastId,
                       projectId: activeProject.id,
                       sessionId: activeSessionId ?? "",
-                      title: "Git 체크포인트 저장됨",
+                      title: tr(langRef.current, "Git 체크포인트 저장됨", "Git checkpoint saved"),
                       body: `${activeProject.name} · "${cp.label}" (${cp.commit})`,
                       kind: "done",
                     },
@@ -1181,79 +1188,37 @@ export default function App() {
                 });
               }}
               className="px-2.5 py-1 rounded-md border border-zinc-700 text-zinc-200 hover:border-blue-500 text-xs transition"
-              title="현재 프로젝트 상태 체크포인트 저장"
+              title={tr(settings.language, "현재 프로젝트 상태 체크포인트 저장", "Save a checkpoint of the current project")}
             >
               {t(settings.language, "checkpoint")}
             </button>
           )}
+          {/* 탐색·변경·미리보기 탭은 오른쪽 패널 위에만 둔다. 헤더에는 패널 열고 닫기 하나만. */}
           <button
             type="button"
-            onClick={() => {
-              if (rightOpen && rightTab === "explorer") {
-                setRightOpen(false);
-              } else {
-                setRightTab("explorer");
-                setRightOpen(true);
-              }
-            }}
-            className={`px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
-              rightOpen && rightTab === "explorer"
-                ? "border-amber-500 text-amber-300 bg-amber-950/30"
-                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
-            }`}
-            title={
-              settings.language === "ko"
-                ? "프로젝트 파일 트리 및 전체 텍스트 검색"
-                : "Browse project files and search text"
-            }
-          >
-            <span>{t(settings.language, "explorer")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (rightOpen && rightTab === "git") {
-                setRightOpen(false);
-              } else {
-                setRightTab("git");
-                setRightOpen(true);
-              }
-            }}
-            className={`px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
-              rightOpen && rightTab === "git"
+            onClick={() => setRightOpen((v) => !v)}
+            className={`px-2 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
+              rightOpen
                 ? "border-blue-500 text-blue-300 bg-blue-950/30"
                 : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
             }`}
-          >
-            <span>{t(settings.language, "changesAndCheckpoints")}</span>
-            {changedCount > 0 && (
-              <span className="px-1.5 rounded-full bg-zinc-800 text-zinc-200 text-[11px] font-semibold">
-                {changedCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (rightOpen && rightTab === "preview") {
-                setRightOpen(false);
-              } else {
-                setRightTab("preview");
-                setRightOpen(true);
-              }
-            }}
-            className={`px-2.5 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
-              rightOpen && rightTab === "preview"
-                ? "border-emerald-500 text-emerald-300 bg-emerald-950/30"
-                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
-            }`}
             title={
-              settings.language === "ko"
-                ? "앱 내 localhost 미니 프리뷰 열기/닫기"
-                : "Toggle in-app localhost preview"
+              rightOpen
+                ? tr(settings.language, "오른쪽 패널 닫기 (탐색·변경·미리보기)", "Hide side panel (files, changes, preview)")
+                : tr(settings.language, "오른쪽 패널 열기 (탐색·변경·미리보기)", "Show side panel (files, changes, preview)")
             }
           >
-            <span>{t(settings.language, "preview")}</span>
+            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" aria-hidden="true">
+              <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M10 3v10" stroke="currentColor" strokeWidth="1.4" />
+              {rightOpen && <rect x="10" y="3" width="3.6" height="9.6" fill="currentColor" opacity="0.35" />}
+            </svg>
+            <span>{tr(settings.language, "패널", "Panel")}</span>
+            {!rightOpen && changedCount > 0 && (
+              <span className="px-1.5 rounded-full bg-zinc-800 text-zinc-200 text-[11px] font-semibold">
+                Δ {changedCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -1266,10 +1231,19 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-300 hover:border-zinc-500 text-xs transition"
-            title={settings.language === "ko" ? "설정 (테마·언어·CLI 안내)" : "Settings"}
+            className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white text-xs flex items-center gap-1.5 transition"
+            title={settings.language === "ko" ? `설정 (테마·언어·CLI 안내, ${modSymbol},)` : `Settings (${modSymbol},)`}
           >
-            ⚙
+            <svg viewBox="0 0 24 24" fill="none" className="w-3.5 h-3.5" aria-hidden="true">
+              <path
+                d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+              />
+              <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6" />
+            </svg>
+            <span>{tr(settings.language, "설정", "Settings")}</span>
           </button>
         </div>
       </header>
@@ -1313,8 +1287,8 @@ export default function App() {
                     id: toastId,
                     projectId: activeProject?.id ?? "",
                     sessionId: "",
-                    title: "Kitroom이 설치되어 있지 않습니다",
-                    body: "Kitroom 다운로드 페이지를 브라우저에서 열었습니다.",
+                    title: tr(langRef.current, "Kitroom이 설치되어 있지 않습니다", "Kitroom is not installed"),
+                    body: tr(langRef.current, "Kitroom 다운로드 페이지를 브라우저에서 열었습니다.", "Opened the Kitroom download page in your browser."),
                     kind: "done",
                   },
                 ]);
@@ -1522,12 +1496,14 @@ export default function App() {
                       >
                         {otherSessions.map((opt) => (
                           <option key={opt.id} value={opt.id}>
-                            {opt.title}
+                            {displaySessionTitle(settings.language, opt.title)}
                           </option>
                         ))}
                       </select>
                     ) : (
-                      <span className="font-medium truncate">{s.title}</span>
+                      <span className="font-medium truncate">
+                        {displaySessionTitle(settings.language, s.title)}
+                      </span>
                     )}
                     <span
                       className={`text-[11px] px-1.5 py-0.5 rounded border shrink-0 ${STATUS_BADGE[s.status].badge}`}
@@ -1559,8 +1535,8 @@ export default function App() {
                                     id: toastId,
                                     projectId: activeProject.id,
                                     sessionId: "",
-                                    title: "독립 작업 병합 완료",
-                                    body: `${msg} (메인 브랜치에 반영되고 작업 공간이 정리되었습니다.)`,
+                                    title: tr(langRef.current, "독립 작업 병합 완료", "Isolated work merged"),
+                                    body: tr(langRef.current, `${msg} (메인 브랜치에 반영되고 작업 공간이 정리되었습니다.)`, `${msg} (merged into the main branch and the workspace was cleaned up.)`),
                                     kind: "done",
                                   },
                                 ]);
@@ -1576,7 +1552,7 @@ export default function App() {
                                     id: toastId,
                                     projectId: activeProject.id,
                                     sessionId: s.id,
-                                    title: "병합 실패",
+                                    title: tr(langRef.current, "병합 실패", "Merge failed"),
                                     body: String(err),
                                     kind: "blocked",
                                   },
@@ -1587,9 +1563,9 @@ export default function App() {
                               });
                           }}
                           className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-medium transition"
-                          title="병합 전 자동 백업 후 메인 브랜치에 병합하고 작업 공간을 정리합니다"
+                          title={tr(settings.language, "병합 전 자동 백업 후 메인 브랜치에 병합하고 작업 공간을 정리합니다", "Back up, merge into the main branch, and clean up the workspace")}
                         >
-                          병합하기
+                          {tr(settings.language, "병합하기", "Merge")}
                         </button>
                         <button
                           type="button"
@@ -1602,9 +1578,9 @@ export default function App() {
                             );
                           }}
                           className="px-1.5 py-0.5 rounded border border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 text-[11px] transition"
-                          title="병합하지 않고 이 독립 작업 공간을 삭제합니다"
+                          title={tr(settings.language, "병합하지 않고 이 독립 작업 공간을 삭제합니다", "Delete this isolated workspace without merging")}
                         >
-                          정리
+                          {tr(settings.language, "정리", "Discard")}
                         </button>
                       </>
                     )}
@@ -1625,7 +1601,7 @@ export default function App() {
                             }));
                           }}
                           className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
-                          title="좌우 패인 교체"
+                          title={tr(settings.language, "좌우 패인 교체", "Swap panes")}
                         >
                           ⇄
                         </button>
@@ -1633,9 +1609,9 @@ export default function App() {
                           type="button"
                           onClick={() => setSplitOpen(false)}
                           className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
-                          title="2분할 닫기 (세션은 백그라운드 유지)"
+                          title={tr(settings.language, "2분할 닫기 (세션은 백그라운드 유지)", "Close split (session keeps running)")}
                         >
-                          분할 닫기
+                          {tr(settings.language, "분할 닫기", "Close split")}
                         </button>
                       </>
                     )}
@@ -1643,7 +1619,7 @@ export default function App() {
                       type="button"
                       onClick={() => closeSession(s.id)}
                       className="text-zinc-500 hover:text-zinc-200 px-1"
-                      title="세션 종료"
+                      title={tr(settings.language, "세션 종료", "Close session")}
                     >
                       ✕
                     </button>
@@ -1662,6 +1638,7 @@ export default function App() {
                   fontSize={fontSize}
                   fontFamily={terminalFontCss}
                   themeMode={terminalThemeMode}
+                  lang={settings.language}
                   visible={isVisible}
                   layoutKey={`${splitOpen}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
@@ -1843,6 +1820,11 @@ export default function App() {
                       }`}
                     >
                       {t(settings.language, "changesAndCheckpoints")}
+                      {changedCount > 0 && (
+                        <span className="ml-1 px-1.5 rounded-full bg-zinc-700 text-zinc-100 text-[10px] font-semibold">
+                          {changedCount}
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -1926,7 +1908,7 @@ export default function App() {
                         id: toastId,
                         projectId: activeProject.id,
                         sessionId: activeSessionId,
-                        title: "Diff 피드백 전송됨",
+                        title: tr(langRef.current, "Diff 피드백 전송됨", "Diff feedback sent"),
                         body: prompt,
                         kind: "done",
                       },
@@ -1951,7 +1933,7 @@ export default function App() {
                       setSplitOpen(true);
                       launchSession(
                         activeProject.id,
-                        `${reviewerCli.name} (리뷰)`,
+                        `${reviewerCli.name} (${tr(langRef.current, "리뷰", "Review")})`,
                         reviewerCli.command,
                         `${prompt}\r`
                       );

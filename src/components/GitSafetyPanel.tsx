@@ -188,7 +188,7 @@ export function GitSafetyPanel({
         if (!cancelled) setDiffText(text);
       })
       .catch((err) => {
-        if (!cancelled) setDiffText(`Diff를 불러오지 못했습니다: ${String(err)}`);
+        if (!cancelled) setDiffText(isKo ? `Diff를 불러오지 못했습니다: ${String(err)}` : `Failed to load diff: ${String(err)}`);
       })
       .finally(() => {
         if (!cancelled) setDiffLoading(false);
@@ -204,8 +204,10 @@ export function GitSafetyPanel({
     try {
       await initGitRepo(projectPath);
       onNoticeRef.current?.(
-        "Git 저장소 초기화 완료",
-        `${projectName}에서 변경 추적과 체크포인트를 사용할 수 있습니다.`
+        isKo ? "Git 저장소 초기화 완료" : "Git repository initialized",
+        isKo
+          ? `${projectName}에서 변경 추적과 체크포인트를 사용할 수 있습니다.`
+          : `Change tracking and checkpoints are now available in ${projectName}.`
       );
       await refreshAll();
     } catch (err) {
@@ -223,7 +225,7 @@ export function GitSafetyPanel({
       const created = await createGitCheckpoint(projectPath, cpLabel.trim() || undefined);
       setCpLabel("");
       setTab("checkpoints");
-      onNoticeRef.current?.("Git 체크포인트 저장됨", `"${created.label}" (${created.commit})`);
+      onNoticeRef.current?.(isKo ? "Git 체크포인트 저장됨" : "Git checkpoint saved", `"${created.label}" (${created.commit})`);
       await refreshAll();
     } catch (err) {
       setErrorMsg(String(err));
@@ -239,8 +241,10 @@ export function GitSafetyPanel({
       await restoreGitCheckpoint(projectPath, cp.ref_name);
       setConfirmRestoreRef(null);
       onNoticeRef.current?.(
-        "체크포인트 복구 완료",
-        `"${cp.label}" 시점으로 되돌렸습니다. 직전 상태는 자동 백업되었습니다.`
+        isKo ? "체크포인트 복구 완료" : "Checkpoint restored",
+        isKo
+          ? `"${cp.label}" 시점으로 되돌렸습니다. 직전 상태는 자동 백업되었습니다.`
+          : `Restored to "${cp.label}". The previous state was backed up automatically.`
       );
       await refreshAll();
     } catch (err) {
@@ -427,7 +431,7 @@ export function GitSafetyPanel({
                           key={i}
                           onClick={onClickLine}
                           className={`px-1 rounded bg-emerald-950/60 text-emerald-300 whitespace-pre ${baseCls} ${selCls}`}
-                          title={selectable ? "클릭해 이 줄에 대한 수정 피드백 보내기" : undefined}
+                          title={selectable ? (isKo ? "클릭해 이 줄에 대한 수정 피드백 보내기" : "Click to send feedback about this line") : undefined}
                         >
                           {line}
                         </div>
@@ -439,7 +443,7 @@ export function GitSafetyPanel({
                           key={i}
                           onClick={onClickLine}
                           className={`px-1 rounded bg-rose-950/60 text-rose-300 whitespace-pre ${baseCls} ${selCls}`}
-                          title={selectable ? "클릭해 이 줄에 대한 수정 피드백 보내기" : undefined}
+                          title={selectable ? (isKo ? "클릭해 이 줄에 대한 수정 피드백 보내기" : "Click to send feedback about this line") : undefined}
                         >
                           {line}
                         </div>
@@ -464,7 +468,9 @@ export function GitSafetyPanel({
                   })}
                   {truncatedLines > 0 && (
                     <div className="pt-2 text-zinc-500">
-                      … {truncatedLines}줄 생략됨 (성능을 위해 상위 {MAX_DIFF_LINES}줄만 표시)
+                      {isKo
+                        ? `… ${truncatedLines}줄 생략됨 (성능을 위해 상위 ${MAX_DIFF_LINES}줄만 표시)`
+                        : `… ${truncatedLines} lines hidden (showing the first ${MAX_DIFF_LINES} for performance)`}
                     </div>
                   )}
                 </>

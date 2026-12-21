@@ -4,6 +4,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { tr } from "../lib/i18n";
+import type { UiLanguage } from "../lib/settings";
 import {
   attachSession,
   isMacOS,
@@ -32,6 +34,7 @@ export interface TerminalPaneProps {
   fontSize?: number;
   fontFamily?: string;
   themeMode?: "dark" | "light";
+  lang?: UiLanguage;
   visible?: boolean;
   layoutKey?: string;
   onStatusChange?: (update: StatusUpdate) => void;
@@ -113,6 +116,7 @@ export function TerminalPane({
   fontSize = 13,
   fontFamily = DEFAULT_FONT_FAMILY,
   themeMode = "dark",
+  lang = "ko",
   visible = true,
   layoutKey,
   onStatusChange,
@@ -133,6 +137,8 @@ export function TerminalPane({
   onStatusRef.current = onStatusChange;
   onUrlRef.current = onUrlDetected;
   onExitRef.current = onExit;
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -336,9 +342,13 @@ export function TerminalPane({
     const start = async () => {
       syncResize();
       if (!isTauriRuntime()) {
-        term.writeln("\x1b[90m[Kitdeck 브라우저 미리보기 모드]\x1b[0m");
+        term.writeln(`\x1b[90m[${tr(langRef.current, "Kitdeck 브라우저 미리보기 모드", "Kitdeck browser preview mode")}]\x1b[0m`);
         term.writeln(
-          `실제 PTY 터미널은 \x1b[36mnpm run tauri:dev\x1b[0m 에서 실행됩니다. (cwd: ${cwd})`
+          tr(
+            langRef.current,
+            `실제 PTY 터미널은 \x1b[36mnpm run tauri:dev\x1b[0m 에서 실행됩니다. (cwd: ${cwd})`,
+            `The real PTY terminal runs in \x1b[36mnpm run tauri:dev\x1b[0m. (cwd: ${cwd})`
+          )
         );
         term.write("$ ");
         return;
@@ -389,7 +399,7 @@ export function TerminalPane({
           clearIdleTimer();
           setExitedCode(payload.code);
           term.writeln(
-            `\r\n\x1b[90m[프로세스가 종료되었습니다${payload.code !== null ? ` (exit ${payload.code})` : ""}]\x1b[0m`
+            `\r\n\x1b[90m[${tr(langRef.current, "프로세스가 종료되었습니다", "Process exited")}${payload.code !== null ? ` (exit ${payload.code})` : ""}]\x1b[0m`
           );
           onExitRef.current?.(payload.code);
         }
@@ -404,7 +414,7 @@ export function TerminalPane({
             if (attached.data) {
               term.write(attached.data);
             }
-            term.writeln("\r\n\x1b[90m[백그라운드 세션에 다시 연결되었습니다]\x1b[0m");
+            term.writeln(`\r\n\x1b[90m[${tr(langRef.current, "백그라운드 세션에 다시 연결되었습니다", "Reconnected to background session")}]\x1b[0m`);
             void resizeSession(sessionId, term.cols || 80, term.rows || 24);
           }
         } else {
@@ -429,7 +439,7 @@ export function TerminalPane({
           }
         }
       } catch (err) {
-        term.writeln(`\x1b[31m[터미널 시작 실패] ${String(err)}\x1b[0m`);
+        term.writeln(`\x1b[31m[${tr(langRef.current, "터미널 시작 실패", "Failed to start terminal")}] ${String(err)}\x1b[0m`);
       }
     };
 
@@ -538,14 +548,14 @@ export function TerminalPane({
                 termRef.current?.focus();
               }
             }}
-            placeholder="터미널 검색…"
+            placeholder={tr(lang, "터미널 검색…", "Search terminal…")}
             className="w-40 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
           <button
             type="button"
             onClick={() => handleFind("prev")}
             className="px-1.5 py-0.5 rounded text-xs text-zinc-300 hover:bg-zinc-800"
-            title="이전 결과"
+            title={tr(lang, "이전 결과", "Previous match")}
           >
             ↑
           </button>
@@ -553,7 +563,7 @@ export function TerminalPane({
             type="button"
             onClick={() => handleFind("next")}
             className="px-1.5 py-0.5 rounded text-xs text-zinc-300 hover:bg-zinc-800"
-            title="다음 결과"
+            title={tr(lang, "다음 결과", "Next match")}
           >
             ↓
           </button>
@@ -564,7 +574,7 @@ export function TerminalPane({
               termRef.current?.focus();
             }}
             className="px-1.5 py-0.5 rounded text-xs text-zinc-400 hover:text-zinc-100"
-            title="닫기"
+            title={tr(lang, "닫기", "Close")}
           >
             ✕
           </button>
@@ -581,7 +591,10 @@ export function TerminalPane({
 
       {exitedCode !== undefined && (
         <div className="kitdeck-chrome shrink-0 px-3 py-1.5 border-t border-zinc-800 bg-zinc-900 text-xs text-zinc-400 flex items-center justify-between">
-          <span>세션이 종료되었습니다{exitedCode !== null ? ` (코드 ${exitedCode})` : ""}.</span>
+          <span>
+            {tr(lang, "세션이 종료되었습니다", "Session ended")}
+            {exitedCode !== null ? tr(lang, ` (코드 ${exitedCode})`, ` (code ${exitedCode})`) : ""}.
+          </span>
         </div>
       )}
     </div>

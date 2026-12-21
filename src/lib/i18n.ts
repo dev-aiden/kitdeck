@@ -116,3 +116,27 @@ export function statusLabel(lang: UiLanguage, status: AgentStatus): string {
       return t(lang, "statusIdle");
   }
 }
+
+/** 사전에 넣기 애매한 한 번 쓰는 문구용: 화면 언어에 맞는 쪽을 고른다. */
+export function tr(lang: UiLanguage, ko: string, en: string): string {
+  return lang === "ko" ? ko : en;
+}
+
+const BUILTIN_TITLES: Record<string, Record<UiLanguage, string>> = {
+  "일반 셸": { ko: "일반 셸", en: "Shell" },
+  Shell: { ko: "일반 셸", en: "Shell" },
+  터미널: { ko: "터미널", en: "Terminal" },
+  Terminal: { ko: "터미널", en: "Terminal" },
+};
+
+/**
+ * 세션 이름은 만들 때의 언어로 저장된다. 앱이 정한 기본 이름(일반 셸·터미널·"(리뷰)")은
+ * 언어를 바꾸면 그 언어로 다시 보여 준다. 사용자가 정한 이름은 그대로 둔다.
+ */
+export function displaySessionTitle(lang: UiLanguage, title: string): string {
+  const builtin = BUILTIN_TITLES[title];
+  if (builtin) return builtin[lang];
+  const review = /^(.*) \((?:리뷰|Review)\)$/.exec(title);
+  if (review) return `${review[1]} (${lang === "ko" ? "리뷰" : "Review"})`;
+  return title;
+}

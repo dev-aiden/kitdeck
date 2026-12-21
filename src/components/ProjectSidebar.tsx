@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { FolderIcon, SessionKindIcon } from "./Icons";
-import { statusLabel, t } from "../lib/i18n";
+import { displaySessionTitle, statusLabel, t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
@@ -116,9 +116,13 @@ export function ProjectSidebar({
             />
             <span
               className="text-xs font-medium truncate"
-              title={s.worktreeBranch ? `${s.title} (${s.worktreeBranch})` : s.title}
+              title={
+                s.worktreeBranch
+                  ? `${displaySessionTitle(lang, s.title)} (${s.worktreeBranch})`
+                  : displaySessionTitle(lang, s.title)
+              }
             >
-              {s.title}
+              {displaySessionTitle(lang, s.title)}
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -177,7 +181,7 @@ export function ProjectSidebar({
                 </span>
               </div>
               <p className="text-xs text-zinc-300 truncate">
-                {blockedSessions[0].title}
+                {displaySessionTitle(lang, blockedSessions[0].title)}
                 {blockedSessions[0].statusMessage ? ` · ${blockedSessions[0].statusMessage}` : ""}
               </p>
             </div>
@@ -207,36 +211,49 @@ export function ProjectSidebar({
                 </span>
               )}
             </button>
-            <div className="flex items-center gap-1 shrink-0">
-              {claude?.installed && (
-                <button
-                  type="button"
-                  onClick={() => onLaunchQuickChat("Claude", claude.command)}
-                  className="px-1.5 py-0.5 rounded bg-blue-600/90 hover:bg-blue-500 text-[10px] font-medium text-white transition"
-                  title={isKo ? "프로젝트 없이 Claude 빠른 질문 시작" : "Start Quick Chat with Claude"}
-                >
-                  + Claude
-                </button>
-              )}
-              {codex?.installed && (
-                <button
-                  type="button"
-                  onClick={() => onLaunchQuickChat("Codex", codex.command)}
-                  className="px-1.5 py-0.5 rounded border border-zinc-700 hover:border-blue-500 text-[10px] text-zinc-300 hover:text-white transition"
-                  title={isKo ? "프로젝트 없이 Codex 빠른 질문 시작" : "Start Quick Chat with Codex"}
-                >
-                  + Codex
-                </button>
-              )}
+          </div>
+          <div className="flex items-center gap-1">
+              {/* Claude·Codex·셸을 항상 같은 자리에 보여 준다. 설치되지 않은 CLI 는 흐리게 두고 설치 방법을 알려 준다. */}
+              {[
+                { cli: claude, label: "Claude", install: "npm i -g @anthropic-ai/claude-code" },
+                { cli: codex, label: "Codex", install: "npm i -g @openai/codex" },
+              ].map(({ cli, label, install }) => {
+                const installed = Boolean(cli?.installed);
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-disabled={!installed}
+                    onClick={() => {
+                      if (installed && cli) onLaunchQuickChat(label, cli.command);
+                    }}
+                    className={`flex-1 px-1.5 py-1 rounded border border-zinc-700 text-[11px] transition ${
+                      installed
+                        ? "text-zinc-200 hover:border-blue-500 hover:text-white"
+                        : "text-zinc-500 opacity-50 cursor-help"
+                    }`}
+                    title={
+                      installed
+                        ? isKo
+                          ? `프로젝트 없이 ${label} 빠른 질문 시작`
+                          : `Start Quick Chat with ${label}`
+                        : isKo
+                          ? `${label} 이(가) 설치되어 있지 않습니다. 터미널에서 설치: ${install}`
+                          : `${label} is not installed. Install it with: ${install}`
+                    }
+                  >
+                    + {label}
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 onClick={() => onLaunchQuickChat(t(lang, "plainShell"))}
-                className="px-1.5 py-0.5 rounded border border-zinc-700 hover:border-blue-500 text-[10px] text-zinc-300 hover:text-white transition"
+                className="flex-1 px-1.5 py-1 rounded border border-zinc-700 hover:border-blue-500 text-[11px] text-zinc-200 hover:text-white transition"
                 title={isKo ? "프로젝트 없이 일반 셸 열기" : "Open a plain shell without a project"}
               >
                 {t(lang, "quickChatShell")}
               </button>
-            </div>
           </div>
 
           {quickChatSessions.length > 0 ? (

@@ -69,6 +69,21 @@ fn fallback_cli_dirs() -> Vec<PathBuf> {
         dirs.push(h.join(".npm-global/bin"));
         dirs.push(h.join(".volta/bin"));
         dirs.push(h.join(".cargo/bin"));
+        dirs.push(h.join(".bun/bin"));
+        dirs.push(h.join("Library/pnpm"));
+        dirs.push(h.join(".local/share/pnpm"));
+        // nvm 은 PATH 를 .zshrc(대화형 셸)에서만 넣어 로그인 셸 PATH 에 안 잡힌다.
+        // 설치된 Node 버전별 bin 을 최신 버전부터 넣어 npm 전역 CLI(codex 등)를 찾는다.
+        if let Ok(read_dir) = std::fs::read_dir(h.join(".nvm/versions/node")) {
+            let mut versions: Vec<PathBuf> = read_dir
+                .flatten()
+                .map(|e| e.path().join("bin"))
+                .filter(|p| p.is_dir())
+                .collect();
+            versions.sort();
+            versions.reverse();
+            dirs.extend(versions);
+        }
     }
     dirs
 }
