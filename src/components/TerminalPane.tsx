@@ -6,6 +6,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { attachHangulInput } from "../lib/hangulInput";
+import { terminalTheme, type PaletteId } from "../lib/themes";
+import { registerTerminal } from "../lib/terminalText";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import {
@@ -38,6 +40,7 @@ export interface TerminalPaneProps {
   fontSize?: number;
   fontFamily?: string;
   themeMode?: "dark" | "light";
+  palette?: PaletteId;
   lang?: UiLanguage;
   visible?: boolean;
   layoutKey?: string;
@@ -48,53 +51,6 @@ export interface TerminalPaneProps {
   onExit?: (code: number | null) => void;
 }
 
-const DARK_XTERM_THEME = {
-  background: "#0d1315",
-  foreground: "#f4f4f5",
-  cursor: "#8fe0d4",
-  selectionBackground: "#26857d66",
-  black: "#0d1315",
-  red: "#f87171",
-  green: "#4ade80",
-  yellow: "#facc15",
-  blue: "#60a5fa",
-  magenta: "#c084fc",
-  cyan: "#22d3ee",
-  white: "#d4d4d8",
-  brightBlack: "#71717a",
-  brightRed: "#fca5a5",
-  brightGreen: "#86efac",
-  brightYellow: "#fde047",
-  brightBlue: "#93c5fd",
-  brightMagenta: "#d8b4fe",
-  brightCyan: "#67e8f9",
-  brightWhite: "#fafafa",
-};
-
-const LIGHT_XTERM_THEME = {
-  background: "#ffffff",
-  foreground: "#18181b",
-  cursor: "#1d746d",
-  selectionBackground: "#1d746d33",
-  black: "#18181b",
-  red: "#dc2626",
-  green: "#15803d",
-  yellow: "#a16207",
-  blue: "#1d4ed8",
-  magenta: "#7e22ce",
-  cyan: "#0e7490",
-  white: "#e4e4e7",
-  brightBlack: "#71717a",
-  brightRed: "#ef4444",
-  brightGreen: "#16a34a",
-  brightYellow: "#ca8a04",
-  brightBlue: "#2563eb",
-  brightMagenta: "#9333ea",
-  brightCyan: "#0891b2",
-  brightWhite: "#fafafa",
-};
-
-// Claude Code·Codex 는 어두운 배경 기준의 옅은 24비트 색(연보라·하늘색)을 쓴다.
 // 밝은 테마에서는 배경 대비가 낮아 잘 안 보이므로 xterm 이 글자색을 대비 4.5:1 이상으로 보정한다.
 const MIN_CONTRAST = { dark: 3, light: 4.5 } as const;
 
@@ -123,6 +79,7 @@ export function TerminalPane({
   fontSize = 13,
   fontFamily = DEFAULT_FONT_FAMILY,
   themeMode = "dark",
+  palette = "mint",
   lang = "ko",
   visible = true,
   layoutKey,
@@ -161,12 +118,12 @@ export function TerminalPane({
       fontSize,
       fontWeight: "400",
       fontWeightBold: "600",
-      lineHeight: 1.0,
+      lineHeight: 1.2,
       customGlyphs: true,
       cursorBlink: true,
       scrollback: 5000,
       convertEol: false,
-      theme: themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME,
+      theme: terminalTheme(palette, themeMode),
       minimumContrastRatio: MIN_CONTRAST[themeMode],
     });
 
@@ -192,6 +149,7 @@ export function TerminalPane({
       // DOM renderer fallback
     }
 
+    const unregister = registerTerminal(sessionId, term);
     termRef.current = term;
     fitRef.current = fitAddon;
     searchRef.current = searchAddon;
@@ -464,6 +422,7 @@ export function TerminalPane({
       clearIdleTimer();
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      unregister();
       hangul?.dispose();
       dataDisposable.dispose();
       unlistenOutput?.();
@@ -501,9 +460,9 @@ export function TerminalPane({
   useEffect(() => {
     if (!termRef.current) return;
     termRef.current.options.theme =
-      themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
+      terminalTheme(palette, themeMode);
     termRef.current.options.minimumContrastRatio = MIN_CONTRAST[themeMode];
-  }, [themeMode]);
+  }, [themeMode, palette]);
 
   // Refit when pane becomes visible or split/panel layout changes — without firing redundant SIGWINCH
   useEffect(() => {
@@ -557,7 +516,7 @@ export function TerminalPane({
   return (
     <div
       className="relative flex-1 min-h-0 min-w-0 flex flex-col"
-      style={{ background: (themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME).background }}
+      style={{ background: terminalTheme(palette, themeMode).background }}
     >
       {searchOpen && (
         <div className="absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
@@ -613,7 +572,7 @@ export function TerminalPane({
 
       {/* Keep padding on outer wrapper so FitAddon measures containerRef's exact inner height without clipping the bottom row */}
       <div
-        className="flex-1 min-h-0 min-w-0 px-2.5 py-2 flex flex-col"
+        className="flex-1 min-h-0 min-w-0 pl-4 pr-2 pt-3 pb-2 flex flex-col"
         onClick={() => termRef.current?.focus()}
       >
         <div ref={containerRef} className="flex-1 min-h-0 min-w-0 overflow-hidden" />

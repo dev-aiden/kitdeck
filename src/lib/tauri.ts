@@ -362,6 +362,29 @@ export async function probeLocalPort(port: number): Promise<boolean> {
   }
 }
 
+export interface ReplyTurn {
+  prompt: string;
+  reply: string;
+  at: string | null;
+}
+
+export interface Replies {
+  id: string;
+  turns: ReplyTurn[];
+}
+
+/** Answers the CLI saved on this computer. Null when the conversation can't be told apart. */
+export async function readReplies(
+  command: string,
+  cwd: string,
+  screen: string,
+  known: string | null,
+  quick: boolean
+): Promise<Replies | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<Replies | null>("read_replies", { command, cwd, screen, known, quick });
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (!isTauriRuntime()) {
     window.open(url, "_blank", "noopener,noreferrer");

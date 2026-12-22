@@ -19,9 +19,10 @@ Reynr never calls an AI API and never touches your CLI logins or tokens. It pair
 - **Isolated Git Worktree + `.env` auto-copy** — spin up isolated parallel branches for each agent with automatic root `.env*` copying (so dev servers start immediately) and one-click merge/cleanup.
 - **1-click Quick Prompts & per-project custom presets** — send common instructions (run tests, fix build, summarize changes, draft commit message) in one click, or save favorite per-project 1/2-pane launch combos.
 - **Local `gh` CLI PR helpers** — create a PR or pull PR review comments straight into your active agent using your existing logged-in `gh` CLI (never reads GitHub tokens).
+- **Answers view** — switch a Claude Code or Codex terminal to a clean, readable page of its answers (headings, tables, highlighted code with copy). Read-only: it shows the conversation the CLI already saved on your computer, and nothing is stored or sent.
 - **File tabs** — open, search and edit project files next to the terminals; tabs you stopped using close themselves, and saving never silently overwrites an agent's edit
 - **Live agent status, done-file badges & OS notifications** — tracks `working / blocked / done / idle` via the `OSC 7501` program status protocol (reported by Claude Code itself), with prompt heuristics for other CLIs, shows changed-file count badges when an agent finishes, and sends clickable in-app toasts & native OS notifications.
-- **Bilingual UI (한국어 / English) & Dark/Light/System themes** — switchable live in Settings.
+- **Bilingual UI (한국어 / English) & seven colour themes** — each in dark and light, switchable live in Settings.
 
 ## Install
 
@@ -72,7 +73,7 @@ Run Rust unit & integration tests:
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-See the Korean product spec in **[docs/ko/spec.md](docs/ko/spec.md)**.
+Project direction and rules (Korean): **[AGENTS.md](AGENTS.md)** (start here, for people and AI agents), [product](docs/ko/product.md), [roadmap](docs/ko/roadmap.md), [design](docs/ko/design.md), [operations](docs/ko/operations.md).
 
 ## License
 

@@ -62,8 +62,8 @@ export function QuickPromptsBar({
   };
 
   return (
-    <div className="text-zinc-100 shrink-0 border-t border-hairline px-2.5 py-2 text-xs">
-      <div className="flex items-center gap-1.5 overflow-x-auto">
+    <div className="text-zinc-100 shrink-0 border-t border-hairline px-2 py-1.5 text-xs">
+      <div className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
         <button
           type="button"
           onClick={() => setCollapsed((v) => !v)}
@@ -90,13 +90,13 @@ export function QuickPromptsBar({
               return (
                 <div
                   key={item.id}
-                  className="flex items-center rounded-full bg-zinc-800/80 hover:bg-zinc-700 overflow-hidden shrink-0 transition"
+                  className="flex items-center rounded-lg hover:bg-zinc-800 overflow-hidden shrink-0 transition"
                 >
                   <button
                     type="button"
                     disabled={disabled}
                     onClick={() => onSendPrompt(displayPrompt)}
-                    className="px-2.5 py-1 text-[11px] text-zinc-300 hover:text-zinc-50 disabled:opacity-40 transition"
+                    className="px-2 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40 transition"
                     title={displayPrompt}
                   >
                     {displayLabel}
@@ -105,7 +105,7 @@ export function QuickPromptsBar({
                     <button
                       type="button"
                       onClick={() => onRemovePrompt(item.id)}
-                      className="px-1 py-0.5 text-[10px] text-zinc-500 hover:text-rose-400 border-l border-zinc-800"
+                      className="px-1 py-0.5 text-zinc-500 hover:text-rose-400"
                       title={isKo ? "커스텀 지시 삭제" : "Delete custom prompt"}
                     >
                       <LineIcon name="close" />
@@ -117,7 +117,7 @@ export function QuickPromptsBar({
             <button
               type="button"
               onClick={() => setAdding((v) => !v)}
-              className="px-2 py-1 rounded-full text-[11px] text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 shrink-0 transition"
+              className="px-2 py-1 rounded-lg text-xs text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 shrink-0 transition"
               title={isKo ? "자주 쓰는 지시 추가" : "Add custom quick prompt"}
             >
               {t(lang, "addPrompt")}

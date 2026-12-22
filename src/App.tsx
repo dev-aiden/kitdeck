@@ -2,7 +2,7 @@ import logoUrl from "./assets/reynr-logo.png";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
 import { FileTabStrip } from "./components/FileTabStrip";
-import { LineIcon, SessionKindIcon } from "./components/Icons";
+import { LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
 import {
@@ -66,12 +66,15 @@ import {
   type SessionMeta,
   type StatusUpdate,
 } from "./lib/tauri";
+import { applyTheme } from "./lib/themes";
+import { replyCli } from "./lib/terminalText";
 import { useFileTabs } from "./lib/useFileTabs";
 import { useGitStatus } from "./lib/useGitStatus";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
 
 // The editor is only downloaded into the window when a file is first opened.
 const FileTabPane = lazy(() => import("./components/FileTabPane"));
+const RepliesPane = lazy(() => import("./components/RepliesPane"));
 const CheckpointFilePane = lazy(() => import("./components/CheckpointFilePane"));
 
 interface InAppToast {
@@ -318,7 +321,7 @@ export default function App() {
   // Persist settings & apply light/dark theme attribute
   useEffect(() => {
     saveSettings(settings);
-    document.documentElement.dataset.theme = resolveTheme(settings.theme);
+    applyTheme(settings.palette, resolveTheme(settings.theme));
   }, [settings]);
 
   useEffect(() => {
@@ -794,6 +797,17 @@ export default function App() {
     hideFiles();
     focusTerminal();
   }, [hideFiles, focusTerminal]);
+  /** Sessions showing their answers as a page instead of the terminal. */
+  const [answerViews, setAnswerViews] = useState<ReadonlySet<string>>(() => new Set());
+  const showAnswers = useCallback((sessionId: string, on: boolean) => {
+    setAnswerViews((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(sessionId);
+      else next.delete(sessionId);
+      return next;
+    });
+    if (!on) setFocusTick((n) => n + 1);
+  }, []);
   const dialogOpen = settingsOpen || paletteOpen || modalProjectId !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
@@ -868,6 +882,7 @@ export default function App() {
   openNextWaitingRef.current = () => {
     const next = nextWaitingSession(sessions, activeSessionId);
     if (!next) return;
+    showAnswers(next.id, false); // questions are answered in the terminal
     setActiveProjectId(next.projectId);
     setActiveSessionByProject((prev) => ({ ...prev, [next.projectId]: next.id }));
     showTerminal();
@@ -1115,10 +1130,15 @@ export default function App() {
       {/* Top Bar */}
       {/* Keeps the drag going over the preview frame and the terminals. */}
       {resizingSide && <div className="fixed inset-0 z-50 cursor-col-resize" />}
-      <header className="h-11 shrink-0 px-3 flex items-center justify-between gap-2 text-zinc-100">
-        <div className="flex items-center gap-2 min-w-0">
-          <img src={logoUrl} alt="" className="w-7 h-7 shrink-0" />
-          <span className="text-sm font-semibold tracking-tight shrink-0">Reynr</span>
+      <header
+        data-tauri-drag-region
+        className={`h-11 shrink-0 pr-2.5 flex items-center justify-between gap-2 text-zinc-100 ${mac ? "pl-[84px]" : "pl-3"}`}
+      >
+        <div data-tauri-drag-region className="flex-1 flex items-center gap-2 min-w-0">
+          <img src={logoUrl} alt="Reynr" className="w-6 h-6 shrink-0 pointer-events-none" />
+          {!activeProject && (
+            <span data-tauri-drag-region className="text-[13px] font-semibold shrink-0">Reynr</span>
+          )}
           {updateInfo && (
             <button
               type="button"
@@ -1131,8 +1151,7 @@ export default function App() {
           )}
           {activeProject && (
             <>
-              <span className="text-zinc-600">/</span>
-              <span className="text-xs font-medium text-zinc-200 truncate">
+              <span data-tauri-drag-region className="text-[13px] font-medium text-zinc-100 truncate">
                 {activeProject.name}
               </span>
               {activeProject.branch && (
@@ -1145,9 +1164,9 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {activeProjectUrl && (
-            <div className="flex items-center h-7 rounded-lg bg-emerald-950/60 overflow-hidden text-xs text-emerald-300">
+            <div className="flex items-center h-7 rounded-lg overflow-hidden text-xs text-zinc-400">
               <button
                 type="button"
                 onClick={() => {
@@ -1160,7 +1179,7 @@ export default function App() {
                   setRightTab("preview");
                   setRightOpen(true);
                 }}
-                className="flex items-center gap-1.5 px-2.5 py-1 hover:bg-emerald-900/40 transition"
+                className="h-full flex items-center gap-1.5 px-2.5 hover:bg-raised hover:text-zinc-100 transition"
                 title={tr(settings.language, `앱 내 미니 프리뷰로 열기: ${activeProjectUrl}`, `Open in the in-app preview: ${activeProjectUrl}`)}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
@@ -1171,47 +1190,22 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void openExternalUrl(activeProjectUrl)}
-                className="px-1.5 py-1 hover:bg-emerald-900/40 transition"
+                className="h-full px-1.5 hover:bg-raised hover:text-zinc-100 transition"
                 title={tr(settings.language, `외부 브라우저에서 열기: ${activeProjectUrl}`, `Open in browser: ${activeProjectUrl}`)}
               >
                 <LineIcon name="external" />
               </button>
             </div>
           )}
-          {activeProject && (
-            <button
-              type="button"
-              onClick={() => setModalProjectId(activeProject.id)}
-              className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
-            >
-              {t(settings.language, "newTask")}
-            </button>
-          )}
-
           <button
             type="button"
-            onClick={() => setNotificationsEnabled((v) => !v)}
+            onClick={() => setPaletteOpen(true)}
             className="reynr-icon-btn"
-            aria-pressed={notificationsEnabled}
-            title={
-              notificationsEnabled
-                ? tr(settings.language, "OS 알림 켜짐 (클릭해 끄기)", "OS notifications on (click to turn off)")
-                : tr(settings.language, "OS 알림 꺼짐 (클릭해 켜기)", "OS notifications off (click to turn on)")
-            }
+            aria-label="Command Palette"
+            title={`Command Palette (${modSymbol}K)`}
           >
-            <LineIcon name={notificationsEnabled ? "bell" : "bellOff"} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSplitOpen((v) => !v)}
-            className="reynr-icon-btn"
-            data-on={splitOpen}
-            aria-pressed={splitOpen}
-            title={t(settings.language, "splitView")}
-            aria-label={t(settings.language, "splitView")}
-          >
-            <LineIcon name="split" />
+            <LineIcon name="search" />
+            <span className="text-[11px] text-zinc-500">{modSymbol}K</span>
           </button>
           {activeProject && activeProject.isGitRepo && (
             <button
@@ -1245,22 +1239,14 @@ export default function App() {
           )}
           <button
             type="button"
-            onClick={() => setPaletteOpen(true)}
+            onClick={() => setSplitOpen((v) => !v)}
             className="reynr-icon-btn"
-            aria-label="Command Palette"
-            title={`Command Palette (${modSymbol}K)`}
+            data-on={splitOpen}
+            aria-pressed={splitOpen}
+            title={t(settings.language, "splitView")}
+            aria-label={t(settings.language, "splitView")}
           >
-            <LineIcon name="search" />
-            <span className="text-[11px] text-zinc-500">{modSymbol}K</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="reynr-icon-btn"
-            aria-label={tr(settings.language, "설정", "Settings")}
-            title={settings.language === "ko" ? `설정 (테마·언어·CLI 안내, ${modSymbol},)` : `Settings (${modSymbol},)`}
-          >
-            <LineIcon name="sliders" />
+            <LineIcon name="split" />
           </button>
           {/* 탐색·변경·미리보기 탭은 오른쪽 패널 위에만 둔다. 헤더에는 패널 열고 닫기 하나만. */}
           <button
@@ -1305,6 +1291,15 @@ export default function App() {
           activeSessionId={activeSessionId}
           secondarySessionId={effectiveSecondaryId}
           clis={clis}
+          newTaskShortcut={mac ? "⌘N" : "Ctrl+Shift+N"}
+          notificationsEnabled={notificationsEnabled}
+          onNewTask={() => {
+            if (activeProject) setModalProjectId(activeProject.id);
+            else if (projects.length > 0) setModalProjectId(projects[0].id);
+            else void handleAddProject();
+          }}
+          onToggleNotifications={() => setNotificationsEnabled((v) => !v)}
+          onOpenSettings={() => setSettingsOpen(true)}
           onAddProject={() => void handleAddProject()}
           onRemoveProject={handleRemoveProject}
           onSelectProject={(projectId) => setActiveProjectId(projectId)}
@@ -1346,6 +1341,7 @@ export default function App() {
               lang={settings.language}
               tabs={visibleTabs}
               activeId={fileTabs.active?.id ?? null}
+              terminalTitle={activeSession ? displaySessionTitle(settings.language, activeSession.title) : null}
               terminalDot={activeSession ? STATUS_BADGE[activeSession.status].dot : null}
               onShowTerminal={showTerminal}
               onActivate={fileTabs.activate}
@@ -1494,6 +1490,8 @@ export default function App() {
             const isSecondary =
               activeWorkspaceId === s.projectId && s.id === effectiveSecondaryId;
             const isVisible = isPrimary || isSecondary;
+            const cli = replyCli(s.command);
+            const answers = cli !== null && answerViews.has(s.id);
             const otherSessions = activeWorkspaceId
               ? activeProjectSessions.filter((item) => item.id !== activeSessionId)
               : [];
@@ -1516,8 +1514,7 @@ export default function App() {
                       ?.focus();
                   }}
                 >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
+                  <div className="flex items-center gap-2 min-w-0">
                     <SessionKindIcon
                       command={s.command}
                       title={s.title}
@@ -1546,17 +1543,23 @@ export default function App() {
                         {displaySessionTitle(settings.language, s.title)}
                       </span>
                     )}
-                    <span
-                      className={`text-[11px] shrink-0 ${STATUS_BADGE[s.status].badge}`}
-                    >
-                      {statusLabel(settings.language, s.status)}
-                    </span>
-                    <span className="text-zinc-500 font-mono truncate">
-                      {s.worktreeBranch ?? s.command ?? "shell"}
-                    </span>
+                    <StatusMark status={s.status} lang={settings.language} />
+                    {s.worktreeBranch && (
+                      <span className="text-zinc-500 font-mono truncate">{s.worktreeBranch}</span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {cli && (
+                      <div className="reynr-segment" role="group" aria-label={tr(settings.language, "보기", "View")}>
+                        <button type="button" aria-pressed={!answers} onClick={() => showAnswers(s.id, false)}>
+                          {tr(settings.language, "터미널", "Terminal")}
+                        </button>
+                        <button type="button" aria-pressed={answers} onClick={() => showAnswers(s.id, true)}>
+                          {tr(settings.language, "답변", "Answers")}
+                        </button>
+                      </div>
+                    )}
                     {s.worktreePath && s.worktreeBranch && activeProject && (
                       <>
                         <button
@@ -1666,6 +1669,7 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+                <div className="relative flex-1 min-h-0 min-w-0 flex flex-col">
                 <TerminalPane
                   sessionId={s.id}
                   projectId={s.projectId}
@@ -1680,17 +1684,34 @@ export default function App() {
                   fontSize={fontSize}
                   fontFamily={terminalFontCss}
                   themeMode={terminalThemeMode}
+                  palette={settings.palette}
                   lang={settings.language}
                   visible={isVisible}
                   layoutKey={`${splitOpen}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
                   focusRequest={
-                    s.id === activeSessionId && isVisible && !fileTabs.active && !dialogOpen
+                    s.id === activeSessionId && isVisible && !answers && !fileTabs.active && !dialogOpen
                       ? focusTick
                       : null
                   }
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
                   onUrlDetected={(url) => handleUrlDetected(s.id, url)}
                 />
+                {/* Covers the terminal, which keeps running at the same size underneath. */}
+                {answers && isVisible && (
+                  <Suspense fallback={null}>
+                    <RepliesPane
+                      key={s.id}
+                      lang={settings.language}
+                      sessionId={s.id}
+                      cli={cli}
+                      cwd={s.cwd}
+                      status={s.status}
+                      statusMessage={s.statusMessage ?? undefined}
+                      onShowTerminal={() => showAnswers(s.id, false)}
+                    />
+                  </Suspense>
+                )}
+                </div>
               </div>
             );
           })}

@@ -7,6 +7,8 @@ export interface FileTabStripProps {
   lang: UiLanguage;
   tabs: FileTab[];
   activeId: string | null;
+  /** Name of the task behind the files. */
+  terminalTitle: string | null;
   /** Status dot of the running task, so a waiting agent shows while reading files. */
   terminalDot: string | null;
   onShowTerminal: () => void;
@@ -20,6 +22,7 @@ export function FileTabStrip({
   lang,
   tabs,
   activeId,
+  terminalTitle,
   terminalDot,
   onShowTerminal,
   onActivate,
@@ -45,7 +48,7 @@ export function FileTabStrip({
         className={`${item(activeId === null)} px-2.5 gap-1.5`}
       >
         {terminalDot && <span className={`w-1.5 h-1.5 rounded-full ${terminalDot}`} />}
-        {isKo ? "터미널" : "Terminal"}
+        <span className="max-w-44 truncate">{terminalTitle ?? (isKo ? "터미널" : "Terminal")}</span>
       </button>
       {tabs.map((tab) => {
         const on = tab.id === activeId;
