@@ -29,6 +29,7 @@ import {
 import { useReviewNotes } from "../lib/useReviewNotes";
 
 const CHECK_INTERVAL_MS = 3000;
+const AUTOSAVE_MS = 800;
 
 export interface FileTabPaneProps {
   lang: UiLanguage;
@@ -101,7 +102,8 @@ export default function FileTabPane({
   const [base, setBase] = useState<Base>(NO_BASE);
   /** What is on disk now, when that differs from both the loaded and the edited text. */
   const [conflict, setConflict] = useState<{ disk: DiskFile | null } | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const [closeFailed, setCloseFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [differs, setDiffers] = useState(false);
   const [confirmRevert, setConfirmRevert] = useState(false);
@@ -118,12 +120,17 @@ export default function FileTabPane({
   const stampRef = useRef<string | null>(null);
   const dirtyRef = useRef(false);
   const busyRef = useRef(false);
+  const conflictRef = useRef(false);
   const draftTimerRef = useRef<number | undefined>(undefined);
+  const saveTimerRef = useRef<number | undefined>(undefined);
   const keptRef = useRef<{ history: unknown; selection: EditorSelection } | null>(null);
 
+  conflictRef.current = conflict !== null;
   const readOnly = !disk || disk.truncated || disk.raw.includes("\uFFFD");
   const canCompare = base.isRepo && !base.unsupported && !disk?.truncated;
   const view = canCompare && (tab.view === "diff" || !disk) ? "diff" : "edit";
+
+  const latest = useRef({ save: async () => false });
 
   const syncState = useCallback(() => {
     const doc = docRef.current;
@@ -132,9 +139,11 @@ export default function FileTabPane({
     setDiffers(isRepo && (text === null || !diskRef.current || !doc.eq(toDoc(text))));
     if (dirty !== dirtyRef.current) {
       dirtyRef.current = dirty;
-      onPatch(id, dirty ? { dirty, preview: false } : { dirty });
+      if (dirty) setEdited(true);
+      onPatch(id, { dirty });
     }
     window.clearTimeout(draftTimerRef.current);
+    window.clearTimeout(saveTimerRef.current);
     if (!dirty) {
       clearDraft(id);
       return;
@@ -142,6 +151,7 @@ export default function FileTabPane({
     draftTimerRef.current = window.setTimeout(() => {
       saveDraft({ root, path, base: diskRef.current?.raw ?? "", text: docRef.current.toString() });
     }, 400);
+    saveTimerRef.current = window.setTimeout(() => void latest.current.save(), AUTOSAVE_MS);
   }, [id, root, path, onPatch]);
 
   const applyDisk = useCallback(
@@ -262,11 +272,11 @@ export default function FileTabPane({
   }, [visible, ready, root, path, applyDisk, applyBase]);
 
   const save = async (): Promise<boolean> => {
-    const loaded = diskRef.current;
-    if (!loaded || readOnly || busyRef.current) return false;
+    while (busyRef.current) await new Promise((r) => setTimeout(r, 30));
     if (!dirtyRef.current) return true;
+    const loaded = diskRef.current;
+    if (!loaded || readOnly || conflictRef.current) return false;
     busyRef.current = true;
-    setSaving(true);
     setError(null);
     const doc = docRef.current;
     const text = doc.toString();
@@ -277,14 +287,16 @@ export default function FileTabPane({
       diskRef.current = next;
       diskDocRef.current = doc;
       setDisk(next);
-      setConflict(null);
       syncState();
       onFileChanged();
-      return true;
+      return !dirtyRef.current;
     } catch (err) {
       if (String(err).includes(FILE_CHANGED_ON_DISK)) {
         await readDisk(root, path)
-          .then((now) => setConflict({ disk: now }))
+          .then((now) => {
+            conflictRef.current = true;
+            setConflict({ disk: now });
+          })
           .catch((e) => setError(String(e)));
       } else {
         setError(String(err));
@@ -292,13 +304,13 @@ export default function FileTabPane({
       return false;
     } finally {
       busyRef.current = false;
-      setSaving(false);
     }
   };
 
   const revert = async () => {
     setConfirmRevert(false);
-    if (busyRef.current) return;
+    window.clearTimeout(saveTimerRef.current);
+    while (busyRef.current) await new Promise((r) => setTimeout(r, 30));
     busyRef.current = true;
     setError(null);
     try {
@@ -324,8 +336,26 @@ export default function FileTabPane({
     }
   };
 
-  const latest = useRef({ save });
   latest.current = { save };
+
+  const flush = () => {
+    if (ready && dirtyRef.current) void save();
+  };
+
+  // Write right away when the tab is left, and before it closes.
+  useEffect(() => {
+    if (!visible && ready && dirtyRef.current) void latest.current.save();
+  }, [visible, ready]);
+  useEffect(() => {
+    if (!confirmClose) setCloseFailed(false);
+    else if (loadError) setCloseFailed(true);
+    else if (ready) {
+      void latest.current.save().then((ok) => (ok ? onClose(id) : setCloseFailed(true)));
+    }
+  }, [confirmClose, ready, loadError, id, onClose]);
+
+  const blocked = tab.dirty && (conflict !== null || error !== null);
+  useEffect(() => onPatch(id, { blocked }), [id, blocked, onPatch]);
 
   // Build the editor. Undo history and cursor carry over between editing and comparing.
   const eol = disk?.eol ?? "lf";
@@ -344,12 +374,11 @@ export default function FileTabPane({
       kept?.history ? historyField.init(() => kept.history) : [],
       EditorView.updateListener.of((u) => {
         if (!u.docChanged) return;
-        const wasDirty = dirtyRef.current;
         docRef.current = u.state.doc;
         if (u.transactions.every((t) => t.annotation(Transaction.addToHistory) === false)) return;
         syncState();
-        // Reverting one block is a decision, not a draft: write it unless other edits are pending.
-        if (!wasDirty && u.transactions.some((t) => t.isUserEvent("revert"))) {
+        // Reverting one block is a decision, not typing: write it without waiting.
+        if (u.transactions.some((t) => t.isUserEvent("revert"))) {
           void latest.current.save();
         }
       }),
@@ -414,8 +443,6 @@ export default function FileTabPane({
   useEffect(() => {
     const editor = viewRef.current;
     if (!visible || !ready || !editor) return;
-    editor.requestMeasure();
-    editor.focus();
     if (jump) {
       const line = editor.state.doc.line(Math.min(jump.line, editor.state.doc.lines));
       editor.dispatch({
@@ -425,7 +452,25 @@ export default function FileTabPane({
     }
   }, [visible, ready, view, jump]);
 
-  useEffect(() => () => window.clearTimeout(draftTimerRef.current), []);
+  // Clicking the tab or the file again also brings the keyboard back.
+  useEffect(() => {
+    if (!visible || !ready) return;
+    viewRef.current?.requestMeasure();
+    viewRef.current?.focus();
+    const onWindowFocus = () => {
+      if (!document.activeElement || document.activeElement === document.body) viewRef.current?.focus();
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => window.removeEventListener("focus", onWindowFocus);
+  }, [visible, ready, view, tab.usedAt]);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(draftTimerRef.current);
+      window.clearTimeout(saveTimerRef.current);
+    },
+    []
+  );
 
   const closeComment = () => {
     setComment(null);
@@ -472,6 +517,11 @@ export default function FileTabPane({
           {path}
         </span>
         <div className="flex items-center gap-1 shrink-0">
+          {edited && !blocked && (
+            <span className="text-[11px] text-zinc-500 px-1" aria-live="polite">
+              {tab.dirty ? (isKo ? "저장 중…" : "Saving…") : isKo ? "저장됨" : "Saved"}
+            </span>
+          )}
           {view === "diff" && (
             <>
               <button
@@ -505,7 +555,7 @@ export default function FileTabPane({
             className="reynr-icon-btn"
             data-on={tab.pinned}
             aria-pressed={tab.pinned}
-            onClick={() => onPatch(id, { pinned: !tab.pinned, preview: false })}
+            onClick={() => onPatch(id, { pinned: !tab.pinned })}
             title={
               isKo ? "탭 고정 (자동으로 닫히지 않음)" : "Pin tab (never closed automatically)"
             }
@@ -541,31 +591,16 @@ export default function FileTabPane({
             </button>
           )}
           {canCompare && disk && (
-            <div className="flex rounded-lg bg-zinc-800 p-0.5 text-[11px]" role="group">
-              {(["edit", "diff"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-pressed={view === v}
-                  onClick={() => onPatch(id, { view: v, jump: null })}
-                  className={`px-2 py-0.5 rounded-md transition ${
-                    view === v ? "bg-zinc-950 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  {v === "edit" ? (isKo ? "편집" : "Edit") : isKo ? "비교" : "Compare"}
-                </button>
-              ))}
-            </div>
-          )}
-          {tab.dirty && (
             <button
               type="button"
-              disabled={saving}
-              onClick={() => void save()}
-              className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-[11px] font-medium text-white transition"
-              title={isKo ? "저장 (⌘/Ctrl+S)" : "Save (⌘/Ctrl+S)"}
+              className="reynr-icon-btn"
+              data-on={view === "diff"}
+              aria-pressed={view === "diff"}
+              onClick={() => onPatch(id, { view: view === "diff" ? "edit" : "diff", jump: null })}
+              title={isKo ? "마지막 커밋과 나란히 비교 (비교하면서도 고칠 수 있습니다)" : "Compare with the last commit side by side (still editable)"}
             >
-              {isKo ? "저장" : "Save"}
+              <LineIcon name="split" />
+              {isKo ? "비교" : "Compare"}
             </button>
           )}
         </div>
@@ -597,6 +632,8 @@ export default function FileTabPane({
               onClick={() => {
                 diskRef.current = conflict.disk;
                 diskDocRef.current = toDoc(conflict.disk!.text);
+                conflictRef.current = false;
+                setConflict(null);
                 setDisk(conflict.disk);
                 syncState();
                 void save();
@@ -626,23 +663,16 @@ export default function FileTabPane({
           </button>
         </div>
       )}
-      {confirmClose && (
+      {confirmClose && closeFailed && (
         <div role="alert" className="px-3.5 py-1.5 bg-amber-950/50 text-xs text-amber-200 flex items-center gap-1.5 shrink-0">
           <span className="flex-1">
-            {isKo ? "저장하지 않은 수정이 있습니다." : "You have unsaved changes."}
+            {isKo ? "저장하지 못한 수정이 있습니다." : "Some changes could not be saved."}
           </span>
           <button type="button" className={plainButton} onClick={onCancelClose}>
             {isKo ? "계속 편집" : "Keep editing"}
           </button>
           <button type="button" className={plainButton} onClick={() => onClose(id)}>
             {isKo ? "버리고 닫기" : "Discard"}
-          </button>
-          <button
-            type="button"
-            className={mainButton}
-            onClick={() => void save().then((ok) => (ok ? onClose(id) : onCancelClose()))}
-          >
-            {isKo ? "저장하고 닫기" : "Save and close"}
           </button>
         </div>
       )}
@@ -671,7 +701,7 @@ export default function FileTabPane({
       {loadError ? (
         <div className="flex-1 flex items-center justify-center text-xs text-zinc-400">{loadError}</div>
       ) : (
-        <div ref={hostRef} className="reynr-editor flex-1 min-h-0" />
+        <div ref={hostRef} onBlur={flush} className="reynr-editor flex-1 min-h-0" />
       )}
 
       {comment && (

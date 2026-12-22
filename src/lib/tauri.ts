@@ -272,9 +272,16 @@ export async function attachSession(sessionId: string): Promise<AttachedSession 
   return invoke<AttachedSession>("attach_session", { sessionId });
 }
 
+const lastWrite = new Map<string, Promise<void>>();
+
+/** Writes reach a session in call order, even when typed faster than the daemon answers. */
 export async function writeSession(sessionId: string, data: string): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke("write_session", { sessionId, data });
+  const write = (lastWrite.get(sessionId) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => invoke<void>("write_session", { sessionId, data }));
+  lastWrite.set(sessionId, write);
+  return write;
 }
 
 /**

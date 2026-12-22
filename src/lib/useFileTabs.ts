@@ -52,7 +52,7 @@ export function useFileTabs(root: string | null) {
     setTabs((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  /** Close now, or ask first when there are unsaved changes. */
+  /** Close now. An unsaved tab saves first, and asks only when it can't. */
   const close = useCallback(
     (id: string) => {
       if (tabsRef.current.find((t) => t.id === id)?.dirty) {

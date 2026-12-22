@@ -11,30 +11,28 @@ import {
   createGitCheckpoint,
   fetchGhPrComments,
   getGhPrStatus,
-  getGitStatus,
   initGitRepo,
   listGitCheckpoints,
   openExternalUrl,
   restoreGitCheckpoint,
   revertGitFile,
-  type ChangedFile,
   type GhPrStatus,
   type GitCheckpoint,
 } from "../lib/tauri";
 
 import type { UiLanguage } from "../lib/settings";
+import type { GitStatusApi } from "../lib/useGitStatus";
 import { useReviewNotes } from "../lib/useReviewNotes";
 
 export interface GitSafetyPanelProps {
   lang?: UiLanguage;
   project: Project | null;
+  git: GitStatusApi;
   refreshTrigger: number;
   hasActiveSession?: boolean;
   crossReviewTargetLabel?: string | null;
   onSendFeedback?: (prompt: string) => void;
   onCrossReview?: (prompt: string) => void;
-  onBranchDetected?: (projectId: string, isGitRepo: boolean, branch: string | null) => void;
-  onChangedCount?: (count: number) => void;
   onNotice?: (title: string, body: string) => void;
   /** File shown in the centre, highlighted in the list. */
   activePath: string | null;
@@ -53,28 +51,22 @@ function formatRelativeTime(unixSeconds: number, isKo: boolean): string {
   return isKo ? `${days}일 전` : `${days}d ago`;
 }
 
-function filesSignature(list: ChangedFile[]): string {
-  return list.map((f) => `${f.status}:${f.path}:${f.additions}:${f.deletions}`).join("|");
-}
-
 export function GitSafetyPanel({
   lang = "ko",
   project,
+  git,
   refreshTrigger,
   hasActiveSession = false,
   crossReviewTargetLabel = null,
   onSendFeedback,
   onCrossReview,
-  onBranchDetected,
-  onChangedCount,
   onNotice,
   activePath,
   onOpenDiff,
 }: GitSafetyPanelProps) {
   const isKo = lang === "ko";
   const [tab, setTab] = useState<"changes" | "checkpoints">("changes");
-  const [isRepo, setIsRepo] = useState<boolean>(true);
-  const [files, setFiles] = useState<ChangedFile[]>([]);
+  const { isRepo, files, refresh } = git;
   const [confirmRevertPath, setConfirmRevertPath] = useState<string | null>(null);
 
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
@@ -88,14 +80,9 @@ export function GitSafetyPanel({
   const [commitBusy, setCommitBusy] = useState<boolean>(false);
 
   // Keep callback props in refs so re-renders of App never re-trigger polling effects.
-  const onBranchRef = useRef(onBranchDetected);
-  const onCountRef = useRef(onChangedCount);
   const onNoticeRef = useRef(onNotice);
-  onBranchRef.current = onBranchDetected;
-  onCountRef.current = onChangedCount;
   onNoticeRef.current = onNotice;
 
-  const projectId = project?.id ?? null;
   const projectPath = project?.path ?? null;
   const projectBranch = project?.branch ?? null;
   const projectName = project?.name ?? "";
@@ -119,55 +106,36 @@ export function GitSafetyPanel({
     };
   }, [projectPath, projectBranch, isRepo]);
 
-  const inFlightRef = useRef(false);
-  const lastFilesSigRef = useRef("");
-
   const refreshAll = useCallback(async () => {
-    if (!projectId || !projectPath || inFlightRef.current) return;
-    inFlightRef.current = true;
-    try {
-      setErrorMsg(null);
-      const summary = await getGitStatus(projectPath);
-      setIsRepo(summary.is_repo);
-      onBranchRef.current?.(projectId, summary.is_repo, summary.branch);
-      onCountRef.current?.(summary.files.length);
+    if (!projectPath) return;
+    const [, cps] = await Promise.all([
+      refresh(),
+      listGitCheckpoints(projectPath).catch(() => []),
+    ]);
+    setCheckpoints(cps);
+  }, [projectPath, refresh]);
 
-      const nextSig = filesSignature(summary.files);
-      if (nextSig !== lastFilesSigRef.current) {
-        lastFilesSigRef.current = nextSig;
-        setFiles(summary.files);
-      }
-
-      if (summary.is_repo) {
-        const cps = await listGitCheckpoints(projectPath);
-        setCheckpoints(cps);
-      } else {
-        setCheckpoints([]);
-      }
-    } catch (err) {
-      setErrorMsg(String(err));
-    } finally {
-      inFlightRef.current = false;
-    }
-  }, [projectId, projectPath]);
-
-  // Initial load + gentle 5s polling (paused when window is unfocused)
   useEffect(() => {
-    lastFilesSigRef.current = "";
     setConfirmRevertPath(null);
-    if (!projectId || !projectPath) {
-      setFiles([]);
-      setCheckpoints([]);
-      onCountRef.current?.(0);
-      return;
-    }
-    void refreshAll();
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && !document.hasFocus()) return;
-      void refreshAll();
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [projectId, projectPath, refreshTrigger, refreshAll]);
+    setErrorMsg(null);
+    setCheckpoints([]);
+  }, [projectPath]);
+
+  // Checkpoints are also made by agents starting work, so look again now and then.
+  useEffect(() => {
+    if (!projectPath || !isRepo) return;
+    let cancelled = false;
+    const load = () =>
+      void listGitCheckpoints(projectPath)
+        .then((cps) => !cancelled && setCheckpoints(cps))
+        .catch(() => {});
+    load();
+    const timer = setInterval(() => document.hasFocus() && load(), 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [projectPath, isRepo, refreshTrigger]);
 
   const handleInitGit = async () => {
     if (!projectPath) return;
@@ -287,9 +255,9 @@ export function GitSafetyPanel({
         </div>
       </div>
 
-      {errorMsg && (
+      {(errorMsg ?? git.error) && (
         <div className="px-3 py-2 bg-rose-950/50 border-b border-rose-800/60 text-xs text-rose-300">
-          {errorMsg}
+          {errorMsg ?? git.error}
         </div>
       )}
 
