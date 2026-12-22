@@ -67,6 +67,7 @@ import {
   type StatusUpdate,
 } from "./lib/tauri";
 import { useFileTabs } from "./lib/useFileTabs";
+import { useGitStatus } from "./lib/useGitStatus";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
 
 // The editor is only downloaded into the window when a file is first opened.
@@ -137,7 +138,6 @@ export default function App() {
   );
   const [resizingSide, setResizingSide] = useState<"left" | "right" | null>(null);
   const [previewUrlByProject, setPreviewUrlByProject] = useState<Record<string, string>>({});
-  const [changedCount, setChangedCount] = useState(0);
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -786,7 +786,25 @@ export default function App() {
       : activeProject;
   const inspectedPath = inspectedProject?.path ?? null;
   const fileTabs = useFileTabs(inspectedPath);
-  const { showTerminal } = fileTabs;
+  const { showTerminal: hideFiles } = fileTabs;
+  // Each request puts the keyboard in the active terminal, even if it was already on screen.
+  const [focusTick, setFocusTick] = useState(0);
+  const focusTerminal = useCallback(() => setFocusTick((n) => n + 1), []);
+  const showTerminal = useCallback(() => {
+    hideFiles();
+    focusTerminal();
+  }, [hideFiles, focusTerminal]);
+  const dialogOpen = settingsOpen || paletteOpen || modalProjectId !== null;
+
+  const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
+    // An isolated workspace has its own branch; the sidebar shows the project's.
+    setProjects((prev) =>
+      prev.some((p) => p.path === path && (p.isGitRepo !== isGitRepo || p.branch !== branch))
+        ? prev.map((p) => (p.path === path ? { ...p, isGitRepo, branch } : p))
+        : prev
+    );
+  });
+  const changedCount = git.files.length;
   const visibleTabs = fileTabs.tabs.filter((t) => t.root === inspectedPath);
 
   // 다른 작업을 고르면 파일 대신 그 작업의 터미널을 보여 준다.
@@ -795,6 +813,7 @@ export default function App() {
   const sendToActiveAgent = (prompt: string, title: string) => {
     if (!activeSessionId || !activeWorkspaceId) return;
     void submitPrompt(activeSessionId, prompt);
+    focusTerminal();
     showNotice(title, prompt);
   };
   const showNotice = (title: string, body: string) => {
@@ -1328,7 +1347,6 @@ export default function App() {
               terminalDot={activeSession ? STATUS_BADGE[activeSession.status].dot : null}
               onShowTerminal={showTerminal}
               onActivate={fileTabs.activate}
-              onKeep={(id) => fileTabs.patch(id, { preview: false })}
               onClose={fileTabs.close}
             />
           )}
@@ -1487,7 +1505,15 @@ export default function App() {
                   isSecondary ? "order-2 border-l border-hairline" : "order-1"
                 }`}
               >
-                <div className="text-zinc-100 h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline flex items-center justify-between gap-2 text-xs">
+                <div
+                  className="text-zinc-100 h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline flex items-center justify-between gap-2 text-xs"
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest("button, select")) return;
+                    e.currentTarget.parentElement
+                      ?.querySelector<HTMLElement>(".xterm-helper-textarea")
+                      ?.focus();
+                  }}
+                >
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
                     <SessionKindIcon
@@ -1655,6 +1681,11 @@ export default function App() {
                   lang={settings.language}
                   visible={isVisible}
                   layoutKey={`${splitOpen}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
+                  focusRequest={
+                    s.id === activeSessionId && isVisible && !fileTabs.active && !dialogOpen
+                      ? focusTick
+                      : null
+                  }
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
                   onUrlDetected={(url) => handleUrlDetected(s.id, url)}
                 />
@@ -1761,6 +1792,7 @@ export default function App() {
               prompts={quickPrompts}
               onSendPrompt={(prompt) => {
                 void submitPrompt(activeSessionId, prompt);
+                focusTerminal();
                 const toastId = `toast-qp-${Date.now()}`;
                 setToasts((list) => [
                   ...list.slice(-3),
@@ -1912,6 +1944,7 @@ export default function App() {
                 <GitSafetyPanel
                   lang={settings.language}
                   project={inspectedProject}
+                  git={git}
                   refreshTrigger={gitRefreshTick}
                   hasActiveSession={Boolean(activeSessionId)}
                   crossReviewTargetLabel={reviewerCli?.name ?? null}
@@ -1942,16 +1975,6 @@ export default function App() {
                       );
                     }
                   }}
-                  onBranchDetected={(projectId, isGitRepo, branch) => {
-                    setProjects((prev) =>
-                      prev.map((p) =>
-                        p.id === projectId && (p.isGitRepo !== isGitRepo || p.branch !== branch)
-                          ? { ...p, isGitRepo, branch }
-                          : p
-                      )
-                    );
-                  }}
-                  onChangedCount={setChangedCount}
                   onNotice={showNotice}
                 />
               )}

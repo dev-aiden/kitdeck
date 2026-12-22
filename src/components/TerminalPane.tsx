@@ -5,6 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { attachHangulInput } from "../lib/hangulInput";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import {
@@ -40,6 +41,8 @@ export interface TerminalPaneProps {
   lang?: UiLanguage;
   visible?: boolean;
   layoutKey?: string;
+  /** Changes when the keyboard should go to this terminal; null while something else is in front. */
+  focusRequest?: number | null;
   onStatusChange?: (update: StatusUpdate) => void;
   onUrlDetected?: (url: string) => void;
   onExit?: (code: number | null) => void;
@@ -123,6 +126,7 @@ export function TerminalPane({
   lang = "ko",
   visible = true,
   layoutKey,
+  focusRequest = null,
   onStatusChange,
   onUrlDetected,
   onExit,
@@ -193,9 +197,11 @@ export function TerminalPane({
     searchRef.current = searchAddon;
 
     const mac = isMacOS();
+    const hangul = mac ? attachHangulInput(term, container) : null;
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
     term.attachCustomKeyEventHandler((ev) => {
+      if (hangul?.ownsKey(ev)) return false;
       // Never intercept active IME composition (e.g. Korean Hangul jamo assembly).
       if (ev.isComposing || ev.keyCode === 229) {
         return true;
@@ -224,14 +230,8 @@ export function TerminalPane({
       }
 
       if (isPaste) {
-        void navigator.clipboard.readText().then((text) => {
-          if (!text) return;
-          if (isTauriRuntime()) {
-            void writeSession(sessionId, text);
-          } else {
-            term.write(text);
-          }
-        });
+        // Leave it to the webview: reading the clipboard ourselves makes macOS ask with a "Paste"
+        // button. xterm.js picks up the paste event and marks it as a paste for the CLI.
         return false;
       }
 
@@ -464,6 +464,7 @@ export function TerminalPane({
       clearIdleTimer();
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      hangul?.dispose();
       dataDisposable.dispose();
       unlistenOutput?.();
       unlistenStatus?.();
@@ -529,6 +530,20 @@ export function TerminalPane({
     });
     return () => cancelAnimationFrame(raf);
   }, [visible, layoutKey, sessionId]);
+
+  // Take the keyboard back when this terminal comes to the front or the app window is focused again.
+  useEffect(() => {
+    if (focusRequest === null) return;
+    const raf = requestAnimationFrame(() => termRef.current?.focus());
+    const onWindowFocus = () => {
+      if (!document.activeElement || document.activeElement === document.body) termRef.current?.focus();
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("focus", onWindowFocus);
+    };
+  }, [focusRequest]);
 
   const handleFind = (direction: "next" | "prev") => {
     if (!searchQuery) return;

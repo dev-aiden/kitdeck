@@ -6,10 +6,10 @@ export interface FileTab {
   root: string;
   path: string;
   view: FileView;
-  /** Only looked at so far: the next opened file takes its place. */
-  preview: boolean;
   pinned: boolean;
   dirty: boolean;
+  /** Autosave stopped: the file changed on disk, or writing it failed. */
+  blocked: boolean;
   usedAt: number;
   /** Line to jump to; `seq` makes a repeated jump to the same line count. */
   jump: { line: number; seq: number } | null;
@@ -51,16 +51,13 @@ export function openTab(
     root: file.root,
     path: file.path,
     view: file.view,
-    preview: true,
     pinned: false,
     dirty: false,
+    blocked: false,
     usedAt: now,
     jump,
   };
-  const replaced = tabs.findIndex((t) => t.root === file.root && t.preview && !t.dirty && !t.pinned);
-  const next =
-    replaced >= 0 ? tabs.map((t, i) => (i === replaced ? tab : t)) : [...tabs, tab];
-  return pruneTabs(next, id);
+  return pruneTabs([...tabs, tab], id);
 }
 
 /** Tab to show after `id` closes: the most recently viewed one left in the same folder. */
@@ -150,9 +147,9 @@ export function restoreDraftTabs(): FileTab[] {
         root: draft.root,
         path: draft.path,
         view: "edit",
-        preview: false,
         pinned: false,
         dirty: true,
+        blocked: false,
         usedAt: 0,
         jump: null,
       });

@@ -11,7 +11,6 @@ export interface FileTabStripProps {
   terminalDot: string | null;
   onShowTerminal: () => void;
   onActivate: (id: string) => void;
-  onKeep: (id: string) => void;
   onClose: (id: string) => void;
 }
 
@@ -24,7 +23,6 @@ export function FileTabStrip({
   terminalDot,
   onShowTerminal,
   onActivate,
-  onKeep,
   onClose,
 }: FileTabStripProps) {
   const isKo = lang === "ko";
@@ -67,16 +65,11 @@ export function FileTabStrip({
               type="button"
               aria-pressed={on}
               onClick={() => onActivate(tab.id)}
-              onDoubleClick={() => onKeep(tab.id)}
               className="h-full pl-2.5 pr-1 flex items-center gap-1.5"
-              title={
-                tab.preview
-                  ? `${tab.path}\n${isKo ? "다음 파일을 열면 바뀌는 탭 (더블클릭하면 유지)" : "Replaced by the next file (double-click to keep)"}`
-                  : tab.path
-              }
+              title={tab.path}
             >
               <FileTypeIcon filename={name} />
-              <span className={`max-w-44 truncate ${tab.preview ? "italic" : ""}`}>{name}</span>
+              <span className="max-w-44 truncate">{name}</span>
               {twin && folder && <span className="text-[11px] text-zinc-500">{folder}</span>}
               {tab.pinned && <LineIcon name="pin" className="w-3 h-3 text-blue-300" />}
             </button>
@@ -84,10 +77,10 @@ export function FileTabStrip({
               type="button"
               onClick={() => onClose(tab.id)}
               aria-label={isKo ? `${name} 탭 닫기` : `Close ${name}`}
-              title={tab.dirty ? (isKo ? "저장 안 됨" : "Unsaved") : isKo ? "탭 닫기" : "Close tab"}
+              title={tab.blocked ? (isKo ? "저장 안 됨" : "Unsaved") : isKo ? "탭 닫기" : "Close tab"}
               className="w-5 h-5 mr-1 rounded flex items-center justify-center text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100"
             >
-              {tab.dirty ? (
+              {tab.blocked ? (
                 <>
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-400 group-hover:hidden" />
                   <LineIcon name="close" className="w-3 h-3 hidden group-hover:block" />

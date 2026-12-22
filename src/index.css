@@ -226,3 +226,13 @@ button:disabled {
   background: var(--color-blue-600);
   color: white;
 }
+
+/* The Hangul syllable being typed, before it is sent to the terminal (macOS). */
+.reynr-hangul {
+  position: absolute;
+  z-index: 10;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: pre;
+  pointer-events: none;
+}

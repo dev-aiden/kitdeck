@@ -73,12 +73,14 @@ fn nul_fields(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-fn parse_numstat(dir: &Path) -> HashMap<String, (usize, usize)> {
+/// Line counts per changed file, and whether they compare against the last commit.
+fn parse_numstat(dir: &Path) -> (HashMap<String, (usize, usize)>, bool) {
     let base = ["diff", "--numstat", "-z", "--no-renames", "--relative"];
-    let output = run_git(dir, &[&base[..], &["HEAD"]].concat())
+    let from_head = run_git(dir, &[&base[..], &["HEAD"]].concat())
         .ok()
-        .filter(|o| o.status.success())
-        .or_else(|| run_git(dir, &base).ok().filter(|o| o.status.success()));
+        .filter(|o| o.status.success());
+    let against_head = from_head.is_some();
+    let output = from_head.or_else(|| run_git(dir, &base).ok().filter(|o| o.status.success()));
 
     let mut map = HashMap::new();
     if let Some(out) = output {
@@ -92,7 +94,7 @@ fn parse_numstat(dir: &Path) -> HashMap<String, (usize, usize)> {
             }
         }
     }
-    map
+    (map, against_head)
 }
 
 fn count_files_up_to(dir: &Path, limit: usize) -> usize {
@@ -150,7 +152,7 @@ fn git_status_sync(project_dir: String) -> Result<GitStatusSummary, String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let numstat = parse_numstat(dir);
+    let (numstat, against_head) = parse_numstat(dir);
     // Status paths are relative to the repository root; the project may be a folder inside it.
     let prefix = run_git(dir, &["rev-parse", "--show-prefix"])
         .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches(['\r', '\n']).to_string())
@@ -166,6 +168,11 @@ fn git_status_sync(project_dir: String) -> Result<GitStatusSummary, String> {
             };
             let raw_code = code.trim();
             let path = full_path.strip_prefix(&prefix).unwrap_or(full_path).to_string();
+            // Back to the last commit on disk, but an older version is still staged: nothing to show.
+            let unmerged = code.contains('U') || matches!(code, "AA" | "DD");
+            if raw_code != "??" && against_head && !unmerged && !numstat.contains_key(&path) {
+                continue;
+            }
             let paths = if raw_code == "??" { expand_untracked(dir, path) } else { vec![path] };
 
             let status = match raw_code {
@@ -945,6 +952,13 @@ mod tests {
         fs::remove_file(dir.join("other.txt")).unwrap();
         git_revert_file_sync(dir_str.clone(), "other.txt".into()).unwrap();
         assert_eq!(fs::read_to_string(dir.join("other.txt")).unwrap(), "v1\n");
+        assert!(git_status_sync(dir_str.clone()).unwrap().files.is_empty());
+
+        // Put back by hand while an agent's version is still staged.
+        fs::write(dir.join("other.txt"), "agent\n").unwrap();
+        run_git(&dir, &["add", "-A"]).unwrap();
+        assert_eq!(paths(&git_status_sync(dir_str.clone()).unwrap()), ["other.txt"]);
+        fs::write(dir.join("other.txt"), "v1\n").unwrap();
         assert!(git_status_sync(dir_str.clone()).unwrap().files.is_empty());
 
         // Nothing outside the project, and nothing the backup would miss.
