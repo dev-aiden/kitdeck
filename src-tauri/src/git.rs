@@ -73,6 +73,20 @@ fn nul_fields(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
+fn numstat_map(stdout: &[u8]) -> HashMap<String, (usize, usize)> {
+    let mut map = HashMap::new();
+    for line in nul_fields(stdout) {
+        let mut parts = line.splitn(3, '\t');
+        if let (Some(add), Some(del), Some(path)) = (parts.next(), parts.next(), parts.next()) {
+            map.insert(
+                path.to_string(),
+                (add.parse().unwrap_or(0), del.parse().unwrap_or(0)),
+            );
+        }
+    }
+    map
+}
+
 /// Line counts per changed file, and whether they compare against the last commit.
 fn parse_numstat(dir: &Path) -> (HashMap<String, (usize, usize)>, bool) {
     let base = ["diff", "--numstat", "-z", "--no-renames", "--relative"];
@@ -82,18 +96,7 @@ fn parse_numstat(dir: &Path) -> (HashMap<String, (usize, usize)>, bool) {
     let against_head = from_head.is_some();
     let output = from_head.or_else(|| run_git(dir, &base).ok().filter(|o| o.status.success()));
 
-    let mut map = HashMap::new();
-    if let Some(out) = output {
-        for line in nul_fields(&out.stdout) {
-            let mut parts = line.splitn(3, '\t');
-            if let (Some(add), Some(del), Some(path)) = (parts.next(), parts.next(), parts.next()) {
-                map.insert(
-                    path.to_string(),
-                    (add.parse().unwrap_or(0), del.parse().unwrap_or(0)),
-                );
-            }
-        }
-    }
+    let map = output.map(|o| numstat_map(&o.stdout)).unwrap_or_default();
     (map, against_head)
 }
 
@@ -231,47 +234,176 @@ pub struct GitFileBase {
     pub unsupported: bool,
 }
 
-fn exists_in_head(dir: &Path, file_path: &str) -> bool {
-    run_git(dir, &["cat-file", "-e", &format!("HEAD:./{file_path}")])
+fn exists_in(dir: &Path, rev: &str, file_path: &str) -> bool {
+    run_git(dir, &["cat-file", "-e", &format!("{rev}:./{file_path}")])
         .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+/// Text of a file in a commit or tree (None when it is not there), and whether it can't be shown.
+fn read_blob(dir: &Path, rev: &str, file_path: &str) -> Result<(Option<String>, bool), String> {
+    if !exists_in(dir, rev, file_path) {
+        return Ok((None, false));
+    }
+    let out = run_git(dir, &["cat-file", "blob", &format!("{rev}:./{file_path}")])?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    if out.stdout.len() > MAX_BASE_BYTES || out.stdout.iter().take(4096).any(|&b| b == 0) {
+        return Ok((None, true));
+    }
+    Ok((Some(String::from_utf8_lossy(&out.stdout).into_owned()), false))
 }
 
 fn git_file_base_sync(project_dir: String, file_path: String) -> Result<GitFileBase, String> {
     let dir = Path::new(&project_dir);
     check_rel_path(&file_path)?;
-    let mut base = GitFileBase {
-        is_repo: is_git_repo(dir),
-        content: None,
-        unsupported: false,
-    };
-    if !base.is_repo || !exists_in_head(dir, &file_path) {
-        return Ok(base);
+    let is_repo = is_git_repo(dir);
+    let (content, unsupported) =
+        if is_repo { read_blob(dir, "HEAD", &file_path)? } else { (None, false) };
+    Ok(GitFileBase { is_repo, content, unsupported })
+}
+
+/// A checkpoint that exists in this repository, as its full commit hash.
+fn resolve_checkpoint(dir: &Path, ref_name: &str) -> Result<String, String> {
+    if checkpoint_id(ref_name).is_none() || ref_name.contains("..") {
+        return Err("Invalid checkpoint reference".to_string());
     }
-    let out = run_git(dir, &["cat-file", "blob", &format!("HEAD:./{file_path}")])?;
+    let out = run_git(dir, &["rev-parse", "--verify", "-q", ref_name])?;
+    if !out.status.success() {
+        return Err("체크포인트를 찾을 수 없습니다.".to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The commit a checkpoint was made on, or an empty tree in a repository without commits.
+fn checkpoint_base(dir: &Path, commit: &str) -> Result<String, String> {
+    let parent = run_git(dir, &["rev-parse", "--verify", "-q", &format!("{commit}^")])?;
+    let out = if parent.status.success() {
+        parent
+    } else {
+        run_git(dir, &["hash-object", "-t", "tree", "-w", "--stdin"])?
+    };
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Files a checkpoint had changed since its commit, or files that differ between it and now.
+fn git_checkpoint_changes_sync(
+    project_dir: String,
+    ref_name: String,
+    since: bool,
+) -> Result<Vec<ChangedFile>, String> {
+    let dir = Path::new(&project_dir);
+    let commit = resolve_checkpoint(dir, &ref_name)?;
+    let (before, after) = if since {
+        (commit, snapshot_tree(dir)?)
+    } else {
+        (checkpoint_base(dir, &commit)?, commit)
+    };
+    let diff = |format: &str| {
+        let args = ["diff", format, "-z", "--no-renames", "--relative", &before, &after];
+        let out = run_git(dir, &args)?;
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    };
+    let counts = numstat_map(&diff("--numstat")?);
+    let names = nul_fields(&diff("--name-status")?);
+    Ok(names
+        .chunks_exact(2)
+        .take(MAX_STATUS_FILES)
+        .map(|pair| {
+            let (additions, deletions) = counts.get(&pair[1]).copied().unwrap_or((0, 0));
+            ChangedFile {
+                path: pair[1].clone(),
+                status: pair[0].clone(),
+                additions,
+                deletions,
+            }
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GitCheckpointFile {
+    /// In the commit the checkpoint was made on.
+    pub before: Option<String>,
+    /// In the checkpoint.
+    pub content: Option<String>,
+    pub unsupported: bool,
+}
+
+fn git_checkpoint_file_sync(
+    project_dir: String,
+    ref_name: String,
+    file_path: String,
+) -> Result<GitCheckpointFile, String> {
+    let dir = Path::new(&project_dir);
+    check_rel_path(&file_path)?;
+    let commit = resolve_checkpoint(dir, &ref_name)?;
+    let (before, before_unsupported) = read_blob(dir, &checkpoint_base(dir, &commit)?, &file_path)?;
+    let (content, content_unsupported) = read_blob(dir, &commit, &file_path)?;
+    Ok(GitCheckpointFile {
+        before,
+        content,
+        unsupported: before_unsupported || content_unsupported,
+    })
+}
+
+/// Remove a checkpoint from the list. Returns its commit, which can bring it back for a while.
+fn git_delete_checkpoint_sync(project_dir: String, ref_name: String) -> Result<String, String> {
+    let dir = Path::new(&project_dir);
+    let commit = resolve_checkpoint(dir, &ref_name)?;
+    let out = run_git(dir, &["update-ref", "-d", &ref_name, &commit])?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
-    if out.stdout.len() > MAX_BASE_BYTES || out.stdout.iter().take(4096).any(|&b| b == 0) {
-        base.unsupported = true;
-    } else {
-        base.content = Some(String::from_utf8_lossy(&out.stdout).into_owned());
-    }
-    Ok(base)
+    Ok(commit)
 }
 
-/// Put one file back to the last commit; a file the commit does not have is removed.
+fn git_undelete_checkpoint_sync(
+    project_dir: String,
+    ref_name: String,
+    commit: String,
+) -> Result<(), String> {
+    let dir = Path::new(&project_dir);
+    if checkpoint_id(&ref_name).is_none()
+        || ref_name.contains("..")
+        || commit.len() < 40
+        || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("Invalid checkpoint reference".to_string());
+    }
+    // The empty old value means "only if the name is free".
+    let out = run_git(dir, &["update-ref", &ref_name, &commit, ""])?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(())
+}
+
+/// Put one file back to the last commit or a checkpoint; a file that is not in it is removed.
 /// The whole working tree is saved as a checkpoint first, so this can be undone.
-fn git_revert_file_sync(project_dir: String, file_path: String) -> Result<GitCheckpoint, String> {
+fn git_revert_file_sync(
+    project_dir: String,
+    file_path: String,
+    ref_name: Option<String>,
+) -> Result<GitCheckpoint, String> {
     let dir = Path::new(&project_dir);
     check_rel_path(&file_path)?;
     if !is_git_repo(dir) {
         return Err("Git 저장소가 아닙니다.".to_string());
     }
     let full = dir.join(&file_path);
-    let in_head = exists_in_head(dir, &file_path);
+    let source = match &ref_name {
+        Some(name) => resolve_checkpoint(dir, name)?,
+        None => "HEAD".to_string(),
+    };
+    let in_source = exists_in(dir, &source, &file_path);
     let on_disk = fs::symlink_metadata(&full).ok();
-    if !in_head {
+    if !in_source {
         match &on_disk {
             Some(meta) if meta.is_dir() => {
                 return Err("폴더는 한 번에 되돌릴 수 없습니다.".to_string())
@@ -288,8 +420,15 @@ fn git_revert_file_sync(project_dir: String, file_path: String) -> Result<GitChe
 
     let backup = create_checkpoint_internal(dir, &format!("되돌리기 전 자동 백업: {file_path}"))?;
 
-    if in_head {
-        let out = run_git(dir, &["--literal-pathspecs", "checkout", "HEAD", "--", &file_path])?;
+    if in_source {
+        // Only the last commit also resets what is staged.
+        let from = format!("--source={source}");
+        let args: &[&str] = if ref_name.is_some() {
+            &["--literal-pathspecs", "restore", &from, "--worktree", "--", &file_path]
+        } else {
+            &["--literal-pathspecs", "checkout", "HEAD", "--", &file_path]
+        };
+        let out = run_git(dir, args)?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
         }
@@ -315,6 +454,34 @@ fn git_init_repo_sync(project_dir: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Write the current working tree as a Git tree without touching the user's index.
+fn snapshot_tree(dir: &Path) -> Result<String, String> {
+    // Unique per call: checkpoints of two projects can start in the same millisecond.
+    let tmp_index = std::env::temp_dir().join(format!("reynr-index-{}", uuid::Uuid::new_v4()));
+    // Start from the real index: committed files that .gitignore also matches are only kept
+    // when they are already in it.
+    if let Ok(out) = run_git(dir, &["rev-parse", "--git-path", "index"]) {
+        let index = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
+        let _ = fs::copy(dir.join(index), &tmp_index);
+    }
+    let run = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_INDEX_FILE", &tmp_index)
+            .output()
+            .map_err(|e| format!("Failed to write checkpoint: {e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    };
+    let tree = run(&["add", "-A"]).and_then(|_| run(&["write-tree"]));
+    let _ = fs::remove_file(&tmp_index);
+    tree
+}
+
 fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, String> {
     if !is_git_repo(dir) {
         return Err("Git 저장소가 아닙니다.".to_string());
@@ -327,33 +494,7 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
     let id = format!("cp-{ts}");
     let ref_name = format!("{CHECKPOINT_REF_PREFIX}{id}");
 
-    // Unique per call: checkpoints of two projects can start in the same millisecond.
-    let tmp_index = std::env::temp_dir().join(format!("reynr-index-{}", uuid::Uuid::new_v4()));
-
-    let add_out = Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(dir)
-        .env("GIT_INDEX_FILE", &tmp_index)
-        .output()
-        .map_err(|e| format!("Failed to stage checkpoint: {e}"))?;
-
-    if !add_out.status.success() {
-        let _ = fs::remove_file(&tmp_index);
-        return Err(String::from_utf8_lossy(&add_out.stderr).trim().to_string());
-    }
-
-    let tree_out = Command::new("git")
-        .args(["write-tree"])
-        .current_dir(dir)
-        .env("GIT_INDEX_FILE", &tmp_index)
-        .output()
-        .map_err(|e| format!("Failed to write checkpoint tree: {e}"))?;
-    let _ = fs::remove_file(&tmp_index);
-
-    if !tree_out.status.success() {
-        return Err(String::from_utf8_lossy(&tree_out.stderr).trim().to_string());
-    }
-    let tree_hash = String::from_utf8_lossy(&tree_out.stdout).trim().to_string();
+    let tree_hash = snapshot_tree(dir)?;
 
     let head_hash = run_git(dir, &["rev-parse", "--verify", "HEAD"])
         .ok()
@@ -456,14 +597,7 @@ fn git_restore_checkpoint_sync(
     if !dir.is_dir() {
         return Err(format!("Project directory does not exist: {project_dir}"));
     }
-    if checkpoint_id(&ref_name).is_none() || ref_name.contains("..") {
-        return Err("Invalid checkpoint reference".to_string());
-    }
-
-    let verify = run_git(dir, &["rev-parse", "--verify", &ref_name])?;
-    if !verify.status.success() {
-        return Err("체크포인트를 찾을 수 없습니다.".to_string());
-    }
+    resolve_checkpoint(dir, &ref_name)?;
 
     let backup = create_checkpoint_internal(dir, "복구 전 자동 백업")?;
 
@@ -504,8 +638,11 @@ pub async fn git_file_base(project_dir: String, file_path: String) -> Result<Git
 pub async fn git_revert_file(
     project_dir: String,
     file_path: String,
+    ref_name: Option<String>,
 ) -> Result<GitCheckpoint, String> {
-    tauri::async_runtime::spawn_blocking(move || git_revert_file_sync(project_dir, file_path))
+    tauri::async_runtime::spawn_blocking(move || {
+        git_revert_file_sync(project_dir, file_path, ref_name)
+    })
         .await
         .map_err(|e| format!("Task join error: {e}"))?
 }
@@ -548,6 +685,57 @@ pub async fn git_restore_checkpoint(
     tauri::async_runtime::spawn_blocking(move || git_restore_checkpoint_sync(project_dir, ref_name))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_checkpoint_changes(
+    project_dir: String,
+    ref_name: String,
+    since: bool,
+) -> Result<Vec<ChangedFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_checkpoint_changes_sync(project_dir, ref_name, since)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_checkpoint_file(
+    project_dir: String,
+    ref_name: String,
+    file_path: String,
+) -> Result<GitCheckpointFile, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_checkpoint_file_sync(project_dir, ref_name, file_path)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_delete_checkpoint(
+    project_dir: String,
+    ref_name: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_delete_checkpoint_sync(project_dir, ref_name)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_undelete_checkpoint(
+    project_dir: String,
+    ref_name: String,
+    commit: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_undelete_checkpoint_sync(project_dir, ref_name, commit)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -939,7 +1127,7 @@ mod tests {
         let new = git_file_base_sync(dir_str.clone(), "새 폴더/a.txt".into()).unwrap();
         assert!(new.is_repo && new.content.is_none());
 
-        let backup = git_revert_file_sync(dir_str.clone(), "결제 화면.txt".into()).unwrap();
+        let backup = git_revert_file_sync(dir_str.clone(), "결제 화면.txt".into(), None).unwrap();
         assert_eq!(fs::read_to_string(dir.join("결제 화면.txt")).unwrap(), "v1\n");
         assert_eq!(fs::read_to_string(dir.join("other.txt")).unwrap(), "v2\n");
         let saved = run_git(&dir, &["show", &format!("{}:./결제 화면.txt", backup.ref_name)]).unwrap();
@@ -947,10 +1135,10 @@ mod tests {
 
         // A new file is removed, even after it was staged; a deleted one comes back.
         run_git(&dir, &["add", "-A"]).unwrap();
-        git_revert_file_sync(dir_str.clone(), "새 폴더/a.txt".into()).unwrap();
+        git_revert_file_sync(dir_str.clone(), "새 폴더/a.txt".into(), None).unwrap();
         assert!(!dir.join("새 폴더/a.txt").exists());
         fs::remove_file(dir.join("other.txt")).unwrap();
-        git_revert_file_sync(dir_str.clone(), "other.txt".into()).unwrap();
+        git_revert_file_sync(dir_str.clone(), "other.txt".into(), None).unwrap();
         assert_eq!(fs::read_to_string(dir.join("other.txt")).unwrap(), "v1\n");
         assert!(git_status_sync(dir_str.clone()).unwrap().files.is_empty());
 
@@ -962,13 +1150,90 @@ mod tests {
         assert!(git_status_sync(dir_str.clone()).unwrap().files.is_empty());
 
         // Nothing outside the project, and nothing the backup would miss.
-        assert!(git_revert_file_sync(dir_str.clone(), "../outside.txt".into()).is_err());
+        assert!(git_revert_file_sync(dir_str.clone(), "../outside.txt".into(), None).is_err());
         fs::write(repo.join(".gitignore"), ".env\n").unwrap();
         fs::write(dir.join(".env"), "A=1\n").unwrap();
-        assert!(git_revert_file_sync(dir_str, ".env".into()).is_err());
+        assert!(git_revert_file_sync(dir_str, ".env".into(), None).is_err());
         assert!(dir.join(".env").exists());
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn shows_restores_and_deletes_checkpoints() {
+        let dir = std::env::temp_dir().join(format!("reynr-cp-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        git_init_repo_sync(d.clone()).expect("git init");
+        run_git(&dir, &["config", "core.autocrlf", "false"]).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        let changes = |r: &str, since: bool| -> Vec<String> {
+            git_checkpoint_changes_sync(d.clone(), r.into(), since)
+                .unwrap()
+                .iter()
+                .map(|f| format!("{} {} +{}-{}", f.status, f.path, f.additions, f.deletions))
+                .collect()
+        };
+
+        // Before the first commit everything in the checkpoint is new.
+        write("결제.txt", "v1\n");
+        write("old.txt", "old\n");
+        let first = create_checkpoint_internal(&dir, "first").unwrap().ref_name;
+        assert_eq!(changes(&first, false), ["A old.txt +1-0", "A 결제.txt +1-0"]);
+        assert!(changes(&first, true).is_empty());
+
+        run_git(&dir, &["add", "-A"]).unwrap();
+        let author = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        assert!(run_git(&dir, &[&author[..], &["commit", "-qm", "1"]].concat()).unwrap().status.success());
+
+        write("결제.txt", "v2\n");
+        write("new.txt", "new\n");
+        fs::remove_file(dir.join("old.txt")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let second = create_checkpoint_internal(&dir, "second").unwrap().ref_name;
+        assert_eq!(changes(&second, false), ["A new.txt +1-0", "D old.txt +0-1", "M 결제.txt +1-1"]);
+        let file = git_checkpoint_file_sync(d.clone(), second.clone(), "결제.txt".into()).unwrap();
+        assert_eq!((file.before.as_deref(), file.content.as_deref()), (Some("v1\n"), Some("v2\n")));
+
+        // Untracked files count too, and one file can come back on its own.
+        write("결제.txt", "v3\n");
+        write("later.txt", "x\n");
+        assert_eq!(changes(&second, true), ["A later.txt +1-0", "M 결제.txt +1-1"]);
+        git_revert_file_sync(d.clone(), "결제.txt".into(), Some(second.clone())).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("결제.txt")).unwrap(), "v2\n");
+        let staged = run_git(&dir, &["diff", "--cached", "--name-only"]).unwrap();
+        assert!(staged.stdout.is_empty());
+        assert_eq!(changes(&second, true), ["A later.txt +1-0"]);
+
+        let listed = || -> Vec<String> {
+            git_list_checkpoints_sync(d.clone()).unwrap().into_iter().map(|c| c.ref_name).collect()
+        };
+        let commit = git_delete_checkpoint_sync(d.clone(), second.clone()).unwrap();
+        assert!(!listed().contains(&second) && listed().contains(&first));
+        git_undelete_checkpoint_sync(d.clone(), second.clone(), commit.clone()).unwrap();
+        assert!(listed().contains(&second));
+        assert!(git_undelete_checkpoint_sync(d.clone(), first.clone(), commit.clone()).is_err());
+        assert!(git_undelete_checkpoint_sync(d.clone(), "refs/heads/x".into(), commit).is_err());
+        assert!(git_delete_checkpoint_sync(d.clone(), "refs/heads/main".into()).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checkpoints_keep_tracked_files_that_are_ignored() {
+        let dir = std::env::temp_dir().join(format!("reynr-ignored-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        git_init_repo_sync(dir.to_string_lossy().into_owned()).expect("git init");
+        fs::write(dir.join("shared.env"), "A=1\n").unwrap();
+        run_git(&dir, &["add", "-A"]).unwrap();
+        fs::write(dir.join(".gitignore"), "*.env\n").unwrap();
+        fs::write(dir.join("private.env"), "SECRET\n").unwrap();
+
+        let cp = create_checkpoint_internal(&dir, "t").unwrap();
+        let tree = run_git(&dir, &["ls-tree", "--name-only", &cp.ref_name]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&tree.stdout), ".gitignore\nshared.env\n");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

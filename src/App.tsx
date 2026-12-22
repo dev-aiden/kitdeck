@@ -72,6 +72,7 @@ import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
 
 // The editor is only downloaded into the window when a file is first opened.
 const FileTabPane = lazy(() => import("./components/FileTabPane"));
+const CheckpointFilePane = lazy(() => import("./components/CheckpointFilePane"));
 
 interface InAppToast {
   id: string;
@@ -88,15 +89,15 @@ const RIGHT_WIDTH_KEY = "reynr.panel.rightWidth.v1";
 const DEFAULT_LEFT_WIDTH = 256;
 const DEFAULT_RIGHT_WIDTH = 360;
 const MIN_LEFT_WIDTH = 190;
-const MAX_LEFT_WIDTH = 460;
 const MIN_RIGHT_WIDTH = 260;
-const MAX_RIGHT_WIDTH = 680;
+/** The centre never gets narrower than this, so there is always room to drag back. */
+const MIN_CENTER_WIDTH = 240;
 
-function loadPanelWidth(key: string, fallback: number, min: number, max: number): number {
+function loadPanelWidth(key: string, fallback: number, min: number): number {
   try {
     const raw = localStorage.getItem(key);
     const parsed = raw ? Number.parseInt(raw, 10) : NaN;
-    if (Number.isFinite(parsed)) return Math.min(max, Math.max(min, parsed));
+    if (Number.isFinite(parsed)) return Math.max(min, parsed);
   } catch {
     // Ignore storage errors
   }
@@ -131,10 +132,10 @@ export default function App() {
   const [rightOpen, setRightOpen] = useState(true);
   const [rightTab, setRightTab] = useState<"explorer" | "git" | "preview">("explorer");
   const [leftWidth, setLeftWidth] = useState<number>(() =>
-    loadPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH)
+    loadPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH)
   );
   const [rightWidth, setRightWidth] = useState<number>(() =>
-    loadPanelWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH)
+    loadPanelWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH, MIN_RIGHT_WIDTH)
   );
   const [resizingSide, setResizingSide] = useState<"left" | "right" | null>(null);
   const [previewUrlByProject, setPreviewUrlByProject] = useState<Record<string, string>>({});
@@ -174,15 +175,14 @@ export default function App() {
     document.body.style.userSelect = "none";
 
     const handleMove = (e: MouseEvent) => {
+      const room = window.innerWidth - MIN_CENTER_WIDTH - 24;
       if (resizingSide === "left") {
-        const next = Math.min(MAX_LEFT_WIDTH, Math.max(MIN_LEFT_WIDTH, e.clientX));
-        setLeftWidth(next);
+        const other = rightOpen ? rightWidth : 0;
+        setLeftWidth(Math.max(MIN_LEFT_WIDTH, Math.min(room - other, e.clientX)));
       } else {
-        const next = Math.min(
-          MAX_RIGHT_WIDTH,
-          Math.max(MIN_RIGHT_WIDTH, window.innerWidth - e.clientX)
+        setRightWidth(
+          Math.max(MIN_RIGHT_WIDTH, Math.min(room - leftWidth, window.innerWidth - e.clientX))
         );
-        setRightWidth(next);
       }
     };
     const handleUp = () => setResizingSide(null);
@@ -195,7 +195,7 @@ export default function App() {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
     };
-  }, [resizingSide]);
+  }, [resizingSide, rightOpen, leftWidth, rightWidth]);
 
   const fontSize = settings.fontSize;
   const setFontSize = useCallback((updater: (prev: number) => number) => {
@@ -1113,6 +1113,8 @@ export default function App() {
       }`}
     >
       {/* Top Bar */}
+      {/* Keeps the drag going over the preview frame and the terminals. */}
+      {resizingSide && <div className="fixed inset-0 z-50 cursor-col-resize" />}
       <header className="h-11 shrink-0 px-3 flex items-center justify-between gap-2 text-zinc-100">
         <div className="flex items-center gap-2 min-w-0">
           <img src={logoUrl} alt="" className="w-7 h-7 shrink-0" />
@@ -1241,6 +1243,25 @@ export default function App() {
               <span>{t(settings.language, "checkpoint")}</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="reynr-icon-btn"
+            aria-label="Command Palette"
+            title={`Command Palette (${modSymbol}K)`}
+          >
+            <LineIcon name="search" />
+            <span className="text-[11px] text-zinc-500">{modSymbol}K</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="reynr-icon-btn"
+            aria-label={tr(settings.language, "설정", "Settings")}
+            title={settings.language === "ko" ? `설정 (테마·언어·CLI 안내, ${modSymbol},)` : `Settings (${modSymbol},)`}
+          >
+            <LineIcon name="sliders" />
+          </button>
           {/* 탐색·변경·미리보기 탭은 오른쪽 패널 위에만 둔다. 헤더에는 패널 열고 닫기 하나만. */}
           <button
             type="button"
@@ -1260,25 +1281,6 @@ export default function App() {
                 {changedCount}
               </span>
             )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="reynr-icon-btn"
-            aria-label="Command Palette"
-            title={`Command Palette (${modSymbol}K)`}
-          >
-            <LineIcon name="search" />
-            <span className="text-[11px] text-zinc-500">{modSymbol}K</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="reynr-icon-btn"
-            aria-label={tr(settings.language, "설정", "Settings")}
-            title={settings.language === "ko" ? `설정 (테마·언어·CLI 안내, ${modSymbol},)` : `Settings (${modSymbol},)`}
-          >
-            <LineIcon name="sliders" />
           </button>
         </div>
       </header>
@@ -1338,7 +1340,7 @@ export default function App() {
         />
 
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
-        <div className="reynr-card flex-1 flex flex-col min-w-0 min-h-0">
+        <div className="reynr-card flex-1 flex flex-col min-w-60 min-h-0">
           {visibleTabs.length > 0 && (
             <FileTabStrip
               lang={settings.language}
@@ -1764,7 +1766,16 @@ export default function App() {
                 }
               >
                 <Suspense fallback={null}>
-                  {fileTabs.tabs.map((tab) => (
+                  {fileTabs.tabs.map((tab) =>
+                    tab.checkpoint ? (
+                      <CheckpointFilePane
+                        key={tab.id}
+                        lang={settings.language}
+                        tab={tab}
+                        checkpoint={tab.checkpoint}
+                        visible={tab.id === fileTabs.active?.id}
+                      />
+                    ) : (
                     <FileTabPane
                       key={tab.id}
                       lang={settings.language}
@@ -1781,7 +1792,8 @@ export default function App() {
                         sendToActiveAgent(prompt, tr(settings.language, "의견 전송됨", "Comment sent"))
                       }
                     />
-                  ))}
+                    )
+                  )}
                 </Suspense>
               </div>
             )}
@@ -1856,7 +1868,7 @@ export default function App() {
               />
               <aside
                 style={{ width: rightWidth }}
-                className="reynr-card text-zinc-100 shrink-0 flex flex-col min-h-0"
+                className="reynr-card text-zinc-100 min-w-[260px] flex flex-col min-h-0"
               >
                 {/* Top Mode Switcher: Explorer -> Changes -> Preview */}
                 <div
@@ -1951,8 +1963,16 @@ export default function App() {
                   onSendFeedback={(prompt) =>
                     sendToActiveAgent(prompt, tr(settings.language, "의견 전송됨", "Comments sent"))
                   }
-                  activePath={fileTabs.active?.path ?? null}
+                  activePath={fileTabs.active?.checkpoint ? null : (fileTabs.active?.path ?? null)}
+                  activeCheckpoint={
+                    fileTabs.active?.checkpoint
+                      ? { ...fileTabs.active.checkpoint, path: fileTabs.active.path }
+                      : null
+                  }
                   onOpenDiff={(path, line) => fileTabs.open(path, "diff", line)}
+                  onOpenCheckpointDiff={(path, checkpoint) =>
+                    fileTabs.open(path, "diff", undefined, checkpoint)
+                  }
                   onCrossReview={(prompt) => {
                     if (!activeProject || !reviewerCli) return;
                     const existingReviewer = activeProjectSessions.find(

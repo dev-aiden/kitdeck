@@ -26,7 +26,7 @@
 - **CI (`.github/workflows/desktop.yml`)**: macOS + Windows 동시 타입체크·Rust 테스트·빌드 검증
 
 ## Kitdeck 시절 데이터 (지우지 말 것)
-- 새로 만드는 것은 전부 `reynr` 이름을 쓰고, 예전 이름은 읽기만 한다: `refs/kitdeck/checkpoints/*`(목록·복구), `kitdeck/*` 브랜치(병합·삭제), `~/.kitdeck/daemon.json`(세션이 남은 예전 데몬에 연결), localStorage `kitdeck.*`(`src/lib/migrateStorage.ts`)
+- 새로 만드는 것은 전부 `reynr` 이름을 쓰고, 예전 이름은 읽기만 한다: `refs/kitdeck/checkpoints/*`(목록·복구, 사용자가 누를 때만 삭제), `kitdeck/*` 브랜치(병합·삭제), `~/.kitdeck/daemon.json`(세션이 남은 예전 데몬에 연결), localStorage `kitdeck.*`(`src/lib/migrateStorage.ts`)
 - `QUICK_CHAT_PROJECT_ID`는 저장된 데이터와 실행 중인 데몬에 들어 있어 예전 값을 유지한다
 
 ## 파일 탭과 비교 (`FileTabPane.tsx`, `lib/fileTabs.ts`, `lib/editor.ts`)
@@ -36,6 +36,11 @@
 - 줄바꿈(CRLF)은 원래대로 저장한다. 2MB 초과·UTF-8이 아닌 파일은 읽기 전용
 - 탭은 프로젝트마다 10개까지, 넘으면 오래 안 본 탭부터 닫는다. 누른 파일마다 새 탭을 연다. 저장 안 한 탭·고정 탭은 닫지 않는다. 저장 못 한 내용은 localStorage에 남겨 다시 열 때 되살린다(`.env`·키 파일 제외)
 - 파일 되돌리기(`git_revert_file`)는 마지막 커밋 기준이고 항상 체크포인트를 먼저 만든다. 체크포인트에 담기지 않는 파일(gitignore)은 지우지 않는다
+
+## 체크포인트 (`CheckpointList.tsx`, `CheckpointFilePane.tsx`, `git.rs`)
+- 누르면 "저장 당시 변경"(그때의 마지막 커밋 대비)과 "지금과 비교"를 보여 준다. 좌우 비교 탭은 읽기 전용
+- 지금 상태는 항상 `snapshot_tree`로 만든다(추적 안 된 파일 포함). 임시 인덱스는 실제 인덱스를 복사해서 시작한다 — 빈 인덱스로 시작하면 커밋됐지만 `.gitignore`에 걸리는 파일이 빠져 복구 때 지워진다
+- 삭제는 ref만 지우고 파일은 건드리지 않는다. 10초 동안 되살릴 수 있다
 
 ## 터미널 입력 (`TerminalPane.tsx`, `lib/hangulInput.ts`)
 - macOS WebKit은 한글을 조합 이벤트 없이 `insertText`(ㅎ) → `insertReplacementText`(하, 한)로 보내는데 xterm.js가 교체를 무시한다. macOS에서만 숨은 입력칸을 직접 읽어 완성된 글자부터 보내고, 입력 중인 글자는 커서 위치에 겹쳐 보여 준다. 조합 이벤트가 오는 입력은 xterm.js에 맡긴다

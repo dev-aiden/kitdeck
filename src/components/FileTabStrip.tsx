@@ -50,7 +50,7 @@ export function FileTabStrip({
       {tabs.map((tab) => {
         const on = tab.id === activeId;
         const name = baseName(tab.path);
-        const twin = tabs.some((o) => o !== tab && baseName(o.path) === name);
+        const twin = tabs.some((o) => o.path !== tab.path && baseName(o.path) === name);
         const folder = tab.path.split("/").slice(-2, -1)[0];
         return (
           <div
@@ -66,9 +66,13 @@ export function FileTabStrip({
               aria-pressed={on}
               onClick={() => onActivate(tab.id)}
               className="h-full pl-2.5 pr-1 flex items-center gap-1.5"
-              title={tab.path}
+              title={
+                tab.checkpoint
+                  ? `${tab.path}\n${isKo ? "체크포인트" : "Checkpoint"}: ${tab.checkpoint.label}`
+                  : tab.path
+              }
             >
-              <FileTypeIcon filename={name} />
+              {tab.checkpoint ? <LineIcon name="flag" className="w-3 h-3" /> : <FileTypeIcon filename={name} />}
               <span className="max-w-44 truncate">{name}</span>
               {twin && folder && <span className="text-[11px] text-zinc-500">{folder}</span>}
               {tab.pinned && <LineIcon name="pin" className="w-3 h-3 text-blue-300" />}

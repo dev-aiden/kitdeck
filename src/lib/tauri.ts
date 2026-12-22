@@ -118,9 +118,52 @@ export async function getGitFileBase(projectDir: string, filePath: string): Prom
   return invoke<GitFileBase>("git_file_base", { projectDir, filePath });
 }
 
-/** Put one file back to the last commit. Returns the checkpoint that backs up the state before it. */
-export async function revertGitFile(projectDir: string, filePath: string): Promise<GitCheckpoint> {
-  return invoke<GitCheckpoint>("git_revert_file", { projectDir, filePath });
+/**
+ * Put one file back to the last commit, or to a checkpoint. Returns the checkpoint that backs up
+ * the state before it.
+ */
+export async function revertGitFile(
+  projectDir: string,
+  filePath: string,
+  refName?: string
+): Promise<GitCheckpoint> {
+  return invoke<GitCheckpoint>("git_revert_file", { projectDir, filePath, refName });
+}
+
+/** Files a checkpoint had changed since its commit; with `since`, files that differ from now. */
+export async function getCheckpointChanges(
+  projectDir: string,
+  refName: string,
+  since: boolean
+): Promise<ChangedFile[]> {
+  return invoke<ChangedFile[]>("git_checkpoint_changes", { projectDir, refName, since });
+}
+
+export interface GitCheckpointFile {
+  before: string | null;
+  content: string | null;
+  unsupported: boolean;
+}
+
+export async function getCheckpointFile(
+  projectDir: string,
+  refName: string,
+  filePath: string
+): Promise<GitCheckpointFile> {
+  return invoke<GitCheckpointFile>("git_checkpoint_file", { projectDir, refName, filePath });
+}
+
+/** Returns the commit that `undeleteCheckpoint` needs. */
+export async function deleteCheckpoint(projectDir: string, refName: string): Promise<string> {
+  return invoke<string>("git_delete_checkpoint", { projectDir, refName });
+}
+
+export async function undeleteCheckpoint(
+  projectDir: string,
+  refName: string,
+  commit: string
+): Promise<void> {
+  return invoke("git_undelete_checkpoint", { projectDir, refName, commit });
 }
 
 export async function initGitRepo(projectDir: string): Promise<void> {
