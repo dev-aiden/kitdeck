@@ -134,3 +134,18 @@ export function displaySessionTitle(lang: UiLanguage, title: string): string {
   if (handed) return `${handed[1]} (${lang === "ko" ? "맡긴 일" : "handed over"})`;
   return title;
 }
+
+const AUTO_LABELS: [RegExp, string][] = [
+  [/^작업 체크포인트$/, "Work checkpoint"],
+  [/^복구 전 자동 백업$/, "Automatic backup before restore"],
+  [/^되돌리기 전 자동 백업: (.*)$/s, "Automatic backup before revert: $1"],
+  [/^병합 전 자동 백업 \((.*)\)$/s, "Automatic backup before merge ($1)"],
+  [/^작업 공간 정리 전 자동 백업 \((.*)\)$/s, "Automatic backup before deleting the workspace ($1)"],
+];
+
+/** Labels `git.rs` gives its own checkpoints are saved in Korean. A label the user typed stays. */
+export function displayCheckpointLabel(lang: UiLanguage, label: string): string {
+  if (lang === "ko") return label;
+  const auto = AUTO_LABELS.find(([pattern]) => pattern.test(label));
+  return auto ? label.replace(auto[0], auto[1]) : label;
+}

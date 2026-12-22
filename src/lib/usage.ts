@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./backend";
 import type { UiLanguage } from "./settings";
 import { isTauriRuntime } from "./tauri";
 

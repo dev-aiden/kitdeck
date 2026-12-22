@@ -307,7 +307,7 @@ fn resolve_checkpoint(dir: &Path, ref_name: &str) -> Result<String, String> {
     }
     let out = run_git(dir, &["rev-parse", "--verify", "-q", ref_name])?;
     if !out.status.success() {
-        return Err("체크포인트를 찾을 수 없습니다.".to_string());
+        return Err("reynr:checkpoint-not-found".to_string());
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -430,7 +430,7 @@ fn git_revert_file_sync(
     let dir = Path::new(&project_dir);
     check_rel_path(&file_path)?;
     if !is_git_repo(dir) {
-        return Err("Git 저장소가 아닙니다.".to_string());
+        return Err("reynr:not-a-git-repo".to_string());
     }
     let full = dir.join(&file_path);
     let source = match &ref_name {
@@ -442,15 +442,15 @@ fn git_revert_file_sync(
     if !in_source {
         match &on_disk {
             Some(meta) if meta.is_dir() => {
-                return Err("폴더는 한 번에 되돌릴 수 없습니다.".to_string())
+                return Err("reynr:cannot-revert-folder".to_string())
             }
-            None => return Err("되돌릴 파일을 찾을 수 없습니다.".to_string()),
+            None => return Err("reynr:revert-file-not-found".to_string()),
             _ => {}
         }
         // The backup skips ignored files, so deleting one could not be undone.
         let ignored = run_git(dir, &["check-ignore", "-q", "--", &file_path])?;
         if ignored.status.success() {
-            return Err("Git이 무시하는 파일은 백업할 수 없어 되돌리지 않았습니다.".to_string());
+            return Err("reynr:revert-ignored-file".to_string());
         }
     }
 
@@ -473,7 +473,7 @@ fn git_revert_file_sync(
             dir,
             &["--literal-pathspecs", "rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", &file_path],
         );
-        fs::remove_file(&full).map_err(|e| format!("파일 삭제 실패: {e}"))?;
+        fs::remove_file(&full).map_err(|e| format!("reynr:file-delete-failed: {e}"))?;
     }
     Ok(backup)
 }
@@ -555,7 +555,7 @@ pub(crate) fn commit_tree(
 
 fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, String> {
     if !is_git_repo(dir) {
-        return Err("Git 저장소가 아닙니다.".to_string());
+        return Err("reynr:not-a-git-repo".to_string());
     }
 
     let ts = SystemTime::now()
@@ -883,14 +883,14 @@ pub(crate) fn git_create_worktree_sync(
 ) -> Result<GitWorktreeInfo, String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() || !is_git_repo(dir) {
-        return Err("Git 저장소에서만 독립 작업 공간(Worktree)을 만들 수 있습니다.".to_string());
+        return Err("reynr:worktree-needs-git-repo".to_string());
     }
     // Worktree requires at least one commit (HEAD).
     if !run_git(dir, &["rev-parse", "--verify", "HEAD"])
         .map(|o| o.status.success())
         .unwrap_or(false)
     {
-        return Err("최초 커밋이 있어야 독립 작업 공간을 만들 수 있습니다.".to_string());
+        return Err("reynr:worktree-needs-first-commit".to_string());
     }
 
     let base_slug = sanitize_worktree_slug(task_name.as_deref().unwrap_or(""));
@@ -934,19 +934,19 @@ fn git_merge_worktree_sync(
     project_dir: String,
     worktree_path: String,
     branch_name: String,
-) -> Result<String, String> {
+) -> Result<(), String> {
     let dir = Path::new(&project_dir);
     let wt_dir = Path::new(&worktree_path);
     if !dir.is_dir() || !wt_dir.is_dir() {
-        return Err("작업 공간 폴더를 찾을 수 없습니다.".to_string());
+        return Err("reynr:worktree-not-found".to_string());
     }
     if !is_app_branch(&branch_name) {
-        return Err("Reynr가 만든 브랜치만 병합할 수 있습니다.".to_string());
+        return Err("reynr:merge-foreign-branch".to_string());
     }
 
     // 1. Auto-backup the main repository before merging.
     create_checkpoint_internal(dir, &format!("병합 전 자동 백업 ({branch_name})"))
-        .map_err(|e| format!("백업하지 못해 병합하지 않았습니다: {e}"))?;
+        .map_err(|e| format!("reynr:merge-backup-failed: {e}"))?;
 
     // 2. If the worktree has uncommitted changes, commit them on the worktree branch first.
     let wt_status = run_git(wt_dir, &["status", "--porcelain"])?;
@@ -987,12 +987,12 @@ fn git_merge_worktree_sync(
     if !merge_out.status.success() {
         let _ = run_git(dir, &["merge", "--abort"]);
         return Err(
-            "병합 충돌이 발생해 안전하게 취소했습니다. 메인 폴더 변경사항을 정리한 뒤 다시 시도해 주세요."
+            "reynr:merge-conflict"
                 .to_string(),
         );
     }
 
-    Ok(format!("{branch_name} 병합 완료"))
+    Ok(())
 }
 
 /// Whether the workspace holds anything the project folder does not have yet.
@@ -1017,10 +1017,10 @@ fn git_remove_worktree_sync(
     let dir = Path::new(&project_dir);
     let wt_dir = Path::new(&worktree_path);
     if !dir.is_dir() {
-        return Err("프로젝트 폴더를 찾을 수 없습니다.".to_string());
+        return Err("reynr:project-not-found".to_string());
     }
     if !is_app_branch(&branch_name) {
-        return Err("Reynr가 만든 작업 공간만 지울 수 있습니다.".to_string());
+        return Err("reynr:remove-foreign-worktree".to_string());
     }
     let mut backed_up = false;
     if wt_dir.is_dir() {
@@ -1028,7 +1028,7 @@ fn git_remove_worktree_sync(
         let is_workspace = wt_dir.join(".git").exists();
         if is_workspace && has_unmerged_work(dir, wt_dir) {
             create_checkpoint_internal(wt_dir, &format!("작업 공간 정리 전 자동 백업 ({branch_name})"))
-                .map_err(|e| format!("백업하지 못해 지우지 않았습니다: {e}"))?;
+                .map_err(|e| format!("reynr:remove-backup-failed: {e}"))?;
             backed_up = true;
         }
         // Windows keeps a folder locked until the programs that were running in it are gone.
@@ -1046,7 +1046,7 @@ fn git_remove_worktree_sync(
             }
         }
         if wt_dir.exists() {
-            return Err(format!("다른 프로그램이 사용 중이라 폴더를 지우지 못했습니다: {worktree_path}"));
+            return Err(format!("reynr:worktree-in-use: {worktree_path}"));
         }
     }
     let _ = run_git(dir, &["worktree", "prune"]);
@@ -1073,7 +1073,7 @@ pub async fn git_merge_worktree(
     project_dir: String,
     worktree_path: String,
     branch_name: String,
-) -> Result<String, String> {
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         git_merge_worktree_sync(project_dir, worktree_path, branch_name)
     })
@@ -1169,7 +1169,7 @@ fn commit_reviewed(dir: &Path, message: &str, files: &HashMap<String, String>) -
         paths.iter().filter(|p| now.get(*p) != files.get(*p)).map(String::as_str).collect();
     if !changed.is_empty() {
         return Err(format!(
-            "확인한 뒤에 다시 바뀐 파일이 있어 커밋하지 않았습니다. 다시 확인해 주세요: {}",
+            "reynr:reviewed-files-changed: {}",
             changed.join(", ")
         ));
     }
@@ -1228,11 +1228,11 @@ fn git_commit_and_push_sync(
 ) -> Result<String, String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() || !is_git_repo(dir) {
-        return Err("Git 저장소가 아닙니다.".to_string());
+        return Err("reynr:not-a-git-repo".to_string());
     }
     let trimmed = message.trim();
     if trimmed.is_empty() {
-        return Err("커밋 메시지를 입력해 주세요.".to_string());
+        return Err("reynr:commit-message-empty".to_string());
     }
 
     match files.filter(|f| !f.is_empty()) {
@@ -1256,11 +1256,10 @@ fn git_commit_and_push_sync(
 
     if push {
         push_branch(dir)
-            .map_err(|e| format!("커밋({short_sha})은 완료되었으나 푸시에 실패했습니다: {e}"))?;
-        return Ok(format!("커밋 및 푸시 완료 ({short_sha})"));
+            .map_err(|e| format!("reynr:push-failed-after-commit: {short_sha}: {e}"))?;
     }
 
-    Ok(format!("커밋 완료 ({short_sha})"))
+    Ok(short_sha)
 }
 
 /// `files` maps each reviewed file to what it contained then; without it everything is committed.

@@ -507,7 +507,7 @@ export function GitSafetyPanel({
                       onClick={() => {
                         setGhBusy(true);
                         setErrorMsg(null);
-                        void fetchGhPrComments(projectPath)
+                        void fetchGhPrComments(projectPath, isKo)
                           .then((prompt) => {
                             onSendFeedback(prompt);
                           })

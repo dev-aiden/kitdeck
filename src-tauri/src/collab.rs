@@ -492,7 +492,13 @@ pub fn handle(
                 if me.worktree_path.is_some() {
                     return Err("This task already works in its own workspace. Ask a task in the project folder to start isolated ones.".into());
                 }
-                let made = crate::git::git_create_worktree_sync(me.cwd.clone(), Some(cli.clone()), false)?;
+                let made = crate::git::git_create_worktree_sync(me.cwd.clone(), Some(cli.clone()), false)
+                    // The agent reads this, not the screen that knows the words for the codes.
+                    .map_err(|e| match e.as_str() {
+                        "reynr:worktree-needs-git-repo" => "Isolated workspaces need a Git repository.".to_string(),
+                        "reynr:worktree-needs-first-commit" => "An isolated workspace needs a first commit in the repository.".to_string(),
+                        _ => e,
+                    })?;
                 (made.path.clone(), Some(made.path), Some(made.branch))
             } else {
                 (me.cwd.clone(), me.worktree_path.clone(), me.worktree_branch.clone())

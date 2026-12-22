@@ -166,9 +166,9 @@ pub fn undo(project_dir: &Path, ref_name: &str, skip_conflicts: bool) -> Result<
     if !ref_name.starts_with(TURN_REF_PREFIX) || ref_name.contains("..") {
         return Err("Invalid history reference".to_string());
     }
-    let root = repo_root(project_dir).ok_or("Git 저장소가 아닙니다.")?;
+    let root = repo_root(project_dir).ok_or("reynr:not-a-git-repo")?;
     let end = git(&root, &["rev-parse", "--verify", "-q", ref_name])
-        .map_err(|_| "작업 기록을 찾을 수 없습니다.".to_string())?;
+        .map_err(|_| "reynr:record-not-found".to_string())?;
     let info = read_info(&root, &end);
 
     // The files as they are now: the backup, and one side of the merge.
@@ -180,7 +180,7 @@ pub fn undo(project_dir: &Path, ref_name: &str, skip_conflicts: bool) -> Result<
         started_ms: now_ms(),
         ..TurnInfo::default()
     };
-    begin(&root, &id, &undo_info).map_err(|e| format!("백업하지 못해 되돌리지 않았습니다: {e}"))?;
+    begin(&root, &id, &undo_info).map_err(|e| format!("reynr:undo-backup-failed: {e}"))?;
     let drop_backup = || {
         let _ = git(&root, &["update-ref", "-d", &open_ref(&id)]);
     };
@@ -312,7 +312,7 @@ fn plan_undo(root: &Path, now_ref: &str, end: &str) -> Result<Plan, String> {
     )?;
     if !matches!(out.status.code(), Some(0 | 1)) || out.stdout.is_empty() {
         let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("이 작업만 되돌리려면 Git 2.38 이상이 필요합니다. {}", err.trim()));
+        return Err(format!("reynr:undo-needs-newer-git: {}", err.trim()));
     }
     let mut fields = nul_fields(&out.stdout).into_iter();
     let merged = fields.next().unwrap_or_default();
@@ -332,7 +332,7 @@ fn plan_undo(root: &Path, now_ref: &str, end: &str) -> Result<Plan, String> {
 fn apply(root: &Path, tree: &str, changes: &[(String, String)]) -> Result<(), String> {
     for (_, path) in changes.iter().filter(|(s, _)| s == "D") {
         let full = root.join(path);
-        fs::remove_file(&full).map_err(|e| format!("파일 삭제 실패: {path}: {e}"))?;
+        fs::remove_file(&full).map_err(|e| format!("reynr:file-delete-failed: {path}: {e}"))?;
         // Leave no empty folders behind; stops at the first one that still has something.
         let mut parent = full.parent();
         while let Some(dir) = parent.filter(|d| *d != root && fs::remove_dir(d).is_ok()) {

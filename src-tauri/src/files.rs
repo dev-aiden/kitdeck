@@ -56,7 +56,7 @@ fn is_ignored_dir(name: &str) -> bool {
 fn resolve_safe_path(project_dir: &str, rel_path: Option<&str>) -> Result<(PathBuf, PathBuf), String> {
     let root = Path::new(project_dir);
     if !root.is_dir() {
-        return Err("프로젝트 폴더를 찾을 수 없습니다.".to_string());
+        return Err("reynr:project-not-found".to_string());
     }
     let canonical_root = fs::canonicalize(root).map_err(|e| format!("Invalid root: {e}"))?;
     let rel = rel_path.unwrap_or("").trim().trim_start_matches(['/', '\\']);
@@ -64,9 +64,9 @@ fn resolve_safe_path(project_dir: &str, rel_path: Option<&str>) -> Result<(PathB
         return Ok((canonical_root.clone(), canonical_root));
     }
     let joined = canonical_root.join(rel);
-    let canonical_target = fs::canonicalize(&joined).map_err(|_| "파일 또는 폴더를 찾을 수 없습니다.".to_string())?;
+    let canonical_target = fs::canonicalize(&joined).map_err(|_| "reynr:path-not-found".to_string())?;
     if !canonical_target.starts_with(&canonical_root) {
-        return Err("프로젝트 폴더 바깥의 경로에는 접근할 수 없습니다.".to_string());
+        return Err("reynr:path-outside-project".to_string());
     }
     Ok((canonical_root, canonical_target))
 }
@@ -84,11 +84,11 @@ fn list_project_files_sync(
 ) -> Result<Vec<FileEntry>, String> {
     let (root, target) = resolve_safe_path(&project_dir, rel_path.as_deref())?;
     if !target.is_dir() {
-        return Err("폴더가 아닙니다.".to_string());
+        return Err("reynr:not-a-folder".to_string());
     }
 
     let mut entries = Vec::new();
-    let read_dir = fs::read_dir(&target).map_err(|e| format!("폴더 읽기 실패: {e}"))?;
+    let read_dir = fs::read_dir(&target).map_err(|e| format!("reynr:folder-read-failed: {e}"))?;
     for entry in read_dir.flatten() {
         let Ok(meta) = entry.metadata() else {
             continue;
@@ -119,12 +119,12 @@ fn list_project_files_sync(
 fn read_project_file_sync(project_dir: String, rel_path: String) -> Result<FilePreview, String> {
     let (root, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
     if !target.is_file() {
-        return Err("파일이 아닙니다.".to_string());
+        return Err("reynr:not-a-file".to_string());
     }
-    let bytes = fs::read(&target).map_err(|e| format!("파일 읽기 실패: {e}"))?;
+    let bytes = fs::read(&target).map_err(|e| format!("reynr:file-read-failed: {e}"))?;
     let sample_len = bytes.len().min(4096);
     if bytes[..sample_len].contains(&0) {
-        return Err("바이너리 파일은 미리보기할 수 없습니다.".to_string());
+        return Err("reynr:binary-file".to_string());
     }
 
     let truncated = bytes.len() > MAX_READ_BYTES;
@@ -144,7 +144,7 @@ fn project_file_stamp_sync(project_dir: String, rel_path: String) -> Result<Opti
         return Ok(None);
     }
     let (_, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
-    let meta = fs::metadata(&target).map_err(|e| format!("파일 읽기 실패: {e}"))?;
+    let meta = fs::metadata(&target).map_err(|e| format!("reynr:file-read-failed: {e}"))?;
     let modified = meta
         .modified()
         .ok()
@@ -361,19 +361,19 @@ fn write_project_file_sync(
     expected: String,
 ) -> Result<(), String> {
     if content.len() > MAX_WRITE_BYTES {
-        return Err("파일이 너무 커서 저장할 수 없습니다.".to_string());
+        return Err("reynr:file-too-large-to-save".to_string());
     }
     // 이미 있는 파일만 고친다 (새 파일 만들기·프로젝트 밖 쓰기 방지).
     let (_, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
     if !target.is_file() {
-        return Err("파일이 아닙니다.".to_string());
+        return Err("reynr:not-a-file".to_string());
     }
     // An agent may have edited the file since the editor loaded it; never overwrite that silently.
-    let current = fs::read(&target).map_err(|e| format!("파일 읽기 실패: {e}"))?;
+    let current = fs::read(&target).map_err(|e| format!("reynr:file-read-failed: {e}"))?;
     if current != expected.as_bytes() {
         return Err(WRITE_CONFLICT.to_string());
     }
-    fs::write(&target, content).map_err(|e| format!("파일 저장 실패: {e}"))
+    fs::write(&target, content).map_err(|e| format!("reynr:file-write-failed: {e}"))
 }
 
 /// A picture as a `data:` address, which the page can show without reaching any file itself.
@@ -389,10 +389,10 @@ pub fn image_url(rel_path: &str, bytes: &[u8]) -> Result<String, String> {
         "bmp" => "image/bmp",
         "ico" => "image/x-icon",
         "svg" => "image/svg+xml",
-        _ => return Err("그림 파일이 아닙니다.".into()),
+        _ => return Err("reynr:not-an-image".into()),
     };
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err("20MB가 넘는 그림은 보여 주지 않습니다.".into());
+        return Err("reynr:image-too-large".into());
     }
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
@@ -403,9 +403,9 @@ pub async fn read_project_image(project_dir: String, rel_path: String) -> Result
         let (_, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
         // Checked before reading, so that a huge file is never loaded.
         if fs::metadata(&target).is_ok_and(|m| m.len() > MAX_IMAGE_BYTES as u64) {
-            return Err("20MB가 넘는 그림은 보여 주지 않습니다.".to_string());
+            return Err("reynr:image-too-large".to_string());
         }
-        image_url(&rel_path, &fs::read(&target).map_err(|e| format!("파일 읽기 실패: {e}"))?)
+        image_url(&rel_path, &fs::read(&target).map_err(|e| format!("reynr:file-read-failed: {e}"))?)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?

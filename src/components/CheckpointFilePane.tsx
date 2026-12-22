@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
 import { editorExtensions, loadLanguage } from "../lib/editor";
 import { toEditorText, type CheckpointCompare, type FileTab } from "../lib/fileTabs";
+import { displayCheckpointLabel } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { getCheckpointFile, getProjectFileStamp, readProjectFile } from "../lib/tauri";
 
@@ -126,9 +127,9 @@ export default function CheckpointFilePane({
       inert={!visible}
     >
       <div className="h-10 shrink-0 pl-3.5 pr-2 bg-zinc-900 flex items-center justify-between gap-2 text-xs">
-        <span className="min-w-0 truncate" title={`${path}\n${checkpoint.label}`}>
+        <span className="min-w-0 truncate" title={`${path}\n${displayCheckpointLabel(lang, checkpoint.label)}`}>
           <span className="font-mono text-[11px] text-zinc-400">{path}</span>
-          <span className="ml-2 text-[11px] text-zinc-500">{checkpoint.label}</span>
+          <span className="ml-2 text-[11px] text-zinc-500">{displayCheckpointLabel(lang, checkpoint.label)}</span>
         </span>
         <div className="flex items-center gap-1 shrink-0">
           <button

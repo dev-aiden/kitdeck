@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { FileTypeIcon, LineIcon } from "./Icons";
 import type { FileTab } from "../lib/fileTabs";
+import { displayCheckpointLabel } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 
 export interface FileTabStripProps {
@@ -71,7 +72,7 @@ export function FileTabStrip({
               className="h-full pl-2.5 pr-1 flex items-center gap-1.5"
               title={
                 tab.checkpoint
-                  ? `${tab.path}\n${isKo ? "체크포인트" : "Checkpoint"}: ${tab.checkpoint.label}`
+                  ? `${tab.path}\n${isKo ? "체크포인트" : "Checkpoint"}: ${displayCheckpointLabel(lang, tab.checkpoint.label)}`
                   : tab.path
               }
             >
