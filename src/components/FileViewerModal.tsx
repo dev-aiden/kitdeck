@@ -204,7 +204,7 @@ export function FileViewerModal({
       onClick={requestClose}
     >
       <div
-        className="kitdeck-chrome w-full max-w-4xl h-[82vh] rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl flex flex-col overflow-hidden"
+        className="reynr-chrome w-full max-w-4xl h-[82vh] rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-2.5 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between gap-2 shrink-0">

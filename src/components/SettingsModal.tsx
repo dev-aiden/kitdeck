@@ -56,13 +56,13 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="kitdeck-chrome w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
+        className="reynr-chrome w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold">{isKo ? "설정" : "Settings"}</h2>
-            <p className="text-xs text-zinc-400 font-mono">Kitdeck v{CURRENT_VERSION}</p>
+            <p className="text-xs text-zinc-400 font-mono">Reynr v{CURRENT_VERSION}</p>
           </div>
           <button
             type="button"

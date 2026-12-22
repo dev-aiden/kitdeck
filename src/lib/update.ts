@@ -3,7 +3,7 @@ export interface UpdateInfo {
   url: string;
 }
 
-export const CURRENT_VERSION = "0.5.8";
+export const CURRENT_VERSION = "0.6.0";
 
 function parseSemver(tag: string): [number, number, number] | null {
   const clean = tag.replace(/^v/i, "").split("-")[0];
@@ -29,7 +29,7 @@ export function isNewerVersion(latestTag: string, currentVersion = CURRENT_VERSI
  */
 export async function checkForReleaseUpdate(): Promise<UpdateInfo | null> {
   try {
-    const res = await fetch("https://api.github.com/repos/dev-aiden/kitdeck/releases/latest", {
+    const res = await fetch("https://api.github.com/repos/dev-aiden/reynr/releases/latest", {
       headers: { Accept: "application/vnd.github+json" },
     });
     if (!res.ok) return null;

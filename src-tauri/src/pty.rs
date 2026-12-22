@@ -114,7 +114,7 @@ mod tests {
 
         let cmd = {
             let mut c = CommandBuilder::new("/bin/sh");
-            c.args(["-c", "printf 'kitdeck-한글-ok\\n'"]);
+            c.args(["-c", "printf 'reynr-한글-ok\\n'"]);
             c
         };
 
@@ -141,7 +141,7 @@ mod tests {
         drop(master);
         let output = read_handle.join().expect("reader thread");
         assert!(status.success());
-        assert!(output.contains("kitdeck-"));
+        assert!(output.contains("reynr-"));
         assert!(output.contains("-ok"));
     }
 }

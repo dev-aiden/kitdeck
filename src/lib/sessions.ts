@@ -1,5 +1,6 @@
 import type { AgentStatus } from "./tauri";
 
+// Stored in saved data and in running daemons, so it keeps the former app name.
 export const QUICK_CHAT_PROJECT_ID = "__kitdeck_quick_chat__";
 
 export interface TerminalSession {

@@ -124,7 +124,7 @@ export async function createGitCheckpoint(
   if (!isTauriRuntime()) {
     return {
       id: `cp-${Date.now()}`,
-      ref_name: `refs/kitdeck/checkpoints/cp-${Date.now()}`,
+      ref_name: `refs/reynr/checkpoints/cp-${Date.now()}`,
       label: label || "작업 체크포인트",
       created_at: Math.floor(Date.now() / 1000),
       commit: "preview",
@@ -145,7 +145,7 @@ export async function restoreGitCheckpoint(
   if (!isTauriRuntime()) {
     return {
       id: `cp-bak-${Date.now()}`,
-      ref_name: `refs/kitdeck/checkpoints/cp-bak-${Date.now()}`,
+      ref_name: `refs/reynr/checkpoints/cp-bak-${Date.now()}`,
       label: "복구 전 자동 백업",
       created_at: Math.floor(Date.now() / 1000),
       commit: "preview",
@@ -169,8 +169,8 @@ export async function createGitWorktree(
   if (!isTauriRuntime()) {
     const slug = (taskName || "task").replace(/\s+/g, "-").toLowerCase();
     return {
-      path: `${projectDir}/.kitdeck-worktrees/${slug}`,
-      branch: `kitdeck/${slug}`,
+      path: `${projectDir}/.reynr-worktrees/${slug}`,
+      branch: `reynr/${slug}`,
       name: slug,
       copied_env_files: copyEnv ? [".env.local"] : [],
     };

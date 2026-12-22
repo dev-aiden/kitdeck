@@ -160,7 +160,7 @@ export function ProjectSidebar({
   return (
     <aside
       style={{ width }}
-      className="kitdeck-chrome text-zinc-100 shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col justify-between min-h-0"
+      className="reynr-chrome text-zinc-100 shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col justify-between min-h-0"
     >
       <div className="p-3 space-y-3 overflow-y-auto flex-1 min-h-0">
         {/* Global Attention Banner across all projects */}

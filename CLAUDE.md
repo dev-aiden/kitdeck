@@ -1,4 +1,6 @@
-# Kitdeck
+# Reynr
+
+> 2026-12 이전 이름은 Kitdeck. 같은 이름의 다른 앱이 있어 바꿨다.
 
 ## 한 줄 정의
 복잡한 터미널 명령어나 IDE 없이, 내 컴퓨터의 AI 코딩 CLI(Claude Code, Codex CLI 등)를 여러 프로젝트에서 동시에 띄우고 상태를 한눈에 보며 안전하게 개발하는 가벼운 데스크톱 워크스페이스 (macOS · Windows, Tauri v2, MIT).
@@ -8,7 +10,7 @@
 2. **로그인·토큰·인증 파일에 손대지 않는다.**
 3. **터미널의 투명성은 유지하되, 진입장벽만 UI로 낮춘다.** 실제 프로세스는 `portable-pty` + `xterm.js`로 투명하게 보여 주고, 시작·상태 확인·변경 파일/Diff·Git 체크포인트는 직관적인 버튼으로 보조한다.
 4. **로컬 전용.** 자체 서버·계정·텔레메트리를 만들지 않는다.
-5. **Kitroom과의 역할 분리.** 상세 설정·권한·팀 표준 관리는 `dev-aiden/kitroom`이 맡고, Kitdeck은 실행과 개발 흐름에 집중한다.
+5. **Kitroom과의 역할 분리.** 상세 설정·권한·팀 표준 관리는 `dev-aiden/kitroom`이 맡고, Reynr는 실행과 개발 흐름에 집중한다.
 
 ## 스택과 폴더 구조
 - **프론트엔드 (`src/`)**: React 19 + TypeScript + Tailwind CSS v4 + `@xterm/xterm`
@@ -16,9 +18,15 @@
   - `cli.rs`: 설치된 AI CLI 탐지 (`claude`, `codex`)
   - `pty.rs`: `portable-pty` 기반 세션 생성·입출력·리사이즈·종료
   - `osc.rs`: `OSC 7501` 에이전트 상태 시퀀스 파서 (`working / blocked / done / idle`)
+  - `migrate.rs`: Kitdeck 시절 웹뷰 저장소(설정·프로젝트 목록)를 처음 한 번 복사. 예전 폴더는 읽기만 한다
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **기획 문서 (`docs/ko/spec.md`)**: 제품 기획서 및 로드맵
+- **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
 - **CI (`.github/workflows/desktop.yml`)**: macOS + Windows 동시 타입체크·Rust 테스트·빌드 검증
+
+## Kitdeck 시절 데이터 (지우지 말 것)
+- 새로 만드는 것은 전부 `reynr` 이름을 쓰고, 예전 이름은 읽기만 한다: `refs/kitdeck/checkpoints/*`(목록·복구), `kitdeck/*` 브랜치(병합·삭제), `~/.kitdeck/daemon.json`(세션이 남은 예전 데몬에 연결), localStorage `kitdeck.*`(`src/lib/migrateStorage.ts`)
+- `QUICK_CHAT_PROJECT_ID`는 저장된 데이터와 실행 중인 데몬에 들어 있어 예전 값을 유지한다
 
 ## 하지 않을 것 (Non-Goals)
 - 자체 코드 에디터(LSP, 자동완성 등) 개발

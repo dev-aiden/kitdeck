@@ -52,7 +52,7 @@ export interface AppSettings {
   checkUpdates: boolean;
 }
 
-const SETTINGS_KEY = "kitdeck.settings.v1";
+const SETTINGS_KEY = "reynr.settings.v1";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",

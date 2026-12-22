@@ -1,3 +1,4 @@
+import logoUrl from "./assets/reynr-logo.png";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
 import { SessionKindIcon } from "./components/Icons";
@@ -66,9 +67,9 @@ interface InAppToast {
   kind: "blocked" | "done";
 }
 
-const NOTIFY_STORAGE_KEY = "kitdeck.notifications.v1";
-const LEFT_WIDTH_KEY = "kitdeck.panel.leftWidth.v1";
-const RIGHT_WIDTH_KEY = "kitdeck.panel.rightWidth.v1";
+const NOTIFY_STORAGE_KEY = "reynr.notifications.v1";
+const LEFT_WIDTH_KEY = "reynr.panel.leftWidth.v1";
+const RIGHT_WIDTH_KEY = "reynr.panel.rightWidth.v1";
 const DEFAULT_LEFT_WIDTH = 256;
 const DEFAULT_RIGHT_WIDTH = 360;
 const MIN_LEFT_WIDTH = 190;
@@ -622,7 +623,7 @@ export default function App() {
         const isBackgroundSession = !visibleIdsRef.current.has(sessionId);
         const isWindowUnfocused = typeof document !== "undefined" && !document.hasFocus();
         const projName =
-          projectsRef.current.find((p) => p.id === target.projectId)?.name ?? "Kitdeck";
+          projectsRef.current.find((p) => p.id === target.projectId)?.name ?? "Reynr";
 
         const title =
           update.status === "blocked"
@@ -1023,12 +1024,10 @@ export default function App() {
       }`}
     >
       {/* Top Bar */}
-      <header className="kitdeck-chrome h-11 shrink-0 border-b border-zinc-800 bg-zinc-900/80 px-3 flex items-center justify-between gap-2 text-zinc-100">
+      <header className="reynr-chrome h-11 shrink-0 border-b border-zinc-800 bg-zinc-900/80 px-3 flex items-center justify-between gap-2 text-zinc-100">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-6 h-6 rounded-md bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
-            K
-          </div>
-          <span className="text-sm font-semibold tracking-tight shrink-0">Kitdeck</span>
+          <img src={logoUrl} alt="" className="reynr-logo w-7 h-7 shrink-0" />
+          <span className="text-sm font-semibold tracking-tight shrink-0">Reynr</span>
           {updateInfo && (
             <button
               type="button"
@@ -1322,13 +1321,14 @@ export default function App() {
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <main className="flex-1 flex min-w-0 min-h-0 relative">
           {!activeWorkspaceId ? (
-            <div className="kitdeck-chrome flex-1 flex items-center justify-center p-6 bg-zinc-950 text-zinc-100">
+            <div className="reynr-chrome flex-1 flex items-center justify-center p-6 bg-zinc-950 text-zinc-100">
               <div className="max-w-md w-full space-y-5">
                 <div className="text-center space-y-2">
+                  <img src={logoUrl} alt="" className="reynr-logo w-20 h-20 mx-auto" />
                   <h1 className="text-base font-semibold text-zinc-100">
                     {settings.language === "ko"
-                      ? "Kitdeck에 오신 것을 환영합니다"
-                      : "Welcome to Kitdeck"}
+                      ? "Reynr에 오신 것을 환영합니다"
+                      : "Welcome to Reynr"}
                   </h1>
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     {settings.language === "ko"
@@ -1405,7 +1405,7 @@ export default function App() {
               </div>
             </div>
           ) : activeProjectSessions.length === 0 ? (
-            <div className="kitdeck-chrome flex-1 flex items-center justify-center p-6 text-center bg-zinc-950 text-zinc-100">
+            <div className="reynr-chrome flex-1 flex items-center justify-center p-6 text-center bg-zinc-950 text-zinc-100">
               <div className="max-w-sm space-y-3">
                 <h2 className="text-sm font-semibold text-zinc-100">
                   {isQuickChat ? `💬 ${t(settings.language, "quickChat")}` : activeProject?.name}
@@ -1474,7 +1474,7 @@ export default function App() {
                   isSecondary ? "order-2 border-l border-zinc-800" : "order-1"
                 }`}
               >
-                <div className="kitdeck-chrome text-zinc-100 h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
+                <div className="reynr-chrome text-zinc-100 h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
                     <SessionKindIcon
@@ -1650,7 +1650,7 @@ export default function App() {
 
           {/* Helpful right split placeholder when split is enabled with only 1 session */}
           {splitOpen && activeProject && activeProjectSessions.length === 1 && (
-            <div className="kitdeck-chrome order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-zinc-800 bg-zinc-950 text-zinc-100">
+            <div className="reynr-chrome order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-zinc-800 bg-zinc-950 text-zinc-100">
               <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
                 <span className="text-zinc-400">{t(settings.language, "secondaryPane")}</span>
                 <button
@@ -1784,18 +1784,18 @@ export default function App() {
                     : "bg-transparent hover:bg-blue-500/60"
                 }`}
               />
-              {/* 밝은 테마는 kitdeck-chrome 의 색 반전 필터로 만든다. 미리보기 탭에서는 웹 페이지(iframe)까지
+              {/* 밝은 테마는 reynr-chrome 의 색 반전 필터로 만든다. 미리보기 탭에서는 웹 페이지(iframe)까지
                   반전되어 흰 페이지가 검게 보이므로, 패널 전체 대신 탭 줄과 주소창에만 필터를 건다. */}
               <aside
                 style={{ width: rightWidth }}
                 className={`${
-                  rightTab === "preview" ? "kitdeck-preview-host" : "kitdeck-chrome"
+                  rightTab === "preview" ? "reynr-preview-host" : "reynr-chrome"
                 } text-zinc-100 shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0`}
               >
                 {/* Top Mode Switcher: Explorer -> Changes -> Preview */}
                 <div
                   className={`${
-                    rightTab === "preview" ? "kitdeck-chrome" : ""
+                    rightTab === "preview" ? "reynr-chrome" : ""
                   } h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-1 text-xs`}
                 >
                   <div className="flex items-center gap-1 min-w-0">
@@ -2040,7 +2040,7 @@ export default function App() {
                 }));
                 dismissToast(toast.id);
               }}
-              className={`kitdeck-chrome pointer-events-auto cursor-pointer p-3 rounded-lg bg-zinc-900 border shadow-xl flex items-start justify-between gap-2 transition hover:border-blue-500 ${
+              className={`reynr-chrome pointer-events-auto cursor-pointer p-3 rounded-lg bg-zinc-900 border shadow-xl flex items-start justify-between gap-2 transition hover:border-blue-500 ${
                 toast.kind === "blocked" ? "border-amber-500/70" : "border-emerald-500/70"
               }`}
             >

@@ -5,7 +5,7 @@ export interface QuickPrompt {
   custom?: boolean;
 }
 
-const STORAGE_KEY = "kitdeck.quickPrompts.v1";
+const STORAGE_KEY = "reynr.quickPrompts.v1";
 
 export const DEFAULT_QUICK_PROMPTS: QuickPrompt[] = [
   {

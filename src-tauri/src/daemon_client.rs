@@ -1,4 +1,5 @@
-use crate::daemon::{read_endpoint, DaemonEndpoint, DaemonRequest, DaemonResponse, SessionMeta};
+use crate::daemon::{
+    read_endpoint, read_legacy_endpoint, DaemonEndpoint, DaemonRequest, DaemonResponse, SessionMeta};
 use crate::pty::{PtyExitEvent, PtyOutputEvent, PtyStatusEvent, PtyUrlEvent};
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Write};
@@ -64,20 +65,25 @@ fn spawn_detached_daemon() -> Result<(), String> {
     }
 
     cmd.spawn()
-        .map_err(|e| format!("Failed to spawn kitdeck --daemon: {e}"))?;
+        .map_err(|e| format!("Failed to spawn reynr --daemon: {e}"))?;
     Ok(())
 }
 
 fn establish_connection(app: AppHandle) -> Result<ActiveConn, String> {
     let current_ver = env!("CARGO_PKG_VERSION");
 
-    // 1. Try existing daemon endpoint first.
-    if let Some(ep) = read_endpoint() {
+    // 1. Try existing daemon endpoints first. A daemon left by Kitdeck (the former app name) is
+    // never "current": it is kept while it has sessions and replaced once idle.
+    let existing = [(read_endpoint(), false), (read_legacy_endpoint(), true)];
+    for (ep, is_legacy) in existing
+        .into_iter()
+        .filter_map(|(ep, is_legacy)| ep.map(|ep| (ep, is_legacy)))
+    {
         if let Some((mut writer, mut reader)) = try_connect(&ep) {
-            if ep.version.as_deref() == Some(current_ver) {
+            if !is_legacy && ep.version.as_deref() == Some(current_ver) {
                 return Ok(start_reader_loop(app, writer, reader));
             }
-            // Older daemon detected (e.g. after upgrading Kitdeck).
+            // Older daemon detected (e.g. after upgrading Reynr).
             // Only replace it automatically if it has 0 active sessions so running work is never lost.
             let list_req = serde_json::to_string(&DaemonRequest::ListSessions).unwrap_or_default();
             let is_idle = writer

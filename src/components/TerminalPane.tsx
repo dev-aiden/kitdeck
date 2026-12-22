@@ -342,7 +342,7 @@ export function TerminalPane({
     const start = async () => {
       syncResize();
       if (!isTauriRuntime()) {
-        term.writeln(`\x1b[90m[${tr(langRef.current, "Kitdeck 브라우저 미리보기 모드", "Kitdeck browser preview mode")}]\x1b[0m`);
+        term.writeln(`\x1b[90m[${tr(langRef.current, "Reynr 브라우저 미리보기 모드", "Reynr browser preview mode")}]\x1b[0m`);
         term.writeln(
           tr(
             langRef.current,
@@ -456,7 +456,7 @@ export function TerminalPane({
       unlistenUrl?.();
       unlistenExit?.();
       // Do NOT killSession here: sessions live in the local background daemon
-      // so closing/restarting Kitdeck preserves running agents and dev servers.
+      // so closing/restarting Reynr preserves running agents and dev servers.
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
@@ -530,7 +530,7 @@ export function TerminalPane({
       }`}
     >
       {searchOpen && (
-        <div className="kitdeck-chrome absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
+        <div className="reynr-chrome absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
           <input
             ref={searchInputRef}
             type="text"
@@ -590,7 +590,7 @@ export function TerminalPane({
       </div>
 
       {exitedCode !== undefined && (
-        <div className="kitdeck-chrome shrink-0 px-3 py-1.5 border-t border-zinc-800 bg-zinc-900 text-xs text-zinc-400 flex items-center justify-between">
+        <div className="reynr-chrome shrink-0 px-3 py-1.5 border-t border-zinc-800 bg-zinc-900 text-xs text-zinc-400 flex items-center justify-between">
           <span>
             {tr(lang, "세션이 종료되었습니다", "Session ended")}
             {exitedCode !== null ? tr(lang, ` (코드 ${exitedCode})`, ` (code ${exitedCode})`) : ""}.

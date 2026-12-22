@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Kitdeck",
-  "version": "0.5.8",
-  "identifier": "dev.aiden.kitdeck",
+  "productName": "Reynr",
+  "version": "0.6.0",
+  "identifier": "dev.aiden.reynr",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Kitdeck",
+        "title": "Reynr",
         "width": 1280,
         "height": 820,
         "minWidth": 900,
