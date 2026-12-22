@@ -18,7 +18,7 @@ export interface StatusUpdate {
 }
 
 export interface DetectedCli {
-  id: "claude" | "codex";
+  id: "claude" | "codex" | "copilot";
   name: string;
   command: string;
   installed: boolean;
@@ -44,6 +44,37 @@ export interface GitCheckpoint {
   label: string;
   created_at: number;
   commit: string;
+  /** Set when the entry was recorded automatically around an agent's work. */
+  turn?: TurnInfo | null;
+}
+
+export interface TurnInfo {
+  kind: "turn" | "undo";
+  title: string;
+  command: string | null;
+  started_ms: number;
+  ended_ms: number;
+  files: number;
+  names: string[];
+  /** Tasks that worked in the same folder at the same time. */
+  together: string[];
+  interrupted: boolean;
+}
+
+export interface UndoTurnResult {
+  /** Files changed again since. Nothing is touched when there are any, unless they are skipped. */
+  conflicts: string[];
+  undone: number;
+  ref_name: string | null;
+}
+
+/** Take back only what one recorded task changed; later work stays. */
+export async function undoGitTurn(
+  projectDir: string,
+  refName: string,
+  skipConflicts: boolean
+): Promise<UndoTurnResult> {
+  return invoke<UndoTurnResult>("git_undo_turn", { projectDir, refName, skipConflicts });
 }
 
 export interface PtyOutputPayload {
@@ -93,6 +124,7 @@ export async function detectClis(): Promise<DetectedCli[]> {
     return [
       { id: "claude", name: "Claude Code", command: "claude", installed: true, path: "/usr/local/bin/claude" },
       { id: "codex", name: "Codex CLI", command: "codex", installed: true, path: "/usr/local/bin/codex" },
+      { id: "copilot", name: "Copilot CLI", command: "copilot", installed: false, path: null },
     ];
   }
   return invoke<DetectedCli[]>("detect_clis");
@@ -406,6 +438,17 @@ export async function onPtyStatus(handler: (payload: PtyStatusPayload) => void):
 export async function onPtyExit(handler: (payload: PtyExitPayload) => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<PtyExitPayload>("pty-exit", (e) => handler(e.payload));
+}
+
+/** An agent started another agent. */
+export async function onSessionSpawned(handler: (meta: SessionMeta) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<SessionMeta>("session-spawned", (e) => handler(e.payload));
+}
+
+export async function onHistorySaved(handler: (sessionId: string) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("history-saved", (e) => handler(e.payload));
 }
 
 /** macOS 앱 메뉴의 "탭 닫기"(⌘W)를 눌렀을 때, 포커스된 창에만 온다. */

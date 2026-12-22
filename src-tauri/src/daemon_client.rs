@@ -1,3 +1,4 @@
+use crate::collab::CollabAction;
 use crate::daemon::{
     read_endpoint, read_legacy_endpoint, DaemonEndpoint, DaemonRequest, DaemonResponse, SessionMeta};
 use crate::pty::{PtyExitEvent, PtyOutputEvent, PtyStatusEvent, PtyUrlEvent};
@@ -27,7 +28,7 @@ pub struct DaemonClient {
     conn: Arc<Mutex<Option<ActiveConn>>>,
 }
 
-fn try_connect(ep: &DaemonEndpoint) -> Option<(TcpStream, BufReader<TcpStream>)> {
+pub(crate) fn try_connect(ep: &DaemonEndpoint) -> Option<(TcpStream, BufReader<TcpStream>)> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], ep.port));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
     let auth = serde_json::to_string(&DaemonRequest::Auth {
@@ -159,6 +160,12 @@ fn start_reader_loop(
                         }
                         DaemonResponse::Exit { session_id, code } => {
                             let _ = app.emit("pty-exit", PtyExitEvent { session_id, code });
+                        }
+                        DaemonResponse::Spawned { meta } => {
+                            let _ = app.emit("session-spawned", meta);
+                        }
+                        DaemonResponse::HistorySaved { session_id } => {
+                            let _ = app.emit("history-saved", session_id);
                         }
                         other => {
                             let _ = reply_tx.send(other);
@@ -407,6 +414,47 @@ pub async fn shutdown_daemon(
         let _ = c.send_and_recv(&app, &DaemonRequest::Shutdown, true);
         c.reset();
         Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn set_collab(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    project_ids: Vec<String>,
+    korean: bool,
+) -> Result<(), String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        match c.send_and_recv(&app, &DaemonRequest::SetCollab { project_ids, korean }, true)? {
+            Some(DaemonResponse::Error { error }) => Err(error),
+            _ => Ok(()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// Hand work from one task to another agent, on behalf of the user.
+#[tauri::command]
+pub async fn collab_request(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    from: String,
+    action: CollabAction,
+) -> Result<String, String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        let request = DaemonRequest::Collab { from, action, by_user: true };
+        match c.send_and_recv(&app, &request, true)? {
+            Some(DaemonResponse::Collab { text }) => Ok(text),
+            Some(DaemonResponse::Error { error }) => Err(error),
+            _ => Err("Unexpected daemon response".to_string()),
+        }
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?

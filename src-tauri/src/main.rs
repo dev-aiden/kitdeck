@@ -2,6 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "task") {
+        std::process::exit(reynr_lib::run_task_command(&args[1..]));
+    }
     if std::env::args().any(|arg| arg == "--daemon") {
         reynr_lib::run_daemon();
         return;

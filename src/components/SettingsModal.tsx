@@ -1,3 +1,4 @@
+import { AGENT_CLIS } from "../lib/clis";
 import { useEffect } from "react";
 import { LineIcon } from "./Icons";
 import {
@@ -22,10 +23,7 @@ export interface SettingsModalProps {
   onClose: () => void;
 }
 
-const CLI_DOCS: Record<string, string> = {
-  claude: "https://docs.anthropic.com/en/docs/claude-code/overview",
-  codex: "https://github.com/openai/codex",
-};
+const CLI_DOCS: Record<string, string> = Object.fromEntries(AGENT_CLIS.map((c) => [c.id, c.docs]));
 
 export function SettingsModal({
   open,

@@ -5,7 +5,7 @@
 모든 AI 코딩 도구가 함께 읽는 지침이다. `CLAUDE.md`는 이 파일을 불러오기만 하므로 규칙은 여기에만 쓴다.
 
 ## 한 줄 정의
-AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 안 들면 되돌리는 데스크톱 작업대. 이미 구독 중인 AI 코딩 CLI(Claude Code, Codex CLI)를 진짜 터미널 그대로 실행한다 (macOS · Windows, Tauri v2, MIT).
+AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 안 들면 되돌리는 데스크톱 작업대. 이미 구독 중인 AI 코딩 CLI(Claude Code, Codex CLI, Copilot CLI)를 진짜 터미널 그대로 실행한다 (macOS · Windows, Tauri v2, MIT).
 
 ## 먼저 읽을 문서
 | 하려는 일 | 문서 |
@@ -25,17 +25,19 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 5. **사용자의 작업을 잃지 않는다.** 되돌리기·복구·병합은 먼저 체크포인트를 만들고, 만들지 못하면 실행하지 않는다. 에이전트의 수정을 말없이 덮어쓰지 않는다.
 6. **Kitroom과의 역할 분리.** 설정·권한·팀 표준 관리는 `dev-aiden/kitroom`, 실행과 확인은 Reynr.
 
-하지 않을 것: 자체 채팅 화면·에이전트, API 키 입력, LSP·자동완성, 플러그인·JS Mod, 원격 SSH·모바일 앱·클라우드 동기화 (이유는 `docs/ko/product.md`)
+하지 않을 것: 자체 채팅 화면·에이전트, API 키 입력, LSP·자동완성, 플러그인·JS Mod, 자체 원격 접속·모바일 앱·클라우드 동기화 (이유는 `docs/ko/product.md`)
 
 ## 스택과 폴더 구조
 - **프론트엔드 (`src/`)**: React 19 + TypeScript + Tailwind CSS v4 + `@xterm/xterm`
 - **백엔드 (`src-tauri/src/`)**: Rust (Tauri v2)
-  - `cli.rs`: 설치된 AI CLI 탐지 (`claude`, `codex`)
+  - `cli.rs`: 설치된 AI CLI 탐지 (`claude`, `codex`, `copilot`). 화면에 쓰는 이름·설치 명령은 `src/lib/clis.ts`
   - `pty.rs`: `portable-pty` 기반 세션 생성·입출력·리사이즈·종료
-  - `osc.rs`: `OSC 7501` 에이전트 상태 시퀀스 파서 (`working / blocked / done / idle`). Claude Code는 `7501;?` 질문에 답해야 상태를 보내므로 데몬이 답한다
+  - `osc.rs`: `OSC 7501` 에이전트 상태 시퀀스 파서 (`working / blocked / done / idle`). 세 CLI 모두 직접 보낸다(Claude Code 2.1.355, Codex 0.179, Copilot 1.0.129로 확인). Claude Code는 `7501;?` 질문에 답해야 보내므로 데몬이 답한다. 화면 글자로 추측하는 것은 예전 CLI 버전용
   - `daemon.rs`: 세션을 가진 백그라운드 데몬. 세션 목록만 `~/.reynr/sessions.json`에 저장해 재부팅 후 이어하기에 쓴다(터미널 출력은 저장하지 않음)
   - `migrate.rs`: Kitdeck 시절 웹뷰 저장소(설정·프로젝트 목록)를 처음 한 번 복사. 예전 폴더는 읽기만 한다
   - `replies.rs`: CLI가 이 컴퓨터에 남긴 대화 기록에서 답변만 읽는다(아래 "답변 보기")
+  - `history.rs`: 작업 기록(아래)
+  - `collab.rs`: 작업끼리 맡기기와 `reynr task` 명령(아래)
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
 - **CI (`.github/workflows/desktop.yml`)**: macOS + Windows 동시 타입체크·Rust 테스트·빌드 검증
@@ -57,6 +59,22 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 지금 상태는 항상 `snapshot_tree`로 만든다(추적 안 된 파일 포함). 임시 인덱스는 실제 인덱스를 복사해서 시작한다 — 빈 인덱스로 시작하면 커밋됐지만 `.gitignore`에 걸리는 파일이 빠져 복구 때 지워진다
 - 삭제는 ref만 지우고 파일은 건드리지 않는다. 10초 동안 되살릴 수 있다
 
+## 작업 기록 (`history.rs`, `HistoryPanel.tsx`)
+- 데몬이 OSC 상태로 턴의 시작(`working`)과 끝(`done`·`idle`·`error`)을 잡아 기록한다. `blocked`는 턴이 이어지는 것으로 본다. 세션마다 스레드 하나라 입력을 막지 않는다. 화면 글자로 추측한 상태로는 기록하지 않는다
+- 기록 하나 = `refs/reynr/turns/*` 커밋 하나(부모 = 시작 상태, 트리 = 끝 상태, 본문 = `TurnInfo` JSON). 끝나지 않은 것은 `refs/reynr/open/*`에 있고 데몬이 다시 뜰 때 "중단됨"으로 마감한다
+- 되돌리기는 끝 트리를 공통 조상으로 한 `git merge-tree --write-tree`(Git 2.38 이상). 겹친 파일이 있으면 아무것도 바꾸지 않고 묻는다. 되돌리기도 기록이라 그것을 되돌리면 "되돌리기 취소"가 된다
+- 지시 내용은 저장하지 않는다. 제목은 바뀐 파일 이름. 자동 기록만 200개·30일로 정리하고 체크포인트는 지우지 않는다
+- 체크포인트를 저장하면 `기록` 탭을 열고 그 항목을 펼친다. 저장만 하고 어디 있는지 알려 주지 않는 화면을 만들지 않는다
+
+## 작업끼리 맡기기 (`collab.rs`, `HandOffDialog.tsx`)
+- 받는 에이전트의 터미널에 사용자가 하듯 입력한다. CLI의 승인 질문과 샌드박스가 그대로 적용된다. 셸에는 절대 입력하지 않는다
+- 입력해도 되는 때만 보낸다: OSC 상태가 `done`·`idle`, 사용자가 쓰던 글이 없음, 폴더 신뢰 질문이 아님. 확인 질문 중에 Enter를 보내면 승인이 되어 버리므로 이 조건을 느슨하게 하지 않는다
+- 답변은 CLI가 남긴 대화 기록(`replies.rs`)에서 읽어 맡긴 작업에 전달한다
+- 에이전트가 스스로 맡기는 것(`~/.reynr/bin/reynr task`)은 프로젝트마다 사용자가 켜야 하고, 사용자 입력 없이 20번까지만 된다. 새 작업의 지시는 셸 명령줄이 아니라 `REYNR_PROMPT` 환경 변수로 넘긴다
+
+## 다른 기기에서 이어 하기 (`RemoteDialog.tsx`)
+- 공식 CLI의 원격 기능(Claude `/remote-control`, Copilot `/remote`)을 켜 줄 뿐이다. Reynr는 서버를 두거나 포트를 열지 않는다. 대화가 각 회사 서버를 거친다는 것을 켜기 전에 알린다. Codex는 실행 중인 터미널에서 켤 방법이 없어 버튼을 두지 않는다
+
 ## 터미널 입력 (`TerminalPane.tsx`, `lib/hangulInput.ts`)
 - macOS WebKit은 한글을 조합 이벤트 없이 `insertText`(ㅎ) → `insertReplacementText`(하, 한)로 보내는데 xterm.js가 교체를 무시한다. macOS에서만 숨은 입력칸을 직접 읽어 완성된 글자부터 보내고, 입력 중인 글자는 커서 위치에 겹쳐 보여 준다. 조합 이벤트가 오는 입력은 xterm.js에 맡긴다
 - 붙여넣기는 웹뷰의 기본 동작에 맡긴다. `navigator.clipboard.readText()`를 쓰면 macOS가 '붙여넣기' 확인 버튼을 띄운다
@@ -65,7 +83,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 
 ## 답변 보기 (`RepliesPane.tsx`, `Markdown.tsx`, `replies.rs`)
 - 터미널 위의 `터미널 | 답변` 전환. 답변을 문서처럼 **읽기만** 한다. 입력칸을 넣지 않는다(질문과 확인은 터미널에서). 자체 채팅 화면이 아니다
-- `~/.claude/projects`, `~/.codex/sessions`의 대화 기록만, 사용자가 답변 보기를 열었을 때만 읽는다. 저장·전송하지 않고 인증 파일은 읽지 않는다
+- `~/.claude/projects`, `~/.codex/sessions`, `~/.copilot/session-state`의 대화 기록만, 사용자가 답변 보기를 열었거나 일을 맡겼을 때만 읽는다. 저장·전송하지 않고 인증 파일은 읽지 않는다
 - 기록 형식은 공개된 것이 아니다. 모르는 줄은 건너뛰고, 어느 대화인지 확실하지 않으면(터미널에 보이는 글과 60% 미만 일치) 추측하지 않고 터미널을 안내한다
 - 답변 속 HTML은 글자로만, 그림은 링크로만 보여 준다(외부 서버에 접속하지 않게)
 

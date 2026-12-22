@@ -110,8 +110,12 @@ export default function CheckpointFilePane({
   const missing = isKo ? " · 파일 없음" : " · no file";
   const [left, right] = checkpoint.since
     ? isKo
-      ? ["체크포인트", "지금"]
-      : ["Checkpoint", "Now"]
+      ? [checkpoint.turn ? "이 작업이 끝났을 때" : "체크포인트", "지금"]
+      : [checkpoint.turn ? "When this task ended" : "Checkpoint", "Now"]
+    : checkpoint.turn
+      ? isKo
+        ? ["작업 전", "작업 후"]
+        : ["Before the task", "After the task"]
     : isKo
       ? ["그때의 마지막 커밋", "체크포인트"]
       : ["Last commit at that time", "Checkpoint"];

@@ -37,6 +37,8 @@ pub enum OscEvent {
     /// The program asks whether this terminal understands OSC 7501.
     Query,
     Status(StatusUpdate),
+    /// The turn ended with an error, which needs the user as much as a question does.
+    Failed(StatusUpdate),
     /// The program withdrew its status, normally because it is exiting.
     Clear,
 }
@@ -131,14 +133,16 @@ fn parse_program_status(payload: &str) -> Option<OscEvent> {
     }
     let status = match state {
         "working" => AgentStatus::Working,
-        // A failed turn needs the user as much as a question does.
         "blocked" | "error" => AgentStatus::Blocked,
         "done" => AgentStatus::Done,
         "idle" => AgentStatus::Idle,
         "clear" => return Some(OscEvent::Clear),
         _ => return None,
     };
-    Some(osc_status(status, message))
+    match osc_status(status, message) {
+        OscEvent::Status(update) if state == "error" => Some(OscEvent::Failed(update)),
+        event => Some(event),
+    }
 }
 
 fn decode_message(encoded: &str) -> Option<String> {
@@ -301,7 +305,7 @@ mod tests {
             .feed(input)
             .into_iter()
             .filter_map(|e| match e {
-                OscEvent::Status(u) => Some((u.status, u.message)),
+                OscEvent::Status(u) | OscEvent::Failed(u) => Some((u.status, u.message)),
                 _ => None,
             })
             .collect()

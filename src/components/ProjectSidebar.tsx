@@ -1,3 +1,4 @@
+import { AGENT_CLIS } from "../lib/clis";
 import { useEffect, useState } from "react";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./Icons";
 import { displaySessionTitle, t } from "../lib/i18n";
@@ -108,9 +109,6 @@ export function ProjectSidebar({
   };
 
   const anyExpanded = projects.some((p) => expandedIds.has(p.id));
-
-  const claude = clis.find((c) => c.id === "claude");
-  const codex = clis.find((c) => c.id === "codex");
 
   const renderSessionCard = (s: TerminalSession, projectId: string) => {
     const name = displaySessionTitle(lang, s.title);
@@ -268,10 +266,8 @@ export function ProjectSidebar({
             >
               {t(lang, "quickChat")}
             </button>
-            {[
-              { cli: claude, id: "claude", label: "Claude", install: "npm i -g @anthropic-ai/claude-code" },
-              { cli: codex, id: "codex", label: "Codex", install: "npm i -g @openai/codex" },
-            ].map(({ cli, id, label, install }) => {
+            {AGENT_CLIS.map(({ id, short: label, install }) => {
+              const cli = clis.find((c) => c.id === id);
               const installed = Boolean(cli?.installed);
               const hint = installed
                 ? isKo

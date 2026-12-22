@@ -1,3 +1,4 @@
+import { AGENT_CLIS, type CliId } from "../lib/clis";
 import { useEffect, useState } from "react";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import type { CustomPreset } from "../lib/presets";
@@ -47,25 +48,24 @@ export function NewSessionModal({
   onRemoveCustomPreset,
 }: NewSessionModalProps) {
   const isKo = lang === "ko";
-  const [selectedSingle, setSelectedSingle] = useState<"claude" | "codex" | "shell">("claude");
+  const [selectedSingle, setSelectedSingle] = useState<CliId | "shell">("claude");
   const [devCommand, setDevCommand] = useState("npm run dev");
   const [isolated, setIsolated] = useState(false);
   const [taskName, setTaskName] = useState("");
   const [copyEnv, setCopyEnv] = useState(true);
   const [addingPreset, setAddingPreset] = useState(false);
   const [presetName, setPresetName] = useState("");
-  const [presetPrimaryTool, setPresetPrimaryTool] = useState<"claude" | "codex" | "shell">("claude");
+  const [presetPrimaryTool, setPresetPrimaryTool] = useState<CliId | "shell">("claude");
   const [presetSecondaryCmd, setPresetSecondaryCmd] = useState("npm run dev");
 
   const claude = clis.find((c) => c.id === "claude");
   const codex = clis.find((c) => c.id === "codex");
+  const firstInstalled = AGENT_CLIS.find((a) => clis.some((c) => c.id === a.id && c.installed))?.id;
 
   useEffect(() => {
     if (!open) return;
-    setSelectedSingle(
-      claude?.installed ? "claude" : codex?.installed ? "codex" : "shell"
-    );
-  }, [open, claude?.installed, codex?.installed]);
+    setSelectedSingle(firstInstalled ?? "shell");
+  }, [open, firstInstalled]);
 
   useEffect(() => {
     if (!open) return;
@@ -89,10 +89,10 @@ export function NewSessionModal({
   };
 
   const handleLaunchSelectedSingle = () => {
-    if (selectedSingle === "claude" && claude?.installed) {
-      onLaunch("Claude Code", claude.command, undefined, launchOpts());
-    } else if (selectedSingle === "codex" && codex?.installed) {
-      onLaunch("Codex CLI", codex.command, undefined, launchOpts());
+    const agent = AGENT_CLIS.find((a) => a.id === selectedSingle);
+    const cli = clis.find((c) => c.id === selectedSingle && c.installed);
+    if (agent && cli) {
+      onLaunch(agent.name, cli.command, undefined, launchOpts());
     } else {
       onLaunch(isKo ? "일반 셸" : "Shell", undefined, undefined, launchOpts());
     }
@@ -100,13 +100,8 @@ export function NewSessionModal({
   };
 
   const selectedLabel =
-    selectedSingle === "claude"
-      ? "Claude Code"
-      : selectedSingle === "codex"
-        ? "Codex CLI"
-        : isKo
-          ? "일반 터미널 (Shell)"
-          : "Terminal (Shell)";
+    AGENT_CLIS.find((a) => a.id === selectedSingle)?.name ??
+    (isKo ? "일반 터미널 (Shell)" : "Terminal (Shell)");
 
   return (
     <div
@@ -199,79 +194,43 @@ export function NewSessionModal({
               </span>
             </div>
 
-            <button
-              type="button"
-              disabled={!claude?.installed}
-              onClick={() => setSelectedSingle("claude")}
-              className={`w-full text-left p-3 rounded-lg border disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2 ${
-                selectedSingle === "claude"
-                  ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/60"
-                  : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600"
-              }`}
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="mt-0.5">
-                  <SessionKindIcon command="claude" title="Claude Code" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-zinc-100">Claude Code</div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {isKo ? "설계·구현·리팩토링 에이전트 시작" : "Launch design, coding & refactoring agent"}
+            {AGENT_CLIS.map((agent) => {
+              const installed = clis.some((c) => c.id === agent.id && c.installed);
+              const selected = selectedSingle === agent.id;
+              return (
+                <button
+                  key={agent.id}
+                  type="button"
+                  disabled={!installed}
+                  aria-pressed={selected}
+                  onClick={() => setSelectedSingle(agent.id)}
+                  className={`w-full text-left p-3 rounded-lg border disabled:cursor-not-allowed transition flex items-center justify-between gap-2 ${
+                    selected
+                      ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/60"
+                      : "border-zinc-800 bg-zinc-950/70 enabled:hover:border-zinc-600"
+                  }`}
+                >
+                  <div className={`flex items-start gap-2.5 min-w-0 ${installed ? "" : "opacity-60"}`}>
+                    <div className="mt-0.5">
+                      <SessionKindIcon command={agent.id} title={agent.name} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-zinc-100">{agent.name}</div>
+                      <div className="text-xs text-zinc-400 mt-0.5 select-text">
+                        {installed ? agent.desc[lang] : <code>{agent.install}</code>}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              <span
-                className={`text-xs px-2 py-0.5 rounded shrink-0 ${
-                  selectedSingle === "claude"
-                    ? "bg-blue-600 text-white font-medium"
-                    : "bg-zinc-800 text-zinc-300"
-                }`}
-              >
-                {!claude?.installed
-                  ? isKo
-                    ? "미설치"
-                    : "Not installed"
-                  : selectedSingle === "claude"
-                    ? isKo
-                      ? "선택됨"
-                      : "Selected"
-                    : isKo
-                      ? "추천"
-                      : "Recommended"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!codex?.installed}
-              onClick={() => setSelectedSingle("codex")}
-              className={`w-full text-left p-3 rounded-lg border disabled:opacity-45 disabled:cursor-not-allowed transition flex items-center justify-between gap-2 ${
-                selectedSingle === "codex"
-                  ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/60"
-                  : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600"
-              }`}
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="mt-0.5">
-                  <SessionKindIcon command="codex" title="Codex CLI" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-zinc-100">Codex CLI</div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {isKo ? "병렬 테스트·코드 리뷰·보조 에이전트 시작" : "Parallel testing, code review & companion agent"}
-                  </div>
-                </div>
-              </div>
-              {selectedSingle === "codex" ? (
-                <span className="text-xs px-2 py-0.5 rounded bg-blue-600 text-white font-medium shrink-0">
-                  {isKo ? "선택됨" : "Selected"}
-                </span>
-              ) : !codex?.installed ? (
-                <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0">
-                  {isKo ? "미설치" : "Not installed"}
-                </span>
-              ) : null}
-            </button>
+                  {!installed ? (
+                    <span className="text-xs text-zinc-500 shrink-0">{isKo ? "미설치" : "Not installed"}</span>
+                  ) : selected ? (
+                    <span className="text-xs px-2 py-0.5 rounded bg-blue-600 text-white font-medium shrink-0">
+                      {isKo ? "선택됨" : "Selected"}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
 
             <button
               type="button"
@@ -410,12 +369,10 @@ export function NewSessionModal({
                     e.preventDefault();
                     const trimmedName = presetName.trim();
                     if (!trimmedName) return;
-                    const primary =
-                      presetPrimaryTool === "claude"
-                        ? { title: "Claude Code", command: claude?.command ?? "claude" }
-                        : presetPrimaryTool === "codex"
-                          ? { title: "Codex CLI", command: codex?.command ?? "codex" }
-                          : { title: isKo ? "일반 셸" : "Shell" };
+                    const agent = AGENT_CLIS.find((a) => a.id === presetPrimaryTool);
+                    const primary = agent
+                      ? { title: agent.name, command: clis.find((c) => c.id === agent.id)?.command ?? agent.id }
+                      : { title: isKo ? "일반 셸" : "Shell" };
                     const secCmd = presetSecondaryCmd.trim();
                     onAddCustomPreset({
                       projectId: project.id,
@@ -442,12 +399,15 @@ export function NewSessionModal({
                     <select
                       value={presetPrimaryTool}
                       onChange={(e) =>
-                        setPresetPrimaryTool(e.target.value as "claude" | "codex" | "shell")
+                        setPresetPrimaryTool(e.target.value as CliId | "shell")
                       }
                       className="flex-1 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:border-blue-500"
                     >
-                      <option value="claude">Claude Code</option>
-                      <option value="codex">Codex CLI</option>
+                      {AGENT_CLIS.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
                       <option value="shell">{isKo ? "일반 셸" : "Shell"}</option>
                     </select>
                   </div>

@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
-import { CheckpointList } from "./CheckpointList";
-import type { CheckpointCompare } from "../lib/fileTabs";
 import type { Project } from "../lib/projects";
 import {
   formatCrossReviewPrompt,
@@ -10,16 +8,12 @@ import {
 import {
   commitAndPushGit,
   createGhPr,
-  createGitCheckpoint,
   fetchGhPrComments,
   getGhPrStatus,
   initGitRepo,
-  listGitCheckpoints,
   openExternalUrl,
-  restoreGitCheckpoint,
   revertGitFile,
   type GhPrStatus,
-  type GitCheckpoint,
 } from "../lib/tauri";
 
 import type { UiLanguage } from "../lib/settings";
@@ -30,7 +24,6 @@ export interface GitSafetyPanelProps {
   lang?: UiLanguage;
   project: Project | null;
   git: GitStatusApi;
-  refreshTrigger: number;
   hasActiveSession?: boolean;
   crossReviewTargetLabel?: string | null;
   onSendFeedback?: (prompt: string) => void;
@@ -39,16 +32,12 @@ export interface GitSafetyPanelProps {
   /** File shown in the centre, highlighted in the list. */
   activePath: string | null;
   onOpenDiff: (path: string, line?: number) => void;
-  /** Checkpoint comparison shown in the centre. */
-  activeCheckpoint: (CheckpointCompare & { path: string }) | null;
-  onOpenCheckpointDiff: (path: string, checkpoint: CheckpointCompare) => void;
 }
 
 export function GitSafetyPanel({
   lang = "ko",
   project,
   git,
-  refreshTrigger,
   hasActiveSession = false,
   crossReviewTargetLabel = null,
   onSendFeedback,
@@ -56,16 +45,11 @@ export function GitSafetyPanel({
   onNotice,
   activePath,
   onOpenDiff,
-  activeCheckpoint,
-  onOpenCheckpointDiff,
 }: GitSafetyPanelProps) {
   const isKo = lang === "ko";
-  const [tab, setTab] = useState<"changes" | "checkpoints">("changes");
   const { isRepo, files, refresh } = git;
   const [confirmRevertPath, setConfirmRevertPath] = useState<string | null>(null);
 
-  const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
-  const [cpLabel, setCpLabel] = useState<string>("");
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [ghStatus, setGhStatus] = useState<GhPrStatus | null>(null);
@@ -100,36 +84,10 @@ export function GitSafetyPanel({
     };
   }, [projectPath, projectBranch, isRepo]);
 
-  const refreshAll = useCallback(async () => {
-    if (!projectPath) return;
-    const [, cps] = await Promise.all([
-      refresh(),
-      listGitCheckpoints(projectPath).catch(() => []),
-    ]);
-    setCheckpoints(cps);
-  }, [projectPath, refresh]);
-
   useEffect(() => {
     setConfirmRevertPath(null);
     setErrorMsg(null);
-    setCheckpoints([]);
   }, [projectPath]);
-
-  // Checkpoints are also made by agents starting work, so look again now and then.
-  useEffect(() => {
-    if (!projectPath || !isRepo) return;
-    let cancelled = false;
-    const load = () =>
-      void listGitCheckpoints(projectPath)
-        .then((cps) => !cancelled && setCheckpoints(cps))
-        .catch(() => {});
-    load();
-    const timer = setInterval(() => document.hasFocus() && load(), 5000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [projectPath, isRepo, refreshTrigger]);
 
   const handleInitGit = async () => {
     if (!projectPath) return;
@@ -142,7 +100,7 @@ export function GitSafetyPanel({
           ? `${projectName}에서 변경 추적과 체크포인트를 사용할 수 있습니다.`
           : `Change tracking and checkpoints are now available in ${projectName}.`
       );
-      await refreshAll();
+      await refresh();
     } catch (err) {
       setErrorMsg(String(err));
     } finally {
@@ -150,61 +108,19 @@ export function GitSafetyPanel({
     }
   };
 
-  const handleCreateCheckpoint = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  const handleRevertFile = async (path: string) => {
     if (!projectPath) return;
     setBusy(true);
     try {
-      const created = await createGitCheckpoint(projectPath, cpLabel.trim() || undefined);
-      setCpLabel("");
-      setTab("checkpoints");
-      onNoticeRef.current?.(isKo ? "Git 체크포인트 저장됨" : "Git checkpoint saved", `"${created.label}" (${created.commit})`);
-      await refreshAll();
-    } catch (err) {
-      setErrorMsg(String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRevertFile = async (path: string, cp?: GitCheckpoint) => {
-    if (!projectPath) return;
-    setBusy(true);
-    try {
-      await revertGitFile(projectPath, path, cp?.ref_name);
+      await revertGitFile(projectPath, path);
       setConfirmRevertPath(null);
       onNoticeRef.current?.(
-        cp
-          ? isKo
-            ? `"${cp.label}" 시점으로 되돌림`
-            : `Restored from "${cp.label}"`
-          : isKo
-            ? "마지막 커밋 상태로 되돌림"
-            : "Reverted to the last commit",
+        isKo ? "마지막 커밋 상태로 되돌림" : "Reverted to the last commit",
         isKo
-          ? `${path} · 직전 상태는 체크포인트에 백업했습니다.`
-          : `${path} · The previous state was saved as a checkpoint.`
+          ? `${path} · 직전 상태는 기록에 체크포인트로 저장했습니다.`
+          : `${path} · The previous state is in History as a checkpoint.`
       );
-      await refreshAll();
-    } catch (err) {
-      setErrorMsg(String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRestore = async (cp: GitCheckpoint) => {
-    if (!projectPath) return;
-    setBusy(true);
-    try {
-      await restoreGitCheckpoint(projectPath, cp.ref_name);
-      onNoticeRef.current?.(
-        isKo ? "체크포인트 복구 완료" : "Checkpoint restored",
-        isKo
-          ? `"${cp.label}" 시점으로 되돌렸습니다. 직전 상태는 자동 백업되었습니다.`
-          : `Restored to "${cp.label}". The previous state was backed up automatically.`
-      );
-      await refreshAll();
+      await refresh();
     } catch (err) {
       setErrorMsg(String(err));
     } finally {
@@ -217,8 +133,8 @@ export function GitSafetyPanel({
       <div className="flex-1 p-4 flex items-center justify-center text-center">
         <p className="text-xs text-zinc-500 leading-relaxed">
           {isKo
-            ? "프로젝트를 선택하면 실시간 변경 파일과 Git 체크포인트가 여기에 표시됩니다."
-            : "Select a project to inspect live changed files and Git checkpoints."}
+            ? "프로젝트를 선택하면 바뀐 파일과 기록이 여기에 표시됩니다."
+            : "Select a project to inspect changed files and history."}
         </p>
       </div>
     );
@@ -226,34 +142,6 @@ export function GitSafetyPanel({
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* Panel Header Tabs */}
-      <div className="h-9 shrink-0 px-2 border-b border-hairline flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setTab("changes")}
-            className={`px-2 py-1 rounded text-xs transition ${
-              tab === "changes"
-                ? "bg-zinc-800 text-zinc-100 font-semibold"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            {isKo ? `변경 파일 (${files.length})` : `Changes (${files.length})`}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("checkpoints")}
-            className={`px-2 py-1 rounded text-xs transition ${
-              tab === "checkpoints"
-                ? "bg-zinc-800 text-zinc-100 font-semibold"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            {isKo ? `체크포인트 (${checkpoints.length})` : `Checkpoints (${checkpoints.length})`}
-          </button>
-        </div>
-      </div>
-
       {(errorMsg ?? git.error) && (
         <div className="px-3 py-2 bg-rose-950/50 border-b border-rose-800/60 text-xs text-rose-300">
           {errorMsg ?? git.error}
@@ -267,8 +155,8 @@ export function GitSafetyPanel({
           </div>
           <p className="text-xs text-zinc-400 leading-relaxed">
             {isKo
-              ? "Git을 초기화하면 AI가 바꾼 파일을 바로 비교하고, 원클릭 체크포인트로 안전하게 되돌릴 수 있습니다."
-              : "Initialize Git to compare AI edits live and roll back safely with one-click checkpoints."}
+              ? "Git을 초기화하면 AI가 바꾼 파일을 바로 비교하고, 작업마다 되돌릴 수 있습니다."
+              : "Initialize Git to compare AI edits live and undo them task by task."}
           </p>
           <button
             type="button"
@@ -279,7 +167,7 @@ export function GitSafetyPanel({
             {isKo ? "Git 시작하기 (git init)" : "Initialize Git (git init)"}
           </button>
         </div>
-      ) : tab === "changes" ? (
+      ) : (
         <div className="flex-1 flex flex-col min-h-0">
           {/* Changed files list */}
           <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
@@ -443,7 +331,7 @@ export function GitSafetyPanel({
                     .then((res) => {
                       setCommitMsg("");
                       onNoticeRef.current?.(isKo ? "Git 커밋 완료" : "Git Commit Done", res);
-                      return refreshAll();
+                      return refresh();
                     })
                     .catch((err) => setErrorMsg(String(err)))
                     .finally(() => setCommitBusy(false));
@@ -480,7 +368,7 @@ export function GitSafetyPanel({
                             isKo ? "Git 커밋·푸시 완료" : "Committed & Pushed",
                             res
                           );
-                          return refreshAll();
+                          return refresh();
                         })
                         .catch((err) => setErrorMsg(String(err)))
                         .finally(() => setCommitBusy(false));
@@ -582,60 +470,7 @@ export function GitSafetyPanel({
                   : `Cross-review with ${crossReviewTargetLabel}`}
               </button>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleCreateCheckpoint()}
-              className="w-full py-1.5 px-3 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-200 transition"
-            >
-              {isKo ? "지금 상태 체크포인트 저장" : "Save Git Checkpoint"}
-            </button>
           </div>
-        </div>
-      ) : (
-        <div className="flex-1 flex flex-col min-h-0">
-          {/* Create checkpoint form */}
-          <form
-            onSubmit={(e) => void handleCreateCheckpoint(e)}
-            className="p-3 border-b border-hairline space-y-2"
-          >
-            <div className="text-xs text-zinc-400">
-              {isKo
-                ? "커밋 기록을 건드리지 않고 현재 폴더 상태를 안전하게 스냅샷으로 남깁니다."
-                : "Capture a safe non-destructive snapshot without touching Git commit history."}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={cpLabel}
-                onChange={(e) => setCpLabel(e.target.value)}
-                placeholder={isKo ? "메모 (예: 결제 화면 작업 전)" : "Note (e.g. before checkout UI)"}
-                className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
-              />
-              <button
-                type="submit"
-                disabled={busy}
-                className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white shrink-0 transition"
-              >
-                {isKo ? "저장" : "Save"}
-              </button>
-            </div>
-          </form>
-
-          <CheckpointList
-            key={project.path}
-            lang={lang}
-            root={project.path}
-            checkpoints={checkpoints}
-            files={files}
-            busy={busy}
-            active={activeCheckpoint}
-            onOpen={onOpenCheckpointDiff}
-            onRestore={handleRestore}
-            onRestoreFile={handleRevertFile}
-            onChanged={refreshAll}
-            onError={setErrorMsg}
-          />
         </div>
       )}
     </div>
