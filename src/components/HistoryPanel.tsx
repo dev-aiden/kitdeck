@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckpointList, turnTitle } from "./CheckpointList";
 import type { CheckpointCompare } from "../lib/fileTabs";
 import type { Project } from "../lib/projects";
+import { displayCheckpointLabel } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import {
   createGitCheckpoint,
@@ -77,7 +78,7 @@ export function HistoryPanel({
   };
 
   const backedUp = isKo ? "직전 상태는 체크포인트로 저장했습니다." : "The previous state was saved as a checkpoint.";
-  const nameOf = (cp: GitCheckpoint) => (cp.turn ? turnTitle(cp.turn, isKo) : cp.label);
+  const nameOf = (cp: GitCheckpoint) => (cp.turn ? turnTitle(cp.turn, isKo) : displayCheckpointLabel(lang, cp.label));
 
   const undo = async (cp: GitCheckpoint, skipConflicts: boolean): Promise<string[]> => {
     let conflicts: string[] = [];

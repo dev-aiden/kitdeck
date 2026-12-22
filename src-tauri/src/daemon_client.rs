@@ -128,7 +128,7 @@ fn establish_connection(app: AppHandle) -> Result<ActiveConn, String> {
         }
     }
 
-    Err("백그라운드 데몬에 연결하지 못했습니다.".to_string())
+    Err("reynr:daemon-unreachable".to_string())
 }
 
 fn start_reader_loop(
@@ -226,7 +226,7 @@ impl DaemonClient {
         let resp = conn
             .reply_rx
             .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "데몬 응답 시간이 초과되었습니다.".to_string())?;
+            .map_err(|_| "reynr:daemon-timeout".to_string())?;
         Ok(Some(resp))
     }
 
@@ -303,7 +303,7 @@ pub async fn spawn_session(
         let req = DaemonRequest::Spawn {
             session_id,
             project_id: project_id.unwrap_or_default(),
-            title: title.unwrap_or_else(|| "터미널".to_string()),
+            title: title.unwrap_or_else(|| "Terminal".to_string()),
             cwd,
             command,
             args: args.unwrap_or_default(),

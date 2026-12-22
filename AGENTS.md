@@ -151,6 +151,12 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 팝업은 `reynr-overlay`+`reynr-dialog`, 버튼은 `reynr-btn`·`reynr-btn-soft`·`reynr-btn-primary`를 쓴다. 팝업에 배경 흐림(`backdrop-blur`)이나 `transform` 움직임을 넣지 않는다(macOS에서 글자가 번진다). 본문 13px, 보조 글 12px 이상
 - 화면 버전 표시는 `package.json`에서 읽는다
 
+## 화면 언어 (`lib/settings.ts`, `lib/backend.ts`)
+- 처음 실행하면 시스템 언어가 한국어일 때만 한국어, 나머지는 영어로 시작한다. 저장된 설정이 항상 먼저다
+- Rust는 화면 언어를 모른다. 화면에 보일 오류는 문장 대신 `reynr:<코드>` 또는 `reynr:<코드>: <자세한 내용>`으로 돌려주고, 한국어·영어 문장은 `BACKEND_MESSAGES`에 둔다. 빠진 코드는 테스트가 잡는다
+- `@tauri-apps/api/core`의 `invoke`를 직접 부르지 않고 `lib/backend.ts`의 것을 쓴다
+- 자동 체크포인트 이름은 한국어로 저장하고 보여 줄 때 `displayCheckpointLabel`로 바꾼다
+
 ## 작업 방식
 - macOS(WebKit)와 Windows(WebView2) 양쪽에서의 `xterm.js` 렌더링·한글 IME 입력·PTY 동작을 항상 염두에 둔다.
 - 변경 후 `npm run typecheck`, `npm test`, `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`로 검증한다.

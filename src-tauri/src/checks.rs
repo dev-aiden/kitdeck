@@ -73,10 +73,10 @@ fn tail(path: &Path) -> String {
 fn run_check_sync(project_dir: &str, command: &str) -> Result<CheckResult, String> {
     let dir = Path::new(project_dir);
     if !dir.is_dir() {
-        return Err("프로젝트 폴더를 찾을 수 없습니다.".to_string());
+        return Err("reynr:project-not-found".to_string());
     }
     if command.trim().is_empty() {
-        return Err("검사 명령을 입력해 주세요.".to_string());
+        return Err("reynr:check-command-empty".to_string());
     }
     let log = std::env::temp_dir().join(format!("reynr-check-{}", uuid::Uuid::new_v4()));
     let started = Instant::now();
@@ -84,7 +84,7 @@ fn run_check_sync(project_dir: &str, command: &str) -> Result<CheckResult, Strin
         let mut running = RUNNING.lock().map_err(|e| e.to_string())?;
         let running = running.get_or_insert_with(HashMap::new);
         if running.contains_key(project_dir) {
-            return Err("이 폴더의 검사가 이미 실행 중입니다.".to_string());
+            return Err("reynr:check-already-running".to_string());
         }
         let out = File::create(&log).map_err(|e| e.to_string())?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
@@ -95,7 +95,7 @@ fn run_check_sync(project_dir: &str, command: &str) -> Result<CheckResult, Strin
             .stdout(out)
             .stderr(err)
             .spawn()
-            .map_err(|e| format!("검사 명령을 실행하지 못했습니다: {e}"))?;
+            .map_err(|e| format!("reynr:check-start-failed: {e}"))?;
         running.insert(project_dir.to_string(), child.id());
         child
     };

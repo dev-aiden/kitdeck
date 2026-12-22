@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./backend";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { UiLanguage } from "./settings";
 import { isTauriRuntime } from "./tauri";

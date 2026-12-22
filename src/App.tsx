@@ -429,6 +429,7 @@ export default function App() {
   useEffect(() => {
     saveSettings(settings);
     applyTheme(settings.palette, resolveTheme(settings.theme));
+    document.documentElement.lang = settings.language;
   }, [settings]);
 
   useEffect(() => {
@@ -466,7 +467,7 @@ export default function App() {
   }, [projects.length, refreshProjectGit]);
 
   const handleAddProject = useCallback(async () => {
-    const picked = await pickProjectDirectory();
+    const picked = await pickProjectDirectory(langRef.current);
     if (!picked) return;
 
     const key = normalizePathKey(picked);
@@ -1795,7 +1796,7 @@ export default function App() {
                             const wtPath = s.worktreePath!;
                             const wtBranch = s.worktreeBranch!;
                             void mergeGitWorktree(activeProject.path, wtPath, wtBranch)
-                              .then(async (msg) => {
+                              .then(async () => {
                                 closeSession(s.id);
                                 await removeGitWorktree(activeProject.path, wtPath, wtBranch);
                                 setGitRefreshTick((n) => n + 1);
@@ -1807,7 +1808,7 @@ export default function App() {
                                     projectId: activeProject.id,
                                     sessionId: "",
                                     title: tr(langRef.current, "독립 작업 병합 완료", "Isolated work merged"),
-                                    body: tr(langRef.current, `${msg} (메인 브랜치에 반영되고 작업 공간이 정리되었습니다.)`, `${msg} (merged into the main branch and the workspace was cleaned up.)`),
+                                    body: tr(langRef.current, `${wtBranch} 병합 완료 (메인 브랜치에 반영되고 작업 공간이 정리되었습니다.)`, `${wtBranch} was merged into the main branch and the workspace was cleaned up.`),
                                     kind: "done",
                                   },
                                 ]);

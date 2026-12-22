@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronIcon, LineIcon, SessionKindIcon } from "./Icons";
 import type { CheckpointCompare } from "../lib/fileTabs";
-import { displaySessionTitle } from "../lib/i18n";
+import { displayCheckpointLabel, displaySessionTitle } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import {
   deleteCheckpoint,
@@ -168,7 +168,7 @@ function CheckpointItem({
   const rowRef = useRef<HTMLDivElement | null>(null);
 
   const turn = cp.turn ?? null;
-  const name = turn ? turnTitle(turn, isKo) : cp.label;
+  const name = turn ? turnTitle(turn, isKo) : displayCheckpointLabel(lang, cp.label);
   const refName = cp.ref_name;
   const focused = focus?.refName === refName;
   useEffect(() => {

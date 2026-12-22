@@ -1,4 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -7,6 +6,9 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { invoke } from "./backend";
+import { tr } from "./i18n";
+import type { UiLanguage } from "./settings";
 import { asPaste } from "./terminalText";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
@@ -113,15 +115,18 @@ export async function getDefaultCwd(): Promise<string> {
   return invoke<string>("get_default_cwd");
 }
 
-export async function pickProjectDirectory(): Promise<string | null> {
+export async function pickProjectDirectory(lang: UiLanguage): Promise<string | null> {
   if (!isTauriRuntime()) {
-    const entered = window.prompt("추가할 프로젝트 폴더 경로를 입력하세요 (브라우저 미리보기):", "/Users/me/projects/my-app");
+    const entered = window.prompt(
+      tr(lang, "추가할 프로젝트 폴더 경로를 입력하세요 (브라우저 미리보기):", "Path of the project folder to add (browser preview):"),
+      "/Users/me/projects/my-app"
+    );
     return entered ? entered.trim() : null;
   }
   const selected = await open({
     directory: true,
     multiple: false,
-    title: "프로젝트 폴더 선택",
+    title: tr(lang, "프로젝트 폴더 선택", "Choose a project folder"),
   });
   return typeof selected === "string" ? selected : null;
 }
@@ -280,9 +285,9 @@ export async function mergeGitWorktree(
   projectDir: string,
   worktreePath: string,
   branchName: string
-): Promise<string> {
-  if (!isTauriRuntime()) return `${branchName} 병합 완료`;
-  return invoke<string>("git_merge_worktree", { projectDir, worktreePath, branchName });
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("git_merge_worktree", { projectDir, worktreePath, branchName });
 }
 
 /** True when changes that were not merged have been saved as a checkpoint first. */
@@ -295,6 +300,7 @@ export async function removeGitWorktree(
   return invoke<boolean>("git_remove_worktree", { projectDir, worktreePath, branchName });
 }
 
+/** Returns the short id of the new commit. */
 export async function commitAndPushGit(
   projectDir: string,
   message: string,
@@ -302,7 +308,7 @@ export async function commitAndPushGit(
   /** Reviewed files with what they contained; without it every change is committed. */
   files?: Record<string, string>
 ): Promise<string> {
-  if (!isTauriRuntime()) return push ? "커밋 및 푸시 완료 (preview)" : "커밋 완료 (preview)";
+  if (!isTauriRuntime()) return "preview";
   return invoke<string>("git_commit_and_push", { projectDir, message, push, files: files ?? null });
 }
 
@@ -615,9 +621,9 @@ export async function createGhPr(
   return invoke<string>("gh_create_pr", { projectDir, title, body });
 }
 
-export async function fetchGhPrComments(projectDir: string): Promise<string> {
-  if (!isTauriRuntime()) return "PR 리뷰 코멘트 (미리보기)";
-  return invoke<string>("gh_fetch_pr_comments", { projectDir });
+export async function fetchGhPrComments(projectDir: string, korean: boolean): Promise<string> {
+  if (!isTauriRuntime()) return korean ? "PR 리뷰 코멘트 (미리보기)" : "PR review comments (preview)";
+  return invoke<string>("gh_fetch_pr_comments", { projectDir, korean });
 }
 
 /** A request to repair the failed checks, with the end of their logs. */

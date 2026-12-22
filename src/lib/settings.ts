@@ -58,13 +58,18 @@ export interface AppSettings {
   showUsage: boolean;
 }
 
+/** Korean when the system is in Korean, English for everyone else. */
+export function detectLanguage(systemLanguage: string): UiLanguage {
+  return /^ko\b/i.test(systemLanguage) ? "ko" : "en";
+}
+
 const SETTINGS_KEY = "reynr.settings.v1";
 
 export const DEFAULT_SETTINGS: AppSettings = {
   palette: "mint",
   theme: "dark",
   terminalTheme: "dark",
-  language: "ko",
+  language: detectLanguage(typeof navigator === "undefined" ? "" : navigator.language),
   fontSize: 13,
   fontFamily: "system",
   checkUpdates: true,
@@ -90,7 +95,10 @@ export function loadSettings(): AppSettings {
         parsed?.terminalTheme === "match" || parsed?.terminalTheme === "dark"
           ? parsed.terminalTheme
           : DEFAULT_SETTINGS.terminalTheme,
-      language: parsed?.language === "en" ? "en" : "ko",
+      language:
+        parsed?.language === "ko" || parsed?.language === "en"
+          ? parsed.language
+          : DEFAULT_SETTINGS.language,
       fontSize:
         typeof parsed?.fontSize === "number" && parsed.fontSize >= 10 && parsed.fontSize <= 22
           ? parsed.fontSize
