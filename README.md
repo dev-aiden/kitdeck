@@ -72,7 +72,7 @@ Run Rust unit & integration tests:
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-See the Korean product spec in **[docs/ko/spec.md](docs/ko/spec.md)**.
+Project direction and rules (Korean): **[AGENTS.md](AGENTS.md)** (start here, for people and AI agents), [product](docs/ko/product.md), [roadmap](docs/ko/roadmap.md), [design](docs/ko/design.md), [operations](docs/ko/operations.md).
 
 ## License
 
