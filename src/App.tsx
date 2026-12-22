@@ -36,7 +36,6 @@ import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
 import {
-  nextWaitingSession,
   QUICK_CHAT_PROJECT_ID,
   sessionsFromMetas,
   STATUS_BADGE,
@@ -77,7 +76,12 @@ import {
   type StatusUpdate,
 } from "./lib/tauri";
 import { applyTheme } from "./lib/themes";
-import { replyCli } from "./lib/terminalText";
+import { isFullScreen, jumpToEntered, replyCli } from "./lib/terminalText";
+import { isStatusUnknown, loadCustomClis, saveCustomClis, type CustomCli } from "./lib/customClis";
+import { nextInQueue, nextUnreviewed, reviewQueue, sessionRoot } from "./lib/reviewQueue";
+import { useChecks } from "./lib/useChecks";
+import { useReviewedFiles } from "./lib/useReviewedFiles";
+import { useReviewQueue } from "./lib/useReviewQueue";
 import { useFileTabs } from "./lib/useFileTabs";
 import { useGitStatus } from "./lib/useGitStatus";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
@@ -168,6 +172,10 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickPrompts, setQuickPrompts] = useState<QuickPrompt[]>(() => loadQuickPrompts());
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => loadCustomPresets());
+  const [customClis, setCustomClis] = useState<CustomCli[]>(loadCustomClis);
+  const [windowFocused, setWindowFocused] = useState(() => document.hasFocus());
+  /** Last request to move to another instruction in the answers. */
+  const [jump, setJump] = useState<{ sessionId: string; direction: -1 | 1; seq: number } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
 
@@ -186,6 +194,18 @@ export default function App() {
       // Ignore storage errors
     }
   }, [rightWidth]);
+
+  useEffect(() => {
+    const update = () => setWindowFocused(document.hasFocus());
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+    };
+  }, []);
+
+  useEffect(() => saveCustomClis(customClis), [customClis]);
 
   useEffect(() => {
     if (!resizingSide) return;
@@ -326,13 +346,26 @@ export default function App() {
     };
   }, [addSessions]);
 
+  const checks = useChecks((command) =>
+    showNotice(tr(langRef.current, "검사 실패", "Check failed"), command)
+  );
+  const autoCheckRef = useRef<(sessionId: string) => void>(() => {});
+  autoCheckRef.current = (sessionId) => {
+    const session = sessions.find((s) => s.id === sessionId);
+    const config = session && checks.configs[session.projectId];
+    if (session && config?.auto) void checks.run(sessionRoot(session), config.command, true);
+  };
+
   // Agents can start other agents, and the daemon records what every agent changed.
   useEffect(() => {
     const stops = [
       onSessionSpawned((meta) => {
         addSessions([meta], (list) => list.map((s) => ({ ...s, reattached: true })));
       }),
-      onHistorySaved(() => setGitRefreshTick((n) => n + 1)),
+      onHistorySaved((sessionId) => {
+        setGitRefreshTick((n) => n + 1);
+        autoCheckRef.current(sessionId);
+      }),
     ];
     return () => stops.forEach((stop) => void stop.then((f) => f()).catch(() => {}));
   }, [addSessions]);
@@ -656,9 +689,19 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const isBusy = (status: string) => status === "working" || status === "blocked";
+  const finishedUnseen = (s: TerminalSession, update: StatusUpdate) =>
+    Boolean(s.command) &&
+    update.source === "osc" &&
+    isBusy(s.status) &&
+    !isBusy(update.status) &&
+    !(visibleIdsRef.current.has(s.id) && document.hasFocus());
+
   const handleStatusChange = useCallback((sessionId: string, update: StatusUpdate) => {
     setSessions((prev) => {
       const target = prev.find((s) => s.id === sessionId);
+      // Output alone doesn't tell what an unfamiliar CLI is doing.
+      if (target && update.source === "heuristic" && isStatusUnknown(target)) return prev;
       if (
         target &&
         target.status !== update.status &&
@@ -726,6 +769,8 @@ export default function App() {
               statusMessage: update.message,
               blockedSince:
                 update.status === "blocked" ? (s.blockedSince ?? Date.now()) : undefined,
+              statusKnown: s.statusKnown || update.source === "osc",
+              unseenSince: finishedUnseen(s, update) ? Date.now() : isBusy(update.status) ? undefined : s.unseenSince,
             }
           : s
       );
@@ -883,6 +928,47 @@ export default function App() {
     );
   });
   const changedCount = git.files.length;
+  const reviewed = useReviewedFiles(git);
+  const work = useReviewQueue(sessions, gitRefreshTick, windowFocused ? activeSessionId : null, reviewed);
+  const { check: checkReviewed } = work;
+  useEffect(() => void checkReviewed(), [checkReviewed, git.files]);
+  const queue = reviewQueue(sessions, work.pending);
+  const nextQueued = nextInQueue(queue, activeSessionId);
+  const { noteFiles } = checks;
+  useEffect(() => {
+    if (git.path) void noteFiles(git.path, git.files);
+  }, [git.path, git.files, gitRefreshTick, noteFiles]);
+
+  // An answer without changes is done with once it has been on screen.
+  const onScreen = [activeSessionId, effectiveSecondaryId].filter(Boolean).join("\n");
+  const unseenOnScreen =
+    windowFocused && sessions.some((s) => s.unseenSince && onScreen.split("\n").includes(s.id));
+  useEffect(() => {
+    if (!unseenOnScreen) return;
+    const ids = onScreen.split("\n");
+    setSessions((prev) => prev.map((s) => (ids.includes(s.id) && s.unseenSince ? { ...s, unseenSince: undefined } : s)));
+  }, [unseenOnScreen, onScreen]);
+
+  const taskFiles = work.seenFiles;
+  const inTask = (path: string) => (taskFiles?.includes(path) ? 0 : 1);
+  /** Mark a file from its comparison, then go on to the next one or to the commit form. */
+  const reviewFile = async (path: string, on: boolean) => {
+    try {
+      await reviewed.setReviewed([path], on);
+    } catch (err) {
+      showNotice(tr(langRef.current, "표시하지 못했습니다", "Could not mark the file"), String(err));
+      return;
+    }
+    if (!on) return;
+    const paths = git.files.map((f) => f.path).sort((a, b) => inTask(a) - inTask(b));
+    const next = nextUnreviewed(paths, path, (p) => Boolean(reviewed.marks[p]));
+    if (next) {
+      fileTabs.open(next, "diff");
+    } else {
+      setRightTab("git");
+      setRightOpen(true);
+    }
+  };
   const visibleTabs = fileTabs.tabs.filter((t) => t.root === inspectedPath);
 
   // 다른 작업을 고르면 파일 대신 그 작업의 터미널을 보여 준다.
@@ -960,14 +1046,33 @@ export default function App() {
     };
   }, []);
 
+  const openQueued = (s: TerminalSession) => {
+    if (s.status === "blocked") showAnswers(s.id, false); // questions are answered in the terminal
+    setActiveProjectId(s.projectId);
+    setActiveSessionByProject((prev) => ({ ...prev, [s.projectId]: s.id }));
+    showTerminal();
+    if (s.status !== "blocked" && work.pending[s.id]) {
+      setRightTab("git");
+      setRightOpen(true);
+    }
+  };
   const openNextWaitingRef = useRef<() => void>(() => {});
   openNextWaitingRef.current = () => {
-    const next = nextWaitingSession(sessions, activeSessionId);
-    if (!next) return;
-    showAnswers(next.id, false); // questions are answered in the terminal
-    setActiveProjectId(next.projectId);
-    setActiveSessionByProject((prev) => ({ ...prev, [next.projectId]: next.id }));
-    showTerminal();
+    if (nextQueued) openQueued(nextQueued);
+  };
+
+  /** Go to the previous or next instruction. Full-screen CLIs keep theirs only in the answers. */
+  const jumpInstructionRef = useRef<(direction: -1 | 1) => void>(() => {});
+  jumpInstructionRef.current = (direction) => {
+    if (!activeSession || fileTabs.active) return;
+    const { id, command } = activeSession;
+    if (replyCli(command) && answerViews.has(id)) {
+      setJump({ sessionId: id, direction, seq: Date.now() });
+    } else if (replyCli(command) && isFullScreen(id)) {
+      if (direction < 0) showAnswers(id, true);
+    } else {
+      jumpToEntered(id, direction);
+    }
   };
 
   // Global keyboard shortcuts (⌘K / Ctrl+K command palette, split, new task, preview, settings)
@@ -978,7 +1083,12 @@ export default function App() {
       if (!mod || e.altKey) return;
 
       const key = e.key.toLowerCase();
-      if (!mac && key === "w" && e.shiftKey) {
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && (mac ? !e.shiftKey : e.shiftKey)) {
+        const field = (e.target as HTMLElement).closest("input, textarea, .cm-editor");
+        if (field && !field.classList.contains("xterm-helper-textarea")) return;
+        e.preventDefault();
+        jumpInstructionRef.current(e.key === "ArrowUp" ? -1 : 1);
+      } else if (!mac && key === "w" && e.shiftKey) {
         // Windows/Linux: Ctrl+W 는 셸의 단어 지우기라 그대로 두고 Ctrl+Shift+W 로 탭을 닫는다.
         e.preventDefault();
         closeFocusedTabRef.current();
@@ -1128,15 +1238,31 @@ export default function App() {
       onSelect: () => setSettingsOpen(true),
     });
 
-    if (sessions.some((s) => s.status === "blocked")) {
+    if (nextQueued) {
       items.push({
         id: "act-next-waiting",
         group: isKo ? "빠른 실행" : "Quick Actions",
-        label: isKo ? "가장 오래 기다린 작업 열기" : "Open longest-waiting agent",
+        label: isKo ? "다음 확인할 작업 열기" : "Open the next task to review",
         shortcut: mac ? "⌘⇧U" : "Ctrl+Shift+U",
-        keywords: "next waiting blocked attention approve",
+        keywords: "next waiting blocked attention approve review 확인",
         onSelect: () => openNextWaitingRef.current(),
       });
+    }
+
+    if (activeSessionId) {
+      for (const [direction, label, key] of [
+        [-1, isKo ? "이전 지시로 이동" : "Go to the previous instruction", "↑"],
+        [1, isKo ? "다음 지시로 이동" : "Go to the next instruction", "↓"],
+      ] as const) {
+        items.push({
+          id: `act-jump-${direction}`,
+          group: isKo ? "빠른 실행" : "Quick Actions",
+          label,
+          shortcut: mac ? `⌘${key}` : `Ctrl+Shift+${key}`,
+          keywords: "jump previous next prompt instruction 지시",
+          onSelect: () => jumpInstructionRef.current(direction),
+        });
+      }
     }
 
     if (sessions.length > 0) {
@@ -1188,6 +1314,7 @@ export default function App() {
     rightTab,
     projects,
     sessions,
+    nextQueued,
     handleAddProject,
     handleShutdownDaemon,
   ]);
@@ -1342,7 +1469,15 @@ export default function App() {
           sessions={sessions}
           interrupted={interrupted}
           nextWaitingShortcut={mac ? "⌘⇧U" : "Ctrl+Shift+U"}
-          onNextWaiting={() => openNextWaitingRef.current()}
+          queue={queue.map((s) => {
+            const check = checks.results[sessionRoot(s)];
+            return {
+              session: s,
+              files: work.pending[s.id]?.files ?? 0,
+              checkFailed: Boolean(work.pending[s.id]) && check?.state === "failed" && !check.stale,
+            };
+          })}
+          onOpenQueued={openQueued}
           onResumeInterrupted={(ids) => void resumeInterrupted(ids)}
           onDismissInterrupted={dismissInterrupted}
           activeSessionId={activeSessionId}
@@ -1570,7 +1705,7 @@ export default function App() {
                         {displaySessionTitle(settings.language, s.title)}
                       </span>
                     )}
-                    <StatusMark status={s.status} lang={settings.language} />
+                    <StatusMark status={s.status} lang={settings.language} unknown={isStatusUnknown(s)} />
                     {s.worktreeBranch && (
                       <span className="text-zinc-500 font-mono truncate">{s.worktreeBranch}</span>
                     )}
@@ -1756,6 +1891,7 @@ export default function App() {
                       cwd={s.cwd}
                       status={s.status}
                       statusMessage={s.statusMessage ?? undefined}
+                      jump={jump?.sessionId === s.id ? jump : null}
                       onShowTerminal={() => showAnswers(s.id, false)}
                     />
                   </Suspense>
@@ -1865,6 +2001,14 @@ export default function App() {
                       visible={tab.id === fileTabs.active?.id}
                       confirmClose={tab.id === fileTabs.confirmCloseId}
                       hasActiveSession={Boolean(activeSessionId)}
+                      review={
+                        tab.root === git.path && git.files.some((f) => f.path === tab.path)
+                          ? {
+                              checked: Boolean(reviewed.marks[tab.path]),
+                              onReview: (on) => void reviewFile(tab.path, on),
+                            }
+                          : null
+                      }
                       onPatch={fileTabs.patch}
                       onCancelClose={() => fileTabs.setConfirmCloseId(null)}
                       onClose={fileTabs.forceClose}
@@ -2071,6 +2215,15 @@ export default function App() {
                   lang={settings.language}
                   project={inspectedProject}
                   git={git}
+                  reviewed={reviewed}
+                  taskFiles={taskFiles}
+                  onNextTask={
+                    nextQueued && nextQueued.id !== activeSessionId ? () => openQueued(nextQueued) : null
+                  }
+                  checkConfig={(activeProject && checks.configs[activeProject.id]) ?? null}
+                  checkResult={(inspectedPath && checks.results[inspectedPath]) || null}
+                  onCheckConfig={(config) => activeProject && checks.setConfig(activeProject.id, config)}
+                  onRunCheck={(command) => inspectedPath && void checks.run(inspectedPath, command)}
                   hasActiveSession={Boolean(activeSessionId)}
                   crossReviewTargetLabel={reviewerCli?.name ?? null}
                   onSendFeedback={(prompt) =>
@@ -2115,6 +2268,7 @@ export default function App() {
         open={modalProject !== null}
         project={modalProject}
         clis={clis}
+        customClis={customClis}
         customPresets={
           modalProject ? customPresets.filter((cp) => cp.projectId === modalProject.id) : []
         }
@@ -2205,6 +2359,8 @@ export default function App() {
           setSettingsOpen(false);
           setInstallDialog(id);
         }}
+        customClis={customClis}
+        onCustomClis={setCustomClis}
         onShutdownDaemon={handleShutdownDaemon}
         onClose={() => setSettingsOpen(false)}
       />

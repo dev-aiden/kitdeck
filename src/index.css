@@ -227,6 +227,10 @@ button:disabled {
 }
 
 :is(.reynr-btn, .reynr-btn-soft, .reynr-btn-primary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   flex-shrink: 0;
   height: 32px;
   padding: 0 13px;

@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { CliId } from "../lib/clis";
+import type { CustomCli } from "../lib/customClis";
 import { useEffect } from "react";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import {
@@ -20,6 +22,8 @@ export interface SettingsModalProps {
   onChange: (next: AppSettings) => void;
   onRefreshClis: () => void;
   onInstallCli: (id: CliId) => void;
+  customClis: CustomCli[];
+  onCustomClis: (clis: CustomCli[]) => void;
   onShutdownDaemon: () => void;
   onClose: () => void;
 }
@@ -33,6 +37,8 @@ export function SettingsModal({
   onChange,
   onRefreshClis,
   onInstallCli,
+  customClis,
+  onCustomClis,
   onShutdownDaemon,
   onClose,
 }: SettingsModalProps) {
@@ -297,6 +303,7 @@ export function SettingsModal({
                   )}
                 </div>
               ))}
+              <CustomClis isKo={isKo} clis={customClis} onChange={onCustomClis} />
             </div>
           </div>
 
@@ -325,5 +332,82 @@ export function SettingsModal({
         </div>
       </div>
     </div>
+  );
+}
+
+/** CLIs Reynr doesn't know. It only starts the command the user gives. */
+function CustomClis({ isKo, clis, onChange }: { isKo: boolean; clis: CustomCli[]; onChange: (clis: CustomCli[]) => void }) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [command, setCommand] = useState("");
+  return (
+    <>
+      {clis.map((c) => (
+        <div key={c.id} className="min-h-11 flex items-center gap-3">
+          <SessionKindIcon command={c.command} title={c.name} className="w-4 h-4" />
+          <div className="min-w-0 flex-1">
+            <div className="text-zinc-100">{c.name}</div>
+            <div className="text-xs text-zinc-400 font-mono truncate">{c.command}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onChange(clis.filter((o) => o.id !== c.id))}
+            className="reynr-icon-btn"
+            aria-label={isKo ? `${c.name} 목록에서 빼기` : `Remove ${c.name}`}
+            title={isKo ? "목록에서 빼기" : "Remove from the list"}
+          >
+            <LineIcon name="close" />
+          </button>
+        </div>
+      ))}
+      {adding ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!name.trim() || !command.trim()) return;
+            onChange([...clis, { id: `cli-${Date.now()}`, name: name.trim(), command: command.trim() }]);
+            setAdding(false);
+            setName("");
+            setCommand("");
+          }}
+          className="pt-2 space-y-2"
+        >
+          <div className="flex gap-2">
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={isKo ? "이름" : "Name"}
+              aria-label={isKo ? "CLI 이름" : "CLI name"}
+              className="reynr-input w-1/3"
+            />
+            <input
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              placeholder={isKo ? "실행할 명령" : "Command to run"}
+              aria-label={isKo ? "실행할 명령" : "Command to run"}
+              className="reynr-input flex-1 min-w-0 font-mono"
+            />
+          </div>
+          <p className="text-xs text-zinc-400">
+            {isKo
+              ? "상태를 알려 주지 않는 CLI는 “상태 모름”으로 나오고, 자동 기록과 알림이 없습니다."
+              : "A CLI that doesn't report its status shows “No status” and has no automatic history or notifications."}
+          </p>
+          <div className="flex justify-end gap-1.5">
+            <button type="button" onClick={() => setAdding(false)} className="reynr-btn">
+              {isKo ? "취소" : "Cancel"}
+            </button>
+            <button type="submit" disabled={!name.trim() || !command.trim()} className="reynr-btn-primary">
+              {isKo ? "추가" : "Add"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" onClick={() => setAdding(true)} className="h-9 text-xs text-zinc-400 hover:text-zinc-100 transition">
+          {isKo ? "+ 다른 CLI 추가" : "+ Add another CLI"}
+        </button>
+      )}
+    </>
   );
 }

@@ -38,6 +38,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
   - `replies.rs`: CLI가 이 컴퓨터에 남긴 대화 기록에서 답변만 읽는다(아래 "답변 보기")
   - `history.rs`: 작업 기록(아래)
   - `collab.rs`: 작업끼리 맡기기와 `reynr task` 명령(아래)
+  - `checks.rs`: 사용자가 정한 검사 명령 실행·멈추기
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
 - **저장소**: `reynrhq/reynr`(2026-12에 `dev-aiden`에서 옮김). `dev-aiden/reynr`를 다시 만들면 예전 버전의 새 버전 확인과 Homebrew 연결이 끊기므로 만들지 않는다. 앱 식별자 `dev.aiden.reynr`는 저장된 데이터 위치라 바꾸지 않는다
@@ -66,6 +67,18 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 되돌리기는 끝 트리를 공통 조상으로 한 `git merge-tree --write-tree`(Git 2.38 이상). 겹친 파일이 있으면 아무것도 바꾸지 않고 묻는다. 되돌리기도 기록이라 그것을 되돌리면 "되돌리기 취소"가 된다
 - 지시 내용은 저장하지 않는다. 제목은 바뀐 파일 이름. 자동 기록만 200개·30일로 정리하고 체크포인트는 지우지 않는다
 - 체크포인트를 저장하면 `기록` 탭을 열고 그 항목을 펼친다. 저장만 하고 어디 있는지 알려 주지 않는 화면을 만들지 않는다
+
+## 확인하고 커밋하기 (`lib/reviewQueue.ts`, `lib/useReviewQueue.ts`, `lib/useReviewedFiles.ts`, `GitSafetyPanel.tsx`)
+- 확인할 작업 = 대답을 기다리는 작업 + 확인하지 않은 자동 기록(`TurnInfo.session`)이 있는 작업 + 보지 않은 사이 끝난 작업. 기다리는 것이 먼저다
+- 확인함은 파일 내용의 id(`git_file_ids`)와 함께 localStorage에 둔다. 내용이 달라지면 풀린다. `git_commit_and_push`는 커밋 직전에 id를 다시 비교하고 다르면 거부한다. 이 비교를 빼지 않는다
+- 확인한 파일이 있으면 그것만, 없으면 모든 변경을 커밋한다. 어느 쪽인지 버튼 옆에 항상 쓴다
+- 검사(`CheckRow.tsx`, `lib/useChecks.ts`, `checks.rs`)는 사용자가 정한 명령만 실행한다. 자동 실행은 프로젝트마다 켠다. 검사 뒤 파일 내용이 바뀌면 오래된 결과로 표시한다
+
+## 다른 CLI (`lib/customClis.ts`)
+- 사용자가 적은 명령을 그대로 실행할 뿐이다. OSC로 상태를 보낸 적이 없으면 "상태 모름"이고, 화면 글자로 추측한 상태를 쓰지 않는다
+
+## 지시 이동
+- ⌘↑/⌘↓(Windows는 Ctrl+Shift+↑/↓). 세 CLI는 화면 전체를 다시 그려 스크롤할 줄이 없으므로 답변 보기에서 이동한다. 셸은 Enter를 누른 줄로 이동한다
 
 ## 작업끼리 맡기기 (`collab.rs`, `HandOffDialog.tsx`)
 - 받는 에이전트의 터미널에 사용자가 하듯 입력한다. CLI의 승인 질문과 샌드박스가 그대로 적용된다. 셸에는 절대 입력하지 않는다

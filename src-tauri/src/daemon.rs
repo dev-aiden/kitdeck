@@ -334,6 +334,37 @@ fn send_json_line(stream: &mut TcpStream, msg: &DaemonResponse) -> std::io::Resu
     stream.flush()
 }
 
+/// Program and options of a command line. Double quotes keep spaces together.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn split_command(command: &str) -> Vec<String> {
+    if std::path::Path::new(command).is_file() {
+        return vec![command.to_string()];
+    }
+    let mut words = Vec::new();
+    let (mut word, mut quoted, mut started) = (String::new(), false, false);
+    for c in command.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if std::mem::take(&mut started) {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            c => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}
+
 /// Returns `(CommandBuilder, Option<String>)` where the optional string is an
 /// initial command line to send into the interactive login shell once it starts.
 fn build_session_command(command: Option<&str>, args: &[String]) -> (CommandBuilder, Option<String>) {
@@ -341,10 +372,13 @@ fn build_session_command(command: Option<&str>, args: &[String]) -> (CommandBuil
 
     #[cfg(target_os = "windows")]
     {
-        let program = trimmed.map(resolve_command).unwrap_or_else(|| {
+        // There is no shell in between here, so a command with options is taken apart.
+        let words = trimmed.map(split_command).unwrap_or_default();
+        let program = words.first().map(|p| resolve_command(p)).unwrap_or_else(|| {
             std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
         });
         let mut cmd = CommandBuilder::new(program);
+        cmd.args(words.iter().skip(1));
         cmd.args(args);
         (cmd, None)
     }
@@ -1145,6 +1179,13 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn takes_a_command_line_apart() {
+        assert_eq!(split_command("gemini"), ["gemini"]);
+        assert_eq!(split_command("  aider --model  \"a b\" \"\""), ["aider", "--model", "a b", ""]);
+        assert_eq!(split_command(r#""C:\My Tools\x.cmd" -v"#), [r"C:\My Tools\x.cmd", "-v"]);
     }
 
     #[cfg(not(target_os = "windows"))]

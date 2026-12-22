@@ -37,6 +37,8 @@ export interface FileTabPaneProps {
   visible: boolean;
   confirmClose: boolean;
   hasActiveSession: boolean;
+  /** Null when the file has no changes to review. */
+  review: { checked: boolean; onReview: (on: boolean) => void } | null;
   onPatch: (id: string, change: Partial<FileTab>) => void;
   onCancelClose: () => void;
   /** Close without asking again. */
@@ -85,6 +87,7 @@ export default function FileTabPane({
   visible,
   confirmClose,
   hasActiveSession,
+  review,
   onPatch,
   onCancelClose,
   onClose,
@@ -579,6 +582,26 @@ export default function FileTabPane({
           >
             <LineIcon name="chat" />
           </button>
+          {view === "diff" && review && (
+            <button
+              type="button"
+              disabled={tab.dirty || blocked}
+              onClick={() => review.onReview(!review.checked)}
+              className={review.checked ? "reynr-btn" : "reynr-btn-soft"}
+              title={
+                review.checked
+                  ? isKo
+                    ? "확인함 표시 지우기"
+                    : "Take the reviewed mark off"
+                  : isKo
+                    ? "확인함으로 표시하고 다음 파일로"
+                    : "Mark reviewed and open the next file"
+              }
+            >
+              {review.checked && <LineIcon name="check" className="w-3.5 h-3.5 text-emerald-400" />}
+              {review.checked ? (isKo ? "확인함" : "Reviewed") : isKo ? "확인하고 다음" : "Reviewed, next"}
+            </button>
+          )}
           {differs && (
             <button
               type="button"

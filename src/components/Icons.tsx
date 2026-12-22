@@ -329,6 +329,8 @@ const LINE_ICONS = {
   bellOff: "M5.200 3.200A4 4 0 0 1 12 6c0 1.500.300 2.600.600 3.400M4 6.200c0 3.500-1.500 4.500-1.500 5.300H11M6.600 13.800c.3.500.8.700 1.400.700s1.100-.200 1.400-.700M2 2l12 12",
   branch: "M4.500 5.500v5M4.500 5.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3ZM4.500 13.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3ZM11.500 6.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3ZM11.500 6.500c0 2.500-3 2.500-5 3",
   chat: "M3.500 3h9A1.500 1.500 0 0 1 14 4.500v5a1.500 1.500 0 0 1-1.500 1.500H8l-3.500 2.700V11h-1A1.500 1.500 0 0 1 2 9.500v-5A1.500 1.500 0 0 1 3.500 3Z",
+  play: "M5 3.200v9.600L12.500 8 5 3.200Z",
+  stop: "M4.500 4.500h7v7h-7v-7Z",
   check: "m3 8.500 3.200 3.200L13 4.800",
   close: "m4 4 8 8M12 4l-8 8",
   diff: "M8 3v6M5 6h6M5 12.500h6",
@@ -383,7 +385,21 @@ export function LineIcon({ name, className = "w-3.5 h-3.5" }: IconProps & { name
 }
 
 /** Each state has its own shape, so colour is never the only difference. Idle shows nothing. */
-export function StatusMark({ status, lang }: { status: AgentStatus; lang: UiLanguage }) {
+export function StatusMark({
+  status,
+  lang,
+  unknown = false,
+}: {
+  status: AgentStatus;
+  lang: UiLanguage;
+  /** The CLI does not report what it is doing. */
+  unknown?: boolean;
+}) {
+  if (unknown) {
+    return (
+      <span className="shrink-0 text-[11px] text-zinc-500">{lang === "ko" ? "상태 모름" : "No status"}</span>
+    );
+  }
   const label = statusLabel(lang, status);
   if (status === "idle") return null;
   if (status === "blocked") {

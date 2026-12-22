@@ -7,7 +7,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
-import { registerTerminal } from "../lib/terminalText";
+import { markEntered, registerTerminal } from "../lib/terminalText";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import {
@@ -219,6 +219,15 @@ export function TerminalPane({
         return false;
       }
 
+      // Moving between instructions is handled by the app window.
+      if (
+        (ev.key === "ArrowUp" || ev.key === "ArrowDown") &&
+        !ev.altKey &&
+        (mac ? ev.metaKey && !ev.ctrlKey && !ev.shiftKey : ev.ctrlKey && ev.shiftKey && !ev.metaKey)
+      ) {
+        return false;
+      }
+
       return true;
     });
 
@@ -252,6 +261,7 @@ export function TerminalPane({
     };
 
     const dataDisposable = term.onData((data) => {
+      if (data === "\r") markEntered(sessionId);
       // When user answers a heuristic blocked prompt, clear blocked state back to working.
       if (!oscSupported && heuristicState === "blocked" && (data.includes("\r") || data.length > 0)) {
         heuristicState = "working";

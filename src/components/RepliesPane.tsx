@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { WorkSummary } from "./Activity";
 import { LineIcon } from "./Icons";
 import { CopyButton, Markdown } from "./Markdown";
@@ -17,6 +17,8 @@ export interface RepliesPaneProps {
   cwd: string;
   status: AgentStatus;
   statusMessage?: string;
+  /** Go to the previous (-1) or next (1) instruction. Each request has its own number. */
+  jump: { direction: -1 | 1; seq: number } | null;
   onShowTerminal: () => void;
 }
 
@@ -28,6 +30,7 @@ export default function RepliesPane({
   cwd,
   status,
   statusMessage,
+  jump,
   onShowTerminal,
 }: RepliesPaneProps) {
   const replies = useConversation({ sessionId, cli, cwd, status }, true, REFRESH_MS);
@@ -37,6 +40,26 @@ export default function RepliesPane({
   useEffect(() => {
     if (lastPrompt) lastRef.current?.scrollIntoView({ block: "start" });
   }, [lastPrompt]);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const move = useCallback((direction: -1 | 1) => {
+    const page = scrollRef.current;
+    if (!page) return;
+    const top = page.getBoundingClientRect().top;
+    // The one being read is within a few pixels of the top; go past it.
+    const starts = [...page.querySelectorAll("article")].filter((a) => {
+      const y = a.getBoundingClientRect().top - top;
+      return direction < 0 ? y < -4 : y > 4;
+    });
+    (direction < 0 ? starts[starts.length - 1] : starts[0])?.scrollIntoView({ block: "start" });
+  }, []);
+  // A request made before the page was opened only opens it.
+  const handledRef = useRef(jump?.seq);
+  useEffect(() => {
+    if (!jump || handledRef.current === jump.seq) return;
+    handledRef.current = jump.seq;
+    move(jump.direction);
+  }, [jump, move]);
 
   return (
     <div
@@ -59,7 +82,30 @@ export default function RepliesPane({
         </button>
       )}
       {turns.length > 0 ? (
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="relative flex-1 min-h-0 flex flex-col">
+        {turns.length > 1 && (
+          <div className="absolute right-3 top-3 z-10 flex rounded-lg bg-zinc-900">
+            <button
+              type="button"
+              onClick={() => move(-1)}
+              className="reynr-icon-btn"
+              aria-label={tr(lang, "이전 지시", "Previous instruction")}
+              title={tr(lang, "이전 지시", "Previous instruction")}
+            >
+              <LineIcon name="arrowUp" />
+            </button>
+            <button
+              type="button"
+              onClick={() => move(1)}
+              className="reynr-icon-btn"
+              aria-label={tr(lang, "다음 지시", "Next instruction")}
+              title={tr(lang, "다음 지시", "Next instruction")}
+            >
+              <LineIcon name="arrowDown" />
+            </button>
+          </div>
+        )}
+        <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
           <div className="max-w-[760px] mx-auto px-7">
             {turns.map((turn, i) => {
               const last = i === turns.length - 1;
@@ -95,6 +141,7 @@ export default function RepliesPane({
               );
             })}
           </div>
+        </div>
         </div>
       ) : (
         <div className="flex-1 flex items-center justify-center p-8 text-center">

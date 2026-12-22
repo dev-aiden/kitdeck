@@ -1,4 +1,5 @@
 import { AGENT_CLIS, type CliId } from "../lib/clis";
+import type { CustomCli } from "../lib/customClis";
 import { useEffect, useState, type ReactNode } from "react";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import type { CustomPreset } from "../lib/presets";
@@ -24,6 +25,7 @@ export interface NewSessionModalProps {
   clis: DetectedCli[];
   customPresets?: CustomPreset[];
   onClose: () => void;
+  customClis: CustomCli[];
   onInstallCli: (id: CliId) => void;
   onLaunch: (
     title: string,
@@ -41,6 +43,7 @@ export function NewSessionModal({
   open,
   project,
   clis,
+  customClis,
   customPresets = [],
   onClose,
   onInstallCli,
@@ -50,7 +53,7 @@ export function NewSessionModal({
   onRemoveCustomPreset,
 }: NewSessionModalProps) {
   const isKo = lang === "ko";
-  const [selectedSingle, setSelectedSingle] = useState<CliId | "shell">("claude");
+  const [selectedSingle, setSelectedSingle] = useState<string>("claude");
   const [devCommand, setDevCommand] = useState("npm run dev");
   const [isolated, setIsolated] = useState(false);
   const [taskName, setTaskName] = useState("");
@@ -93,15 +96,18 @@ export function NewSessionModal({
   const handleLaunchSelectedSingle = () => {
     const agent = AGENT_CLIS.find((a) => a.id === selectedSingle);
     const cli = clis.find((c) => c.id === selectedSingle && c.installed);
+    const custom = customClis.find((c) => c.id === selectedSingle);
     if (agent && cli) {
       onLaunch(agent.name, cli.command, undefined, launchOpts());
+    } else if (custom) {
+      onLaunch(custom.name, custom.command, undefined, launchOpts());
     } else {
       onLaunch(isKo ? "일반 셸" : "Shell", undefined, undefined, launchOpts());
     }
     finishClose();
   };
 
-  const row = (id: CliId | "shell", icon: ReactNode, name: string, desc: string, installed: boolean) => {
+  const row = (id: string, icon: ReactNode, name: string, desc: string, installed: boolean) => {
     const selected = installed && selectedSingle === id;
     return (
       <button
@@ -159,6 +165,9 @@ export function NewSessionModal({
                 installed
               );
             })}
+            {customClis.map((c) =>
+              row(c.id, <SessionKindIcon command={c.command} title={c.name} className="w-4 h-4" />, c.name, c.command, true)
+            )}
             {row(
               "shell",
               <SessionKindIcon title="Shell" className="w-4 h-4" />,

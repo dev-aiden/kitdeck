@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 
+mod checks;
 mod cli;
 mod collab;
 mod daemon;
@@ -211,6 +212,10 @@ pub fn run() {
             git::git_merge_worktree,
             git::git_remove_worktree,
             git::git_commit_and_push,
+            git::git_file_ids,
+            git::git_push,
+            checks::run_check,
+            checks::stop_check,
             gh::gh_pr_status,
             gh::gh_create_pr,
             gh::gh_fetch_pr_comments,

@@ -52,6 +52,8 @@ export interface TurnInfo {
   kind: "turn" | "undo";
   title: string;
   command: string | null;
+  /** Session that did the work; empty in records of older versions. */
+  session?: string;
   started_ms: number;
   ended_ms: number;
   files: number;
@@ -290,10 +292,39 @@ export async function removeGitWorktree(
 export async function commitAndPushGit(
   projectDir: string,
   message: string,
-  push: boolean
+  push: boolean,
+  /** Reviewed files with what they contained; without it every change is committed. */
+  files?: Record<string, string>
 ): Promise<string> {
   if (!isTauriRuntime()) return push ? "커밋 및 푸시 완료 (preview)" : "커밋 완료 (preview)";
-  return invoke<string>("git_commit_and_push", { projectDir, message, push });
+  return invoke<string>("git_commit_and_push", { projectDir, message, push, files: files ?? null });
+}
+
+/** What each file contains right now, as an id that changes with the contents. */
+export async function getFileIds(projectDir: string, paths: string[]): Promise<Record<string, string>> {
+  if (!isTauriRuntime() || paths.length === 0) return {};
+  return invoke<Record<string, string>>("git_file_ids", { projectDir, paths });
+}
+
+export async function pushGit(projectDir: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("git_push", { projectDir });
+}
+
+export interface CheckResult {
+  ok: boolean;
+  code: number | null;
+  stopped: boolean;
+  output: string;
+  ms: number;
+}
+
+export async function runCheck(projectDir: string, command: string): Promise<CheckResult> {
+  return invoke<CheckResult>("run_check", { projectDir, command });
+}
+
+export async function stopCheck(projectDir: string): Promise<void> {
+  return invoke("stop_check", { projectDir });
 }
 
 export interface SessionMeta {
