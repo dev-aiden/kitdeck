@@ -240,10 +240,8 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
     let id = format!("cp-{ts}");
     let ref_name = format!("{CHECKPOINT_REF_PREFIX}{id}");
 
-    let tmp_index = std::env::temp_dir().join(format!(
-        "reynr-index-{}-{ts}",
-        std::process::id()
-    ));
+    // Unique per call: checkpoints of two projects can start in the same millisecond.
+    let tmp_index = std::env::temp_dir().join(format!("reynr-index-{}", uuid::Uuid::new_v4()));
 
     let add_out = Command::new("git")
         .args(["add", "-A"])
@@ -805,6 +803,28 @@ mod tests {
         assert!(list.len() >= 2);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn checkpoints_of_many_projects_can_run_at_once() {
+        let root = std::env::temp_dir().join(format!("reynr-parallel-test-{}", uuid::Uuid::new_v4()));
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let (dir, start) = (root.join(format!("p{n}")), &start);
+                scope.spawn(move || {
+                    fs::create_dir_all(&dir).unwrap();
+                    git_init_repo_sync(dir.to_string_lossy().into_owned()).expect("git init");
+                    fs::write(dir.join(format!("only-{n}.txt")), "x\n").unwrap();
+                    start.wait();
+                    let cp = create_checkpoint_internal(&dir, "동시 저장").expect("checkpoint");
+                    let out = run_git(&dir, &["ls-tree", "--name-only", &cp.ref_name]).unwrap();
+                    let files = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    assert_eq!(files, format!("only-{n}.txt"));
+                });
+            }
+        });
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
