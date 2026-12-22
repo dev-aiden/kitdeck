@@ -1668,7 +1668,7 @@ export default function App() {
                 }`}
               >
                 <div
-                  className="text-zinc-100 h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline flex items-center justify-between gap-2 text-xs"
+                  className="text-zinc-100 min-h-10 py-1.5 shrink-0 pl-3.5 pr-2 border-b border-hairline flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest("button, select")) return;
                     e.currentTarget.parentElement
@@ -1676,7 +1676,7 @@ export default function App() {
                       ?.focus();
                   }}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-28 max-w-full flex-1">
                     <SessionKindIcon
                       command={s.command}
                       title={s.title}
@@ -1711,7 +1711,7 @@ export default function App() {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-1 ml-auto">
                     {cli && (
                       <div className="reynr-segment" role="group" aria-label={tr(settings.language, "보기", "View")}>
                         <button type="button" aria-pressed={!answers} onClick={() => showAnswers(s.id, false)}>
@@ -1790,7 +1790,7 @@ export default function App() {
                                 }, 6000);
                               });
                           }}
-                          className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-medium transition"
+                          className="reynr-btn-soft"
                           title={tr(settings.language, "병합 전 자동 백업 후 메인 브랜치에 병합하고 작업 공간을 정리합니다", "Back up, merge into the main branch, and clean up the workspace")}
                         >
                           {tr(settings.language, "병합하기", "Merge")}
@@ -1801,12 +1801,29 @@ export default function App() {
                             const wtPath = s.worktreePath!;
                             const wtBranch = s.worktreeBranch!;
                             closeSession(s.id);
+                            const toast = (title: string, body: string, kind: "done" | "blocked") => {
+                              const id = `toast-${Date.now()}`;
+                              setToasts((list) => [
+                                ...list.slice(-3),
+                                { id, projectId: activeProject.id, sessionId: "", title, body, kind },
+                              ]);
+                              setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), 6000);
+                            };
                             void removeGitWorktree(activeProject.path, wtPath, wtBranch).then(
-                              () => setGitRefreshTick((n) => n + 1)
+                              (backedUp) => {
+                                setGitRefreshTick((n) => n + 1);
+                                if (backedUp)
+                                  toast(
+                                    tr(langRef.current, "작업 공간을 지웠습니다", "Workspace deleted"),
+                                    tr(langRef.current, "병합하지 않은 내용은 기록에 백업했습니다.", "Unmerged changes are backed up in History."),
+                                    "done"
+                                  );
+                              },
+                              (err) => toast(tr(langRef.current, "작업 공간을 지우지 못했습니다", "Workspace not deleted"), String(err), "blocked")
                             );
                           }}
-                          className="px-1.5 py-0.5 rounded border border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 text-[11px] transition"
-                          title={tr(settings.language, "병합하지 않고 이 독립 작업 공간을 삭제합니다", "Delete this isolated workspace without merging")}
+                          className="reynr-icon-btn"
+                          title={tr(settings.language, "병합하지 않고 이 독립 작업 공간을 지웁니다. 바뀐 내용은 기록에 백업합니다", "Delete this isolated workspace without merging. Its changes are backed up in History")}
                         >
                           {tr(settings.language, "정리", "Discard")}
                         </button>
@@ -1828,18 +1845,10 @@ export default function App() {
                               [activeProject.id]: prevPrimary,
                             }));
                           }}
-                          className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                          className="reynr-icon-btn"
                           title={tr(settings.language, "좌우 패인 교체", "Swap panes")}
                         >
                           <LineIcon name="swap" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSplitOpen(false)}
-                          className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
-                          title={tr(settings.language, "2분할 닫기 (세션은 백그라운드 유지)", "Close split (session keeps running)")}
-                        >
-                          {tr(settings.language, "분할 닫기", "Close split")}
                         </button>
                       </>
                     )}

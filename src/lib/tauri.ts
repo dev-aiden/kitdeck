@@ -284,13 +284,14 @@ export async function mergeGitWorktree(
   return invoke<string>("git_merge_worktree", { projectDir, worktreePath, branchName });
 }
 
+/** True when changes that were not merged have been saved as a checkpoint first. */
 export async function removeGitWorktree(
   projectDir: string,
   worktreePath: string,
   branchName: string
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("git_remove_worktree", { projectDir, worktreePath, branchName });
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("git_remove_worktree", { projectDir, worktreePath, branchName });
 }
 
 export async function commitAndPushGit(

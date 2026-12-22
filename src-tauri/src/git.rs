@@ -976,20 +976,63 @@ fn git_merge_worktree_sync(
     Ok(format!("{branch_name} 병합 완료"))
 }
 
+/// Whether the workspace holds anything the project folder does not have yet.
+fn has_unmerged_work(dir: &Path, wt_dir: &Path) -> bool {
+    let clean = run_git(wt_dir, &["status", "--porcelain"])
+        .is_ok_and(|o| o.status.success() && o.stdout.iter().all(u8::is_ascii_whitespace));
+    let merged = run_git(wt_dir, &["rev-parse", "HEAD"])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .and_then(|head| run_git(dir, &["merge-base", "--is-ancestor", &head, "HEAD"]).ok())
+        .is_some_and(|o| o.status.success());
+    !clean || !merged
+}
+
+/// Returns whether unmerged work was backed up as a checkpoint before deleting.
 fn git_remove_worktree_sync(
     project_dir: String,
     worktree_path: String,
     branch_name: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let dir = Path::new(&project_dir);
+    let wt_dir = Path::new(&worktree_path);
     if !dir.is_dir() {
         return Err("프로젝트 폴더를 찾을 수 없습니다.".to_string());
     }
-    let _ = run_git(dir, &["worktree", "remove", "--force", &worktree_path]);
-    if is_app_branch(&branch_name) {
-        let _ = run_git(dir, &["branch", "-D", &branch_name]);
+    if !is_app_branch(&branch_name) {
+        return Err("Reynr가 만든 작업 공간만 지울 수 있습니다.".to_string());
     }
-    Ok(())
+    let mut backed_up = false;
+    if wt_dir.is_dir() {
+        // The folder may be left over from an earlier try; it is no workspace of its own then.
+        let is_workspace = wt_dir.join(".git").exists();
+        if is_workspace && has_unmerged_work(dir, wt_dir) {
+            create_checkpoint_internal(wt_dir, &format!("작업 공간 정리 전 자동 백업 ({branch_name})"))
+                .map_err(|e| format!("백업하지 못해 지우지 않았습니다: {e}"))?;
+            backed_up = true;
+        }
+        // Windows keeps a folder locked until the programs that were running in it are gone.
+        for attempt in 0..10 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+            let out = run_git(dir, &["worktree", "remove", "--force", &worktree_path])?;
+            // Git forgets the workspace even when some files could not be deleted.
+            if !out.status.success() && !wt_dir.join(".git").exists() {
+                let _ = fs::remove_dir_all(wt_dir);
+            }
+            if !wt_dir.exists() {
+                break;
+            }
+        }
+        if wt_dir.exists() {
+            return Err(format!("다른 프로그램이 사용 중이라 폴더를 지우지 못했습니다: {worktree_path}"));
+        }
+    }
+    let _ = run_git(dir, &["worktree", "prune"]);
+    let _ = run_git(dir, &["branch", "-D", &branch_name]);
+    Ok(backed_up)
 }
 
 #[tauri::command]
@@ -1024,7 +1067,7 @@ pub async fn git_remove_worktree(
     project_dir: String,
     worktree_path: String,
     branch_name: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         git_remove_worktree_sync(project_dir, worktree_path, branch_name)
     })
@@ -1615,8 +1658,20 @@ mod tests {
             "done"
         );
 
-        git_remove_worktree_sync(repo_str, wt.path.clone(), wt.branch).expect("remove worktree");
+        let backed_up = git_remove_worktree_sync(repo_str.clone(), wt.path.clone(), wt.branch).expect("remove worktree");
+        assert!(!backed_up, "everything was merged");
         assert!(!Path::new(&wt.path).exists());
+
+        // Work that was never merged stays available as a checkpoint of the project.
+        let wt = git_create_worktree_sync(repo_str.clone(), Some("drop".into()), false).unwrap();
+        fs::write(Path::new(&wt.path).join("draft.txt"), "unmerged\n").unwrap();
+        assert!(git_remove_worktree_sync(repo_str.clone(), wt.path.clone(), wt.branch).unwrap());
+        assert!(!Path::new(&wt.path).exists());
+        let saved = run_git(&repo, &["for-each-ref", "--format=%(refname)", CHECKPOINT_REF_PREFIX]).unwrap();
+        let kept = String::from_utf8_lossy(&saved.stdout).lines().any(|r| {
+            run_git(&repo, &["show", &format!("{r}:draft.txt")]).is_ok_and(|o| o.stdout == b"unmerged\n")
+        });
+        assert!(kept);
 
         let _ = fs::remove_dir_all(&root);
     }

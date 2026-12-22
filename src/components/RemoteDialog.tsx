@@ -1,9 +1,9 @@
-import { useEffect } from "react";
 import { remoteCommand } from "../lib/clis";
 import type { TerminalSession } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
 import { submitPrompt } from "../lib/tauri";
 import { replyCli } from "../lib/terminalText";
+import { useDialog } from "../lib/useDialog";
 
 /** Turns on the CLI's own remote access. Reynr opens no port and sees none of the traffic. */
 export function RemoteDialog({
@@ -18,11 +18,7 @@ export function RemoteDialog({
   const isKo = lang === "ko";
   const remote = remoteCommand(replyCli(session.command));
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const overlay = useDialog(true, onClose);
 
   if (!remote) return null;
   const busy = session.status === "working" || session.status === "blocked";
@@ -47,6 +43,7 @@ export function RemoteDialog({
 
   return (
     <div
+      ref={overlay}
       className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >

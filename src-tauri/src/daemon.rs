@@ -665,8 +665,7 @@ pub(crate) fn spawn_in_daemon(
                                 let update = match event {
                                     OscEvent::Query => {
                                         if let Some(sess) = guard.sessions.get_mut(&session_id) {
-                                            let _ =
-                                                sess.writer.write_all(OSC_7501_REPLY.as_bytes());
+                                            let _ = sess.writer.write_all(status_reply().as_bytes());
                                             let _ = sess.writer.flush();
                                         }
                                         continue;
@@ -752,6 +751,18 @@ pub(crate) fn spawn_in_daemon(
     });
 
     Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn status_reply() -> String {
+    OSC_7501_REPLY.to_string()
+}
+
+/// The Windows console swallows such a sequence when it arrives as text, but passes on the same
+/// characters as key presses (win32-input-mode).
+#[cfg(target_os = "windows")]
+fn status_reply() -> String {
+    OSC_7501_REPLY.chars().map(|c| format!("\x1b[0;0;{};1;0;1_", c as u32)).collect()
 }
 
 /// Arguments that start a CLI with its first instruction. The text travels in an environment
@@ -1301,7 +1312,7 @@ process.stdout.write('\x1b]7501;?\x1b\\HELLO \ud55c\uae00\x1b]7501;state=idle:ap
             assert!(statuses.iter().any(|s| s == "Done/Osc"), "{statuses:?}");
             let got = fs::read_to_string(dir.join("got.txt")).unwrap();
             println!("typed in: {got:?}");
-            assert!(got.contains("7501;"), "no answer to the status question: {got:?}");
+            assert!(got.contains(OSC_7501_REPLY), "no answer to the status question: {got:?}");
             assert!(got.contains("a & echo x > hacked.txt \"q\" %PATH%"), "{got:?}");
             assert!(got.contains("둘째 줄"), "{got:?}");
             assert!(!dir.join("hacked.txt").exists());

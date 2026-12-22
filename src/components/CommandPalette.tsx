@@ -158,7 +158,7 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
           )}
         </div>
 
-        <div className="px-3.5 py-1.5 border-t border-hairline bg-zinc-950/60 flex items-center justify-between text-[10px] text-zinc-500">
+        <div className="px-3.5 py-1.5 border-t border-hairline bg-zinc-950/60 flex items-center justify-between text-[11px] text-zinc-500">
           <span>↑↓ {isKo ? "이동" : "Navigate"} · ↵ {isKo ? "실행" : "Select"}</span>
           <span>Reynr Command Palette</span>
         </div>

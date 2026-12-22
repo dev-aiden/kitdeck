@@ -652,13 +652,25 @@ fn codex_sessions(root: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Windows writes the same folder with either slash, any letter case, and sometimes `\\\\?\\` in front.
+fn same_folder(recorded: &str, cwd: &Path) -> bool {
+    if !cfg!(windows) {
+        return Path::new(recorded) == cwd;
+    }
+    let plain = |p: &str| {
+        let p = p.replace('/', "\\").to_lowercase();
+        p.strip_prefix(r"\\?\").unwrap_or(&p).trim_end_matches('\\').to_string()
+    };
+    plain(recorded) == plain(&cwd.to_string_lossy())
+}
+
 fn codex_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
     newest_first(codex_sessions(root))
         .into_iter()
         .take(MAX_CODEX_FILES)
         .filter(|path| {
             first_line(path).is_some_and(|v| {
-                Path::new(str_at(&v, "/payload/cwd")) == cwd
+                same_folder(str_at(&v, "/payload/cwd"), cwd)
                     && !v["payload"]["parent_thread_id"].is_string()
             })
         })
@@ -679,7 +691,7 @@ fn copilot_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
         .into_iter()
         .take(MAX_CODEX_FILES)
         .filter(|path| {
-            first_line(path).is_some_and(|v| Path::new(str_at(&v, "/data/context/cwd")) == cwd)
+            first_line(path).is_some_and(|v| same_folder(str_at(&v, "/data/context/cwd"), cwd))
         })
         .take(MAX_CANDIDATES)
         .collect()

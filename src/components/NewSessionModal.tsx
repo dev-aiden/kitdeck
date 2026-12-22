@@ -6,6 +6,7 @@ import type { CustomPreset } from "../lib/presets";
 import type { Project } from "../lib/projects";
 import type { UiLanguage } from "../lib/settings";
 import type { DetectedCli } from "../lib/tauri";
+import { useDialog } from "../lib/useDialog";
 
 export interface PresetLaunchSpec {
   primary: { title: string; command?: string; initialInput?: string };
@@ -72,14 +73,7 @@ export function NewSessionModal({
     setSelectedSingle(firstInstalled ?? "shell");
   }, [open, firstInstalled]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [open, onClose]);
+  const overlay = useDialog(open && project !== null, onClose);
 
   if (!open || !project) return null;
 
@@ -136,6 +130,7 @@ export function NewSessionModal({
 
   return (
     <div
+      ref={overlay}
       className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={finishClose}
     >

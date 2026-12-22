@@ -7,6 +7,7 @@ import type { TerminalSession } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
 import { isWindows, readReplies, submitPrompt, type DetectedCli } from "../lib/tauri";
 import { replyCli, terminalText } from "../lib/terminalText";
+import { useDialog } from "../lib/useDialog";
 
 export interface HandOffDialogProps {
   lang: UiLanguage;
@@ -56,11 +57,7 @@ export function HandOffDialog({
     };
   }, [from.id]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.isComposing && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const overlay = useDialog(true, onClose);
 
   const send = async () => {
     if (!text.trim() || busy) return;
@@ -110,6 +107,7 @@ export function HandOffDialog({
 
   return (
     <div
+      ref={overlay}
       className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >

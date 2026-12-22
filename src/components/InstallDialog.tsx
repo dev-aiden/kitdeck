@@ -5,6 +5,7 @@ import { AGENT_CLIS, type CliId } from "../lib/clis";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { npmAvailable, openExternalUrl } from "../lib/tauri";
+import { useDialog } from "../lib/useDialog";
 
 /** Installs a CLI with its own command, run in a terminal the user can watch. */
 export function InstallDialog({
@@ -25,15 +26,11 @@ export function InstallDialog({
   useEffect(() => {
     void npmAvailable().then(setNpm, () => setNpm(true));
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const overlay = useDialog(true, onClose);
 
   const title = tr(lang, `${name} 설치`, `Install ${name}`);
   return (
-    <div className="reynr-overlay fixed inset-0 z-[60] flex items-center justify-center p-4" onClick={onClose}>
+    <div ref={overlay} className="reynr-overlay fixed inset-0 z-[60] flex items-center justify-center p-4" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"

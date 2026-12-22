@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { CliId } from "../lib/clis";
 import type { CustomCli } from "../lib/customClis";
-import { useEffect } from "react";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import {
   resolveTheme,
@@ -13,6 +12,7 @@ import {
 import { PALETTE_IDS, paletteName, paletteSwatch } from "../lib/themes";
 import { type DetectedCli } from "../lib/tauri";
 import { CURRENT_VERSION } from "../lib/update";
+import { useDialog } from "../lib/useDialog";
 
 export interface SettingsModalProps {
   open: boolean;
@@ -42,14 +42,7 @@ export function SettingsModal({
   onShutdownDaemon,
   onClose,
 }: SettingsModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  const overlay = useDialog(open, onClose);
 
   if (!open) return null;
 
@@ -60,6 +53,7 @@ export function SettingsModal({
 
   return (
     <div
+      ref={overlay}
       className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >

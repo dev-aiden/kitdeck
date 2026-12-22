@@ -4,6 +4,7 @@ import { LineIcon } from "./Icons";
 import { CopyButton } from "./Markdown";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
+import { useDialog } from "../lib/useDialog";
 
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
 
@@ -88,13 +89,13 @@ function BigPicture({ svg, lang, onClose }: { svg: string; lang: UiLanguage; onC
   const [zoom, setZoom] = useState(2);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      else if (e.key === "+" || e.key === "=") setZoom((z) => Math.min(z + 1, ZOOMS.length - 1));
+      if (e.key === "+" || e.key === "=") setZoom((z) => Math.min(z + 1, ZOOMS.length - 1));
       else if (e.key === "-") setZoom((z) => Math.max(z - 1, 0));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
+  const overlay = useDialog(true, onClose);
   const size = naturalWidth(svg);
   const button = (label: string, icon: string, step: number) => (
     <button
@@ -109,7 +110,7 @@ function BigPicture({ svg, lang, onClose }: { svg: string; lang: UiLanguage; onC
     </button>
   );
   return createPortal(
-    <div className="reynr-overlay fixed inset-0 z-50 p-6 flex" onClick={onClose}>
+    <div ref={overlay} className="reynr-overlay fixed inset-0 z-50 p-6 flex" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
