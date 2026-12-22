@@ -1,9 +1,9 @@
 cask "reynr" do
   arch arm: "aarch64", intel: "x64"
 
-  version "0.7.0"
-  sha256 arm:   "797e2c1df29c594f307dd5a13e45c20a7ffb881fce01e4bb7b0084c879602701",
-         intel: "5e775b6854bac145b3946c69625decb38d7815ac6dc75eecebe6c638ad40a7d6"
+  version "0.7.1"
+  sha256 arm:   "81b825c81c3b49415fffcfbd057dcfe59ac4223a25a85aec3982b10503ae4d17",
+         intel: "21980c6ba092a619e7d0f8700249d049f3e8225309b7500816faaefbb3a2b322"
 
   url "https://github.com/dev-aiden/reynr/releases/download/v#{version}/Reynr_#{version}_#{arch}.dmg"
   name "Reynr"
