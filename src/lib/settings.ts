@@ -1,3 +1,5 @@
+import { toPaletteId, type PaletteId } from "./themes";
+
 export type ThemeMode = "dark" | "light" | "system";
 export type TerminalThemeMode = "dark" | "match";
 export type UiLanguage = "ko" | "en";
@@ -5,15 +7,16 @@ export type UiLanguage = "ko" | "en";
 export const TERMINAL_FONT_PRESETS = [
   {
     id: "system",
-    labelKo: "시스템 기본 (Menlo / SF Mono)",
-    labelEn: "System Default (Menlo / SF Mono)",
-    css: 'Menlo, "SFMono-Regular", ui-monospace, "JetBrains Mono", "Cascadia Code", "D2Coding", Consolas, monospace',
+    // Bundled with the app (main.tsx). The id is kept because it is in saved settings.
+    labelKo: "기본 (JetBrains Mono)",
+    labelEn: "Default (JetBrains Mono)",
+    css: '"JetBrains Mono Variable", "JetBrains Mono", Menlo, "SFMono-Regular", "D2Coding", Consolas, monospace',
   },
   {
-    id: "jetbrains",
-    labelKo: "JetBrains Mono",
-    labelEn: "JetBrains Mono",
-    css: '"JetBrains Mono", Menlo, "SFMono-Regular", "D2Coding", Consolas, monospace',
+    id: "menlo",
+    labelKo: "Menlo / Consolas",
+    labelEn: "Menlo / Consolas",
+    css: 'Menlo, "SFMono-Regular", ui-monospace, "Cascadia Code", "D2Coding", Consolas, monospace',
   },
   {
     id: "d2coding",
@@ -44,6 +47,7 @@ export function resolveTerminalFontCss(id: TerminalFontId): string {
 }
 
 export interface AppSettings {
+  palette: PaletteId;
   theme: ThemeMode;
   terminalTheme: TerminalThemeMode;
   language: UiLanguage;
@@ -55,6 +59,7 @@ export interface AppSettings {
 const SETTINGS_KEY = "reynr.settings.v1";
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  palette: "mint",
   theme: "dark",
   terminalTheme: "dark",
   language: "ko",
@@ -72,6 +77,7 @@ export function loadSettings(): AppSettings {
       ? (parsed.fontFamily as TerminalFontId)
       : DEFAULT_SETTINGS.fontFamily;
     return {
+      palette: toPaletteId(parsed?.palette),
       theme:
         parsed?.theme === "light" || parsed?.theme === "dark" || parsed?.theme === "system"
           ? parsed.theme

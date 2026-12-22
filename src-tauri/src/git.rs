@@ -462,7 +462,17 @@ fn snapshot_tree(dir: &Path) -> Result<String, String> {
     // when they are already in it.
     if let Ok(out) = run_git(dir, &["rev-parse", "--git-path", "index"]) {
         let index = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
-        let _ = fs::copy(dir.join(index), &tmp_index);
+        let index = dir.join(index);
+        // Git re-reads files changed around the time the index was written. A copy with a newer
+        // time would hide such an edit when the file size stayed the same.
+        let written = fs::metadata(&index).and_then(|m| m.modified());
+        if let (Ok(_), Ok(time)) = (fs::copy(&index, &tmp_index), written) {
+            fs::File::options()
+                .write(true)
+                .open(&tmp_index)
+                .and_then(|f| f.set_modified(time))
+                .map_err(|e| format!("Failed to write checkpoint: {e}"))?;
+        }
     }
     let run = |args: &[&str]| {
         let out = Command::new("git")
@@ -1215,6 +1225,30 @@ mod tests {
         assert!(git_undelete_checkpoint_sync(d.clone(), first.clone(), commit.clone()).is_err());
         assert!(git_undelete_checkpoint_sync(d.clone(), "refs/heads/x".into(), commit).is_err());
         assert!(git_delete_checkpoint_sync(d.clone(), "refs/heads/main".into()).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checkpoints_see_edits_made_right_after_staging() {
+        let dir = std::env::temp_dir().join(format!("reynr-racy-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        git_init_repo_sync(dir.to_string_lossy().into_owned()).expect("git init");
+        // Same size, and same time as the staged version and the index.
+        let file = dir.join("a.txt");
+        let time = SystemTime::now() - std::time::Duration::from_secs(60);
+        let stamp = |p: &Path| fs::File::options().write(true).open(p).unwrap().set_modified(time).unwrap();
+        run_git(&dir, &["config", "core.trustctime", "false"]).unwrap();
+        fs::write(&file, "v1\n").unwrap();
+        stamp(&file);
+        run_git(&dir, &["add", "-A"]).unwrap();
+        fs::write(&file, "v2\n").unwrap();
+        stamp(&file);
+        stamp(&dir.join(".git/index"));
+
+        let cp = create_checkpoint_internal(&dir, "t").unwrap();
+        let saved = run_git(&dir, &["show", &format!("{}:a.txt", cp.ref_name)]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&saved.stdout), "v2\n");
 
         let _ = fs::remove_dir_all(&dir);
     }

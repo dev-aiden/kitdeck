@@ -1,11 +1,13 @@
 import { useEffect } from "react";
 import { LineIcon } from "./Icons";
 import {
+  resolveTheme,
   TERMINAL_FONT_PRESETS,
   type AppSettings,
   type ThemeMode,
   type UiLanguage,
 } from "../lib/settings";
+import { PALETTE_IDS, paletteName, paletteSwatch } from "../lib/themes";
 import { openExternalUrl, type DetectedCli } from "../lib/tauri";
 import { CURRENT_VERSION } from "../lib/update";
 
@@ -74,12 +76,42 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="p-4 space-y-4 text-xs">
-          {/* Theme */}
+        <div className="p-4 space-y-4 text-xs max-h-[calc(100vh-6rem)] overflow-y-auto">
+          {/* Colour theme */}
+          <div>
+            <div className="mb-2 font-medium text-zinc-200">{isKo ? "테마" : "Theme"}</div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {PALETTE_IDS.map((id) => {
+                const { surface, accent } = paletteSwatch(id, resolveTheme(settings.theme));
+                const name = paletteName(id, settings.language);
+                const on = settings.palette === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => onChange({ ...settings, palette: id })}
+                    className={`rounded-lg pt-1.5 pb-1 text-[11px] transition ${
+                      on ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-100"
+                    }`}
+                  >
+                    <span
+                      className="mx-auto mb-1 w-8 h-8 rounded-full border border-zinc-700 flex items-center justify-center"
+                      style={{ background: surface }}
+                    >
+                      <span className="w-3.5 h-3.5 rounded-full" style={{ background: accent }} />
+                    </span>
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Brightness */}
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="font-medium text-zinc-200">{isKo ? "테마" : "Theme"}</div>
-              <div className="text-zinc-400">{isKo ? "화면 밝기 모드" : "Appearance mode"}</div>
+              <div className="font-medium text-zinc-200">{isKo ? "밝기" : "Brightness"}</div>
             </div>
             <div className="flex rounded-md border border-zinc-700 overflow-hidden">
               {(["dark", "light", "system"] as ThemeMode[]).map((mode) => (

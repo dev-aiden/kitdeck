@@ -1,3 +1,6 @@
+import { statusLabel } from "../lib/i18n";
+import type { UiLanguage } from "../lib/settings";
+import type { AgentStatus } from "../lib/tauri";
 import type { ReactNode } from "react";
 
 interface IconProps {
@@ -322,6 +325,8 @@ const LINE_ICONS = {
   phone: "M5.500 2h5c.6 0 1 .4 1 1v10c0 .6-.4 1-1 1h-5c-.6 0-1-.4-1-1V3c0-.6.4-1 1-1ZM7.300 12h1.400",
   trash: "M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500M6.800 7v3.500M9.200 7v3.500",
   pin: "M6 2.500h4M7 2.500v4L4.500 9.500h7L9 6.500v-4M8 9.500v4",
+  plus: "M8 3.500v9M3.500 8h9",
+  warning: "M8 2.500 14 13H2L8 2.500ZM8 6.500v3M8 11.200v.100",
   refresh: "M13 8a5 5 0 1 1-1.500-3.600M13 2.500v2.800h-2.800",
   restore: "M3 8a5 5 0 1 0 1.500-3.600M3 2.500v2.800h2.800",
   search: "M7 11.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9ZM10.500 10.500 13.500 13.500",
@@ -350,5 +355,30 @@ export function LineIcon({ name, className = "w-3.5 h-3.5" }: IconProps & { name
       <path d={LINE_ICONS[name]} />
       {name === "panel" && <path d="M10 3h2.500A1.500 1.500 0 0 1 14 4.500v7a1.500 1.500 0 0 1-1.500 1.500H10Z" fill="currentColor" stroke="none" />}
     </svg>
+  );
+}
+
+/** Each state has its own shape, so colour is never the only difference. Idle shows nothing. */
+export function StatusMark({ status, lang }: { status: AgentStatus; lang: UiLanguage }) {
+  const label = statusLabel(lang, status);
+  if (status === "idle") return null;
+  if (status === "blocked") {
+    return (
+      <span className="shrink-0 px-1.5 py-px rounded-md bg-amber-950 text-[11px] font-medium text-amber-300">
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span role="img" aria-label={label} title={label} className="shrink-0 inline-flex">
+      {status === "done" ? (
+        <LineIcon name="check" className="w-3.5 h-3.5 text-emerald-400" />
+      ) : (
+        <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5 text-sky-400 animate-spin" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.500" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.500" />
+          <path d="M8 2.500A5.500 5.500 0 0 1 13.500 8" stroke="currentColor" strokeWidth="1.500" strokeLinecap="round" />
+        </svg>
+      )}
+    </span>
   );
 }

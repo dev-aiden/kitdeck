@@ -11,6 +11,7 @@ mod git;
 mod migrate;
 mod osc;
 mod pty;
+mod replies;
 
 /// Entry point for the headless local daemon (`reynr --daemon`).
 pub fn run_daemon() {
@@ -31,11 +32,18 @@ async fn open_project_window(
     let label = format!("proj-{ts}");
     let url = WebviewUrl::App(PathBuf::from(format!("index.html?project={project_id}")));
 
-    WebviewWindowBuilder::new(&app, label, url)
+    let window = WebviewWindowBuilder::new(&app, label, url)
         .title(format!("Reynr — {project_name}"))
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 580.0)
-        .resizable(true)
+        .resizable(true);
+    // Same title bar as the main window (tauri.macos.conf.json).
+    #[cfg(target_os = "macos")]
+    let window = window
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 22.0));
+    window
         .build()
         .map_err(|e| format!("Failed to open project window: {e}"))?;
 
@@ -203,6 +211,7 @@ pub fn run() {
             files::search_project_text,
             files::search_project_files,
             files::write_project_file,
+            replies::read_replies,
             pty::get_default_cwd,
             daemon_client::list_sessions,
             daemon_client::list_interrupted_sessions,

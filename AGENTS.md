@@ -35,6 +35,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
   - `osc.rs`: `OSC 7501` 에이전트 상태 시퀀스 파서 (`working / blocked / done / idle`). Claude Code는 `7501;?` 질문에 답해야 상태를 보내므로 데몬이 답한다
   - `daemon.rs`: 세션을 가진 백그라운드 데몬. 세션 목록만 `~/.reynr/sessions.json`에 저장해 재부팅 후 이어하기에 쓴다(터미널 출력은 저장하지 않음)
   - `migrate.rs`: Kitdeck 시절 웹뷰 저장소(설정·프로젝트 목록)를 처음 한 번 복사. 예전 폴더는 읽기만 한다
+  - `replies.rs`: CLI가 이 컴퓨터에 남긴 대화 기록에서 답변만 읽는다(아래 "답변 보기")
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
 - **CI (`.github/workflows/desktop.yml`)**: macOS + Windows 동시 타입체크·Rust 테스트·빌드 검증
@@ -62,8 +63,17 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - `writeSession`은 세션마다 부른 순서대로 보낸다
 - 터미널이 앞에 나오면 커서를 돌려준다(`focusRequest`)
 
+## 답변 보기 (`RepliesPane.tsx`, `Markdown.tsx`, `replies.rs`)
+- 터미널 위의 `터미널 | 답변` 전환. 답변을 문서처럼 **읽기만** 한다. 입력칸을 넣지 않는다(질문과 확인은 터미널에서). 자체 채팅 화면이 아니다
+- `~/.claude/projects`, `~/.codex/sessions`의 대화 기록만, 사용자가 답변 보기를 열었을 때만 읽는다. 저장·전송하지 않고 인증 파일은 읽지 않는다
+- 기록 형식은 공개된 것이 아니다. 모르는 줄은 건너뛰고, 어느 대화인지 확실하지 않으면(터미널에 보이는 글과 60% 미만 일치) 추측하지 않고 터미널을 안내한다
+- 답변 속 HTML은 글자로만, 그림은 링크로만 보여 준다(외부 서버에 접속하지 않게)
+
+## 테마 (`lib/themes.ts`)
+- 기본 `mint`는 `src/index.css`의 값, 나머지는 색상 두 개로 밝기 단계를 계산한다. 새 테마는 `PALETTES`에 한 줄 추가하고, 테스트가 글자 대비(4.5:1)를 확인한다. 터미널 배경·커서도 테마를 따른다
+
 ## 화면 디자인
-- 기준은 `docs/ko/design.md`. 색은 `src/index.css`의 토큰만 쓰고 컴포넌트에 `#색상값`을 넣지 않는다 (예외: xterm 테마). 이모지 대신 `LineIcon`
+- 기준은 `docs/ko/design.md`. 색은 `src/index.css`의 토큰만 쓰고 컴포넌트에 `#색상값`을 넣지 않는다 (예외: `lib/themes.ts`). 이모지 대신 `LineIcon`
 - 화면 버전 표시는 `package.json`에서 읽는다
 
 ## 작업 방식
