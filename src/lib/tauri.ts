@@ -103,6 +103,10 @@ export function isMacOS(): boolean {
   return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 }
 
+export function isWindows(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+}
+
 export async function getDefaultCwd(): Promise<string> {
   if (!isTauriRuntime()) return "~/workspace/demo";
   return invoke<string>("get_default_cwd");

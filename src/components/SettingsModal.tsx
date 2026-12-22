@@ -227,7 +227,8 @@ export function SettingsModal({
                 onChange={(e) =>
                   onChange({ ...settings, fontSize: Number.parseInt(e.target.value, 10) })
                 }
-                className="w-32 h-1.5 rounded-full bg-zinc-700 accent-blue-500 cursor-pointer"
+                aria-label={isKo ? "글꼴 크기" : "Font size"}
+                className="reynr-range w-32"
               />
             </div>
           </div>

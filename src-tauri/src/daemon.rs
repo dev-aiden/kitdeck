@@ -196,9 +196,24 @@ pub(crate) struct LiveSession {
     killer: Box<dyn ChildKiller + Send + Sync>,
     pub(crate) replay: ReplayBuffer,
     pub(crate) mail: Mailbox,
+    /// Tells this session apart from a later one with the same id.
+    run: Arc<()>,
     /// Dropping the sender closes the record that is still open.
     turns: Sender<TurnEvent>,
     recorder: std::thread::JoinHandle<()>,
+}
+
+#[cfg(target_os = "windows")]
+const ASK_CURSOR: &str = "\x1b[6n";
+
+impl LiveSession {
+    /// End its program. Never call this with the state locked: closing a Windows console waits
+    /// until its last output has been read, and the reader needs the state for that.
+    /// Returns the thread that is still writing the last task record.
+    fn end(mut self) -> std::thread::JoinHandle<()> {
+        let _ = self.killer.kill();
+        self.recorder
+    }
 }
 
 #[derive(Default)]
@@ -221,15 +236,10 @@ impl DaemonState {
         self.subscribers.retain(|_, tx| tx.send(msg.clone()).is_ok());
     }
 
-    /// Returns the threads that are still writing the last task records.
-    fn kill_all(&mut self) -> Vec<std::thread::JoinHandle<()>> {
-        self.sessions
-            .drain()
-            .map(|(_, mut sess)| {
-                let _ = sess.killer.kill();
-                sess.recorder
-            })
-            .collect()
+    /// Take a session out if it is still the same run.
+    fn remove_run(&mut self, session_id: &str, run: &Arc<()>) -> Option<LiveSession> {
+        let same = self.sessions.get(session_id).is_some_and(|s| Arc::ptr_eq(&s.run, run));
+        if same { self.sessions.remove(session_id) } else { None }
     }
 
     fn save(&self) {
@@ -426,9 +436,11 @@ pub(crate) fn spawn_in_daemon(
         .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
     let (prompt, reply_to) = request.unzip();
+    #[cfg_attr(target_os = "windows", allow(unused_mut))]
     let mut args = args.to_vec();
-    if let Some(prompt) = &prompt {
-        args.extend(prompt_args(req.command.as_deref(), prompt));
+    #[cfg(not(target_os = "windows"))]
+    if prompt.is_some() {
+        args.extend(prompt_args(req.command.as_deref()));
     }
     let (mut cmd, initial_command) = build_session_command(req.command.as_deref(), &args);
     #[cfg(not(target_os = "windows"))]
@@ -461,7 +473,19 @@ pub(crate) fn spawn_in_daemon(
         .take_writer()
         .map_err(|e| format!("Failed to acquire PTY writer: {e}"))?;
 
+    #[cfg(not(target_os = "windows"))]
+    let mail = Mailbox::new(reply_to);
+    // npm's .cmd launchers pass arguments through cmd.exe, which would run parts of the text as
+    // commands. It is typed in instead, once the CLI is ready for it.
+    #[cfg(target_os = "windows")]
+    let mail = match prompt {
+        Some(prompt) => Mailbox::with_request(prompt, reply_to),
+        None => Mailbox::new(reply_to),
+    };
+
     let session_id = req.session_id.clone();
+    let run = Arc::new(());
+    let replaced;
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         let (saved_state, saved_id) = (Arc::clone(&state), session_id.clone());
@@ -477,7 +501,7 @@ pub(crate) fn spawn_in_daemon(
                 }
             },
         );
-        if let Some(mut old) = guard.sessions.insert(
+        replaced = guard.sessions.insert(
             session_id.clone(),
             LiveSession {
                 meta: req,
@@ -485,15 +509,34 @@ pub(crate) fn spawn_in_daemon(
                 writer,
                 killer,
                 replay: ReplayBuffer::new(),
-                mail: Mailbox::new(reply_to),
+                mail,
+                run: Arc::clone(&run),
                 turns,
                 recorder,
             },
-        ) {
-            let _ = old.killer.kill();
-        }
+        );
         guard.save();
     }
+    if let Some(old) = replaced {
+        old.end();
+    }
+
+    // A Windows console keeps its output open after the program has ended, so the reader below
+    // would wait forever. Closing the console ends it.
+    #[cfg(target_os = "windows")]
+    let child = {
+        let (code_tx, code_rx) = mpsc::channel::<u32>();
+        let (state, session_id, run) = (Arc::clone(&state), session_id.clone(), Arc::clone(&run));
+        std::thread::spawn(move || {
+            let code = child.wait().map(|s| s.exit_code()).unwrap_or(1);
+            let _ = code_tx.send(code);
+            // Let the last output through first.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let ended = state.lock().ok().and_then(|mut g| g.remove_run(&session_id, &run));
+            drop(ended);
+        });
+        code_rx
+    };
 
     if let Some(boot_cmd) = initial_command {
         let boot_state = Arc::clone(&state);
@@ -574,6 +617,8 @@ pub(crate) fn spawn_in_daemon(
         let mut saw_osc = false;
         let mut osc = OscScanner::default();
         let mut last_url: Option<String> = None;
+        #[cfg(target_os = "windows")]
+        let mut asked_cursor = false;
 
         loop {
             match reader.read(&mut buf) {
@@ -581,6 +626,21 @@ pub(crate) fn spawn_in_daemon(
                 Ok(n) => {
                     pending.extend_from_slice(&buf[..n]);
                     let chunk = drain_valid_utf8(&mut pending);
+                    // A Windows console first asks where the cursor is and shows nothing until it
+                    // gets an answer, which must not depend on a window being open.
+                    #[cfg(target_os = "windows")]
+                    let chunk = if !asked_cursor && chunk.contains(ASK_CURSOR) {
+                        asked_cursor = true;
+                        if let Ok(mut guard) = state_ref.lock() {
+                            if let Some(sess) = guard.sessions.get_mut(&session_id) {
+                                let _ = sess.writer.write_all(b"\x1b[1;1R");
+                                let _ = sess.writer.flush();
+                            }
+                        }
+                        chunk.replacen(ASK_CURSOR, "", 1)
+                    } else {
+                        chunk
+                    };
                     if chunk.is_empty() {
                         continue;
                     }
@@ -672,10 +732,18 @@ pub(crate) fn spawn_in_daemon(
             let _ = tx.send(tail);
         }
         drop(tx);
+        #[cfg(target_os = "windows")]
+        let code = child.recv().ok();
+        #[cfg(not(target_os = "windows"))]
         let code = child.wait().ok().map(|s| s.exit_code());
         if let Ok(mut guard) = state_ref.lock() {
-            guard.sessions.remove(&session_id);
-            guard.broadcast(DaemonResponse::Exit { session_id, code });
+            let ended = guard.remove_run(&session_id, &run);
+            // A newer run with the same id goes on; nothing ended for the windows then.
+            if !guard.sessions.contains_key(&session_id) {
+                guard.broadcast(DaemonResponse::Exit { session_id, code });
+            }
+            drop(guard);
+            drop(ended);
         }
         std::thread::sleep(FORGET_ENDED_AFTER);
         if let Ok(guard) = state_ref.lock() {
@@ -686,15 +754,11 @@ pub(crate) fn spawn_in_daemon(
     Ok(())
 }
 
-/// Arguments that start a CLI with its first instruction. On macOS and Linux the text travels in
-/// an environment variable, so nothing in it can be run by the shell.
-fn prompt_args(command: Option<&str>, prompt: &str) -> Vec<String> {
-    let text = if cfg!(target_os = "windows") {
-        // npm's .cmd launchers cut an argument at the first line break.
-        prompt.replace('\n', " ")
-    } else {
-        "\"$REYNR_PROMPT\"".to_string()
-    };
+/// Arguments that start a CLI with its first instruction. The text travels in an environment
+/// variable, so nothing in it can be run by the shell.
+#[cfg(not(target_os = "windows"))]
+fn prompt_args(command: Option<&str>) -> Vec<String> {
+    let text = "\"$REYNR_PROMPT\"".to_string();
     match command {
         Some("copilot") => vec!["-i".to_string(), text],
         _ => vec![text],
@@ -901,11 +965,15 @@ fn handle_client(
                         }
                     }
                     DaemonRequest::Kill { session_id } => {
-                        if let Ok(mut g) = state.lock() {
-                            if let Some(mut sess) = g.sessions.remove(&session_id) {
-                                let _ = sess.killer.kill();
+                        let closed = state.lock().ok().and_then(|mut g| {
+                            let sess = g.sessions.remove(&session_id);
+                            if sess.is_some() {
                                 g.save();
                             }
+                            sess
+                        });
+                        if let Some(sess) = closed {
+                            sess.end();
                         }
                         let _ = sub_tx.send(DaemonResponse::Ok { message: None });
                     }
@@ -923,11 +991,12 @@ fn handle_client(
                         });
                     }
                     DaemonRequest::Shutdown => {
-                        let mut recorders = Vec::new();
+                        let mut ended = Vec::new();
                         if let Ok(mut g) = state.lock() {
-                            recorders = g.kill_all();
+                            ended = g.sessions.drain().map(|(_, s)| s).collect::<Vec<_>>();
                             g.save();
                         }
+                        let recorders: Vec<_> = ended.into_iter().map(LiveSession::end).collect();
                         // What the agents were in the middle of is recorded before leaving.
                         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
                         while recorders.iter().any(|r| !r.is_finished())
@@ -1139,6 +1208,107 @@ mod tests {
         }
     }
 
+    /// What a CLI does in a real Windows console: npm-style launcher in a folder with a space,
+    /// status signals, typed-in first request, its end, and closing one that is still running.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_console_runs_a_cli_from_start_to_end() {
+        use std::time::{Duration, Instant};
+
+        let dir = std::env::temp_dir().join(format!("reynr test {}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let script = r"
+const got = [];
+process.stdin.setRawMode(true);
+process.stdin.on('data', (d) => {
+  got.push(d);
+  const all = Buffer.concat(got).toString('utf8');
+  if (all.includes('\r')) {
+    require('fs').writeFileSync('got.txt', all);
+    process.stdout.write('\x1b]7501;state=done:app=codex\x07BYE');
+    if (process.argv[2] === 'stay') setInterval(() => process.stdout.write('tick '), 5);
+    else setTimeout(() => process.exit(3), 300);
+  }
+});
+process.stdout.write('\x1b]7501;?\x1b\\HELLO \ud55c\uae00\x1b]7501;state=idle:app=codex\x07');
+";
+        fs::write(dir.join("cli.js"), script).unwrap();
+        fs::write(dir.join("fake cli.cmd"), "@node \"%~dp0cli.js\" %*\r\n").unwrap();
+
+        let request = "a & echo x > hacked.txt \"q\" %PATH%\n둘째 줄";
+        let wait = |what: &str, done: &mut dyn FnMut() -> bool| {
+            let start = Instant::now();
+            while !done() {
+                assert!(start.elapsed() < Duration::from_secs(40), "timed out: {what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+
+        for stay in [false, true] {
+            let _ = fs::remove_file(dir.join("got.txt"));
+            let state = Arc::new(Mutex::new(DaemonState::default()));
+            let (tx, events) = mpsc::channel();
+            state.lock().unwrap().subscribers.insert(1, tx);
+            let mail_state = Arc::clone(&state);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(400));
+                collab::deliver(&mail_state);
+            });
+            let meta = SessionMeta {
+                session_id: "w".into(),
+                project_id: "p".into(),
+                title: "Fake".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                command: Some(format!("\"{}\"", dir.join("fake cli.cmd").display())),
+                worktree_path: None,
+                worktree_branch: None,
+                detected_url: None,
+                status: None,
+            };
+            let args: Vec<String> = if stay { vec!["stay".into()] } else { Vec::new() };
+            spawn_in_daemon(Arc::clone(&state), meta, &args, Some((request.into(), "x".into())), 100, 30).unwrap();
+
+            let (mut output, mut statuses, mut exit) = (String::new(), Vec::new(), None);
+            let mut drain = |until: &str| loop {
+                match events.recv_timeout(Duration::from_secs(40)) {
+                    Ok(DaemonResponse::Output { data, .. }) => output.push_str(&data),
+                    Ok(DaemonResponse::Status { update, .. }) => statuses.push(format!("{:?}/{:?}", update.status, update.source)),
+                    Ok(DaemonResponse::Exit { code, .. }) => exit = Some(code),
+                    Ok(_) => {}
+                    Err(e) => panic!("waiting for {until}: {e}; output {output:?}, statuses {statuses:?}"),
+                }
+                if (until == "exit" && exit.is_some()) || (until != "exit" && output.contains(until)) {
+                    break;
+                }
+            };
+
+            if stay {
+                drain("tick");
+                // Closing it while it is still writing must not lock the others up.
+                let closed = state.lock().unwrap().sessions.remove("w").unwrap();
+                let closing = std::thread::spawn(move || drop(closed.end()));
+                wait("close", &mut || closing.is_finished());
+                assert!(state.try_lock().is_ok() || state.lock().is_ok());
+                drain("exit");
+            } else {
+                drain("exit");
+                assert_eq!(exit, Some(Some(3)));
+                assert!(state.lock().unwrap().sessions.is_empty());
+            }
+            assert!(output.contains("HELLO 한글"), "{output:?}");
+            assert!(!output.contains(ASK_CURSOR));
+            assert!(statuses.iter().any(|s| s == "Idle/Osc"), "{statuses:?}");
+            assert!(statuses.iter().any(|s| s == "Done/Osc"), "{statuses:?}");
+            let got = fs::read_to_string(dir.join("got.txt")).unwrap();
+            println!("typed in: {got:?}");
+            assert!(got.contains("7501;"), "no answer to the status question: {got:?}");
+            assert!(got.contains("a & echo x > hacked.txt \"q\" %PATH%"), "{got:?}");
+            assert!(got.contains("둘째 줄"), "{got:?}");
+            assert!(!dir.join("hacked.txt").exists());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn interrupted_sessions_survive_a_daemon_restart_and_are_taken_once() {
         let dir = std::env::temp_dir().join(format!("reynr-store-{}", Uuid::new_v4()));
@@ -1198,7 +1368,7 @@ mod tests {
         assert_eq!(resumed.as_deref(), Some("claude --continue\r"));
 
         // The instruction itself never reaches the shell's command line.
-        let args = prompt_args(Some("copilot"), "$(rm -rf /) \"x\"");
+        let args = prompt_args(Some("copilot"));
         let (_cmd, asked) = build_session_command(Some("copilot"), &args);
         assert_eq!(asked.as_deref(), Some("copilot -i \"$REYNR_PROMPT\"\r"));
 

@@ -13,6 +13,7 @@ import type { UiLanguage } from "../lib/settings";
 import {
   attachSession,
   isMacOS,
+  isWindows,
   isTauriRuntime,
   onPtyExit,
   onPtyOutput,
@@ -155,6 +156,7 @@ export function TerminalPane({
     searchRef.current = searchAddon;
 
     const mac = isMacOS();
+    const windows = isWindows();
     const hangul = mac ? attachHangulInput(term, container) : null;
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
@@ -174,7 +176,7 @@ export function TerminalPane({
         : ev.ctrlKey && !ev.altKey && key === "c" && (ev.shiftKey || term.hasSelection());
       const isPaste = mac
         ? ev.metaKey && !ev.ctrlKey && !ev.altKey && key === "v"
-        : ev.ctrlKey && ev.shiftKey && !ev.altKey && key === "v";
+        : ev.ctrlKey && !ev.altKey && key === "v" && (ev.shiftKey || windows);
       const isFind = mac
         ? ev.metaKey && !ev.ctrlKey && !ev.altKey && key === "f"
         : ev.ctrlKey && ev.shiftKey && !ev.altKey && key === "f";
@@ -184,6 +186,9 @@ export function TerminalPane({
         if (selection) {
           void navigator.clipboard.writeText(selection);
         }
+        ev.preventDefault();
+        // Ctrl+C is also "stop": with the selection gone, the next press reaches the program.
+        if (!mac) term.clearSelection();
         return false;
       }
 
@@ -216,6 +221,12 @@ export function TerminalPane({
           ev.code === "Numpad0");
 
       if (isZoom) {
+        return false;
+      }
+
+      // Search, split and settings belong to the app window. xterm.js would send Ctrl+K and Ctrl+\\
+      // to the program and keep them from getting there.
+      if (!mac && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && (key === "k" || key === "\\" || key === ",")) {
         return false;
       }
 

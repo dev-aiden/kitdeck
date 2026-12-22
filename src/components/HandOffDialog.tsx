@@ -5,7 +5,7 @@ import { collabGuide, collabRequest, withContext, type CollabAction } from "../l
 import { displaySessionTitle } from "../lib/i18n";
 import type { TerminalSession } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
-import { isMacOS, readReplies, submitPrompt, type DetectedCli } from "../lib/tauri";
+import { isWindows, readReplies, submitPrompt, type DetectedCli } from "../lib/tauri";
 import { replyCli, terminalText } from "../lib/terminalText";
 
 export interface HandOffDialogProps {
@@ -200,7 +200,7 @@ export function HandOffDialog({
               type="button"
               disabled={from.status === "working" || from.status === "blocked"}
               onClick={() => {
-                void submitPrompt(from.id, collabGuide(lang, !isMacOS() && navigator.userAgent.includes("Windows")));
+                void submitPrompt(from.id, collabGuide(lang, isWindows()));
                 onClose();
               }}
               className="ml-5 px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-45 text-xs text-zinc-200 transition"

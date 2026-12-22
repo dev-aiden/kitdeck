@@ -2123,7 +2123,7 @@ export default function App() {
                     >
                       {t(settings.language, "changes")}
                       {changedCount > 0 && (
-                        <span className="ml-1 px-1.5 rounded-full bg-zinc-700 text-zinc-100 text-[10px] font-semibold">
+                        <span className="ml-1 px-1.5 rounded-full bg-zinc-700 text-zinc-100 text-[11px] font-semibold">
                           {changedCount}
                         </span>
                       )}

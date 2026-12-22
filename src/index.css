@@ -92,13 +92,13 @@ html[data-theme="light"] {
   --color-sky-400: #2f7fc4;
 
   --color-emerald-300: #1c6439;
-  --color-emerald-400: #23804a;
+  --color-emerald-400: #1d7040;
   --color-emerald-900: #c4e8d1;
   --color-emerald-950: #dcf3e4;
 
   --color-amber-200: #6f4800;
   --color-amber-300: #7f5300;
-  --color-amber-400: #b57a10;
+  --color-amber-400: #8a5a06;
   --color-amber-950: #faecce;
 
   --color-rose-300: #9c2438;
@@ -273,6 +273,31 @@ button:disabled {
   background: var(--color-zinc-950);
   font-size: 13px;
   color: var(--color-zinc-100);
+}
+
+input[type="checkbox"] {
+  accent-color: var(--color-blue-500);
+}
+
+.reynr-range {
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-zinc-700);
+  cursor: pointer;
+}
+
+.reynr-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--color-blue-400);
+}
+
+.reynr-range:focus-visible {
+  outline: 2px solid var(--color-blue-400);
+  outline-offset: 5px;
 }
 
 .reynr-input::placeholder {
