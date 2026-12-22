@@ -21,11 +21,19 @@ jobs:
     outputs:
       published: ${{ steps.release.outputs.published }}
     steps:
+      - uses: actions/checkout@v4
+
       - id: release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          # A mistyped tag (e.g. "v.0.7.0") would only fail after publishing, in the Homebrew update.
+          version=$(jq -r .version package.json)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag must be v$version (the version in package.json), got: $TAG"
+            exit 1
+          fi
           # This endpoint never returns drafts; only "not found" means it is safe to build.
           if out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .html_url 2>&1); then
             echo "published=true" >> "$GITHUB_OUTPUT"
