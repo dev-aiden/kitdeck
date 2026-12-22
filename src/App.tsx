@@ -31,7 +31,7 @@ import { AGENT_CLIS, installCommand, remoteCommand, type CliId } from "./lib/cli
 import { ActivityStrip } from "./components/Activity";
 import { InstallDialog } from "./components/InstallDialog";
 import { forgetConversation } from "./lib/useConversation";
-import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
+import { loadCollabProjects, onBoardChanged, saveCollabProjects, setCollab, teamBoard } from "./lib/collab";
 import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
@@ -82,6 +82,11 @@ import { nextInQueue, nextUnreviewed, reviewQueue, sessionRoot } from "./lib/rev
 import { useChecks } from "./lib/useChecks";
 import { useReviewedFiles } from "./lib/useReviewedFiles";
 import { useReviewQueue } from "./lib/useReviewQueue";
+import { listenForDroppedFiles } from "./lib/drop";
+import { hasPreview, isImage } from "./lib/preview";
+import { ImageTabPane } from "./components/ImageTabPane";
+import { TeamPanel } from "./components/TeamPanel";
+import type { FileTab } from "./lib/fileTabs";
 import { useFileTabs } from "./lib/useFileTabs";
 import { useGitStatus } from "./lib/useGitStatus";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
@@ -150,7 +155,9 @@ export default function App() {
 
   const [splitOpen, setSplitOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
-  const [rightTab, setRightTab] = useState<"explorer" | "git" | "history" | "preview">("explorer");
+  /** Projects whose tasks have worked together, or were allowed to. */
+  const [teamIds, setTeamIds] = useState<ReadonlySet<string>>(() => new Set(loadCollabProjects()));
+  const [rightTab, setRightTab] = useState<"explorer" | "git" | "history" | "preview" | "team">("explorer");
   const [historyFocus, setHistoryFocus] = useState<{ refName: string } | null>(null);
   /** Open dialog about one session. */
   const [sessionDialog, setSessionDialog] = useState<{ kind: "handoff" | "remote"; id: string } | null>(null);
@@ -369,6 +376,29 @@ export default function App() {
     ];
     return () => stops.forEach((stop) => void stop.then((f) => f()).catch(() => {}));
   }, [addSessions]);
+
+  const setProjectCollab = useCallback((projectId: string, on: boolean) => {
+    setCollabIds((prev) => {
+      const rest = prev.filter((id) => id !== projectId);
+      return on ? [...rest, projectId] : rest;
+    });
+    // Turning it off must not take the panel away while it is being looked at.
+    setTeamIds((prev) => new Set(prev).add(projectId));
+  }, []);
+  // Requests and notes from before this window was opened count too.
+  useEffect(() => {
+    const look = (projectId: string) =>
+      void teamBoard(projectId)
+        .then((b) => {
+          if (b.requests.length + b.notes.length > 0) setTeamIds((prev) => new Set(prev).add(projectId));
+        })
+        .catch(() => {});
+    if (activeProjectId) look(activeProjectId);
+    const stop = onBoardChanged(look);
+    return () => void stop.then((f) => f()).catch(() => {});
+  }, [activeProjectId]);
+
+  useEffect(() => listenForDroppedFiles(), []);
 
   // The daemon forgets this when it restarts, so it is told again whenever sessions change.
   const sessionCount = sessions.length;
@@ -969,11 +999,22 @@ export default function App() {
       setRightOpen(true);
     }
   };
+  const reviewOf = (tab: FileTab) =>
+    tab.root === git.path && git.files.some((f) => f.path === tab.path)
+      ? {
+          checked: Boolean(reviewed.marks[tab.path]),
+          onReview: (on: boolean) => void reviewFile(tab.path, on),
+        }
+      : null;
   const visibleTabs = fileTabs.tabs.filter((t) => t.root === inspectedPath);
 
   // 다른 작업을 고르면 파일 대신 그 작업의 터미널을 보여 준다.
   useEffect(() => showTerminal(), [activeSessionId, showTerminal]);
 
+  const teamShown = Boolean(activeProjectId && teamIds.has(activeProjectId));
+  useEffect(() => {
+    if (rightTab === "team" && !teamShown) setRightTab("explorer");
+  }, [rightTab, teamShown]);
   const sendToActiveAgent = (prompt: string, title: string) => {
     if (!activeSessionId || !activeWorkspaceId) return;
     void submitPrompt(activeSessionId, prompt);
@@ -1487,6 +1528,8 @@ export default function App() {
           notificationsEnabled={notificationsEnabled}
           onToggleNotifications={() => setNotificationsEnabled((v) => !v)}
           onInstallCli={setInstallDialog}
+          showUsage={settings.showUsage}
+          usageRefresh={sessions.filter((s) => s.status === "working").length}
           onOpenSettings={() => setSettingsOpen(true)}
           onAddProject={() => void handleAddProject()}
           onRemoveProject={handleRemoveProject}
@@ -1668,7 +1711,7 @@ export default function App() {
                 }`}
               >
                 <div
-                  className="text-zinc-100 min-h-10 py-1.5 shrink-0 pl-3.5 pr-2 border-b border-hairline flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
+                  className="text-zinc-100 min-h-10 py-1.5 shrink-0 pl-3.5 pr-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest("button, select")) return;
                     e.currentTarget.parentElement
@@ -1862,7 +1905,11 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <div className="relative flex-1 min-h-0 min-w-0 flex flex-col">
+                <div
+                  data-drop-terminal={s.id}
+                  data-drop-label={tr(settings.language, "여기에 놓으면 경로를 넣습니다", "Drop to insert the path")}
+                  className="relative flex-1 min-h-0 min-w-0 flex flex-col"
+                >
                 <TerminalPane
                   sessionId={s.id}
                   projectId={s.projectId}
@@ -1925,7 +1972,7 @@ export default function App() {
           {/* Helpful right split placeholder when split is enabled with only 1 session */}
           {splitOpen && activeProject && activeProjectSessions.length === 1 && (
             <div className="order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-hairline text-zinc-100">
-              <div className="h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline flex items-center justify-between text-xs">
+              <div className="h-10 shrink-0 pl-3.5 pr-2 flex items-center justify-between text-xs">
                 <span className="text-zinc-400">{t(settings.language, "secondaryPane")}</span>
                 <button
                   type="button"
@@ -2002,6 +2049,14 @@ export default function App() {
                         checkpoint={tab.checkpoint}
                         visible={tab.id === fileTabs.active?.id}
                       />
+                    ) : isImage(tab.path) ? (
+                      <ImageTabPane
+                        key={tab.id}
+                        lang={settings.language}
+                        tab={tab}
+                        visible={tab.id === fileTabs.active?.id}
+                        review={reviewOf(tab)}
+                      />
                     ) : (
                     <FileTabPane
                       key={tab.id}
@@ -2010,14 +2065,8 @@ export default function App() {
                       visible={tab.id === fileTabs.active?.id}
                       confirmClose={tab.id === fileTabs.confirmCloseId}
                       hasActiveSession={Boolean(activeSessionId)}
-                      review={
-                        tab.root === git.path && git.files.some((f) => f.path === tab.path)
-                          ? {
-                              checked: Boolean(reviewed.marks[tab.path]),
-                              onReview: (on) => void reviewFile(tab.path, on),
-                            }
-                          : null
-                      }
+                      review={reviewOf(tab)}
+                      onOpenFile={(path) => fileTabs.open(path, hasPreview(path) ? "preview" : "edit")}
                       onPatch={fileTabs.patch}
                       onCancelClose={() => fileTabs.setConfirmCloseId(null)}
                       onClose={fileTabs.forceClose}
@@ -2033,7 +2082,7 @@ export default function App() {
               </div>
             )}
           </main>
-          {activeSessionId && activeWorkspaceId && (
+          {activeSessionId && activeWorkspaceId && !fileTabs.active && (
             <QuickPromptsBar
               lang={settings.language}
               prompts={quickPrompts}
@@ -2107,13 +2156,13 @@ export default function App() {
               >
                 {/* Top Mode Switcher: Explorer -> Changes -> Preview */}
                 <div
-                  className="h-10 shrink-0 px-2 border-b border-hairline flex items-center justify-between gap-1 text-xs"
+                  className="h-10 shrink-0 px-2 flex items-center justify-between gap-1 text-xs"
                 >
                   <div className="flex items-center gap-1 min-w-0">
                     <button
                       type="button"
                       onClick={() => setRightTab("explorer")}
-                      className={`px-2.5 py-1 rounded-lg transition truncate ${
+                      className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg transition truncate ${
                         rightTab === "explorer"
                           ? "bg-zinc-800 text-zinc-100 font-medium"
                           : "text-zinc-400 hover:text-zinc-200"
@@ -2124,7 +2173,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("git")}
-                      className={`px-2.5 py-1 rounded-lg transition truncate ${
+                      className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg transition truncate ${
                         rightTab === "git"
                           ? "bg-zinc-800 text-zinc-100 font-medium"
                           : "text-zinc-400 hover:text-zinc-200"
@@ -2132,7 +2181,7 @@ export default function App() {
                     >
                       {t(settings.language, "changes")}
                       {changedCount > 0 && (
-                        <span className="ml-1 px-1.5 rounded-full bg-zinc-700 text-zinc-100 text-[11px] font-semibold">
+                        <span className="ml-1.5 text-[11px] font-normal text-zinc-500">
                           {changedCount}
                         </span>
                       )}
@@ -2140,7 +2189,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("history")}
-                      className={`px-2.5 py-1 rounded-lg transition truncate ${
+                      className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg transition truncate ${
                         rightTab === "history"
                           ? "bg-zinc-800 text-zinc-100 font-medium"
                           : "text-zinc-400 hover:text-zinc-200"
@@ -2151,7 +2200,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("preview")}
-                      className={`px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition truncate ${
+                      className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg flex items-center gap-1.5 transition truncate ${
                         rightTab === "preview"
                           ? "bg-zinc-800 text-zinc-100 font-medium"
                           : "text-zinc-400 hover:text-zinc-200"
@@ -2162,20 +2211,45 @@ export default function App() {
                       )}
                       <span>{t(settings.language, "preview")}</span>
                     </button>
+                    {teamShown && (
+                      <button
+                        type="button"
+                        onClick={() => setRightTab("team")}
+                        className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg transition truncate ${
+                          rightTab === "team"
+                            ? "bg-zinc-800 text-zinc-100 font-medium"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {tr(settings.language, "협업", "Team")}
+                      </button>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setRightOpen(false)}
-                    className="px-1.5 py-0.5 rounded text-zinc-500 hover:text-zinc-200 shrink-0"
-                    title={settings.language === "ko" ? "오른쪽 패널 닫기" : "Close panel"}
-                  >
-                    <LineIcon name="close" />
-                  </button>
                 </div>
 
-              {rightTab === "preview" ? (
-                <LocalPreviewPanel
+              {rightTab === "team" && activeProject && teamShown ? (
+                <TeamPanel
+                  key={activeProject.id}
                   lang={settings.language}
+                  projectId={activeProject.id}
+                  sessions={activeProjectSessions}
+                  collab={collabIds.includes(activeProject.id)}
+                  onCollab={(on) => setProjectCollab(activeProject.id, on)}
+                  onOpenSession={(id) => {
+                    setActiveSessionByProject((prev) => ({ ...prev, [activeProject.id]: id }));
+                    showTerminal();
+                  }}
+                />
+              ) : rightTab === "preview" ? (
+                <LocalPreviewPanel
+                  key={activeProject?.id}
+                  lang={settings.language}
+                  onSendToAgent={
+                    activeSession && replyCli(activeSession.command)
+                      ? (prompt) =>
+                          sendToActiveAgent(prompt, tr(settings.language, "수정 요청 전송됨", "Request sent"))
+                      : null
+                  }
                   detectedUrls={activeProjectDetectedUrls}
                   activeUrl={activePreviewUrl}
                   onSelectUrl={(url) => {
@@ -2196,7 +2270,7 @@ export default function App() {
                     sendToActiveAgent(prompt, tr(settings.language, "에이전트에 전달됨", "Sent to agent"))
                   }
                   activePath={fileTabs.active?.path ?? null}
-                  onOpenFile={(path, line) => fileTabs.open(path, "edit", line)}
+                  onOpenFile={(path, line) => fileTabs.open(path, !line && hasPreview(path) ? "preview" : "edit", line)}
                 />
               ) : rightTab === "history" && inspectedProject && git.isRepo ? (
                 <HistoryPanel
@@ -2315,13 +2389,15 @@ export default function App() {
           sessions={sessions.filter((s) => s.projectId === dialogSession.projectId)}
           clis={clis}
           collab={collabIds.includes(dialogSession.projectId)}
-          onCollab={(on) =>
-            setCollabIds((prev) => {
-              const rest = prev.filter((id) => id !== dialogSession.projectId);
-              return on ? [...rest, dialogSession.projectId] : rest;
-            })
+          canIsolate={
+            !dialogSession.worktreePath &&
+            Boolean(projects.find((p) => p.id === dialogSession.projectId)?.isGitRepo)
           }
-          onDone={showNotice}
+          onCollab={(on) => setProjectCollab(dialogSession.projectId, on)}
+          onDone={(title, body) => {
+            setTeamIds((prev) => new Set(prev).add(dialogSession.projectId));
+            showNotice(title, body);
+          }}
           onClose={closeSessionDialog}
         />
       )}
@@ -2404,6 +2480,7 @@ export default function App() {
                   dismissToast(toast.id);
                 }}
                 className="text-xs text-zinc-500 hover:text-zinc-200 shrink-0"
+                aria-label={tr(settings.language, "알림 닫기", "Dismiss")}
               >
                 <LineIcon name="close" />
               </button>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronIcon, FileTypeIcon, FolderIcon, LineIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
+import { startFileDrag } from "../lib/drop";
 import type { UiLanguage } from "../lib/settings";
 import {
   listProjectFiles,
@@ -214,6 +215,7 @@ export function ProjectExplorerPanel({
         <div key={item.rel_path}>
           <button
             type="button"
+            onPointerDown={(e) => startFileDrag(e, project.path, item.rel_path)}
             onClick={() => {
               if (item.is_dir) {
                 toggleDir(item.rel_path);
@@ -224,7 +226,7 @@ export function ProjectExplorerPanel({
             style={{ paddingLeft: `${depth * 12 + 8}px` }}
             className={`w-full pr-2 py-1 text-left flex items-center gap-1.5 text-xs transition ${
               isSelected
-                ? "bg-blue-600/20 text-blue-200 font-medium"
+                ? "bg-zinc-800 text-zinc-50 font-medium"
                 : "text-zinc-300 hover:bg-zinc-800/60"
             }`}
             title={item.rel_path}
@@ -248,7 +250,7 @@ export function ProjectExplorerPanel({
   return (
     <div className="flex-1 flex flex-col min-h-0 text-xs">
       {/* Sub-tabs: File Tree / Full-text Search */}
-      <div className="h-9 shrink-0 px-2 border-b border-hairline bg-zinc-900 flex items-center justify-between gap-1">
+      <div className="h-9 shrink-0 px-2 bg-zinc-900 flex items-center justify-between gap-1">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -285,7 +287,7 @@ export function ProjectExplorerPanel({
       <div className="flex-1 flex flex-col min-h-0">
         {mode === "tree" ? (
           <div className="flex-1 flex flex-col min-h-0">
-            <div className="p-2 border-b border-hairline shrink-0 relative">
+            <div className="p-2 shrink-0 relative">
               <input
                 type="text"
                 value={nameQuery}
@@ -321,6 +323,7 @@ export function ProjectExplorerPanel({
                       <button
                         key={item.rel_path}
                         type="button"
+                        onPointerDown={(e) => startFileDrag(e, project.path, item.rel_path)}
                         onClick={() =>
                           item.is_dir ? revealDir(item.rel_path) : onOpenFile(item.rel_path)
                         }
@@ -343,7 +346,7 @@ export function ProjectExplorerPanel({
           </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0">
-            <form onSubmit={(e) => void handleSearch(e)} className="p-2 border-b border-hairline flex gap-1.5 shrink-0">
+            <form onSubmit={(e) => void handleSearch(e)} className="p-2 flex gap-1.5 shrink-0">
               <input
                 type="text"
                 value={query}

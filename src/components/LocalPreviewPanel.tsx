@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
 import type { UiLanguage } from "../lib/settings";
+import { formatPicks, readPicked, type Picked } from "../lib/preview";
 import { openExternalUrl, probeLocalPort } from "../lib/tauri";
 
 export interface LocalPreviewPanelProps {
@@ -8,6 +9,8 @@ export interface LocalPreviewPanelProps {
   detectedUrls: string[];
   activeUrl: string | null;
   onSelectUrl: (url: string) => void;
+  /** Null when no agent is open to ask. */
+  onSendToAgent: ((prompt: string) => void) | null;
 }
 
 const ALLOWED_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -35,6 +38,7 @@ export function LocalPreviewPanel({
   detectedUrls,
   activeUrl,
   onSelectUrl,
+  onSendToAgent,
 }: LocalPreviewPanelProps) {
   const isKo = lang === "ko";
   const [inputValue, setInputValue] = useState(activeUrl ?? "");
@@ -51,6 +55,47 @@ export function LocalPreviewPanel({
       setErrorMsg(null);
     }
   }, [activeUrl]);
+
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [picking, setPicking] = useState(false);
+  const pickingRef = useRef(false);
+  pickingRef.current = picking;
+  const [picks, setPicks] = useState<{ picked: Picked; request: string }[]>([]);
+  const askPage = useRef(() => {});
+  askPage.current = () =>
+    // Says nothing the page could not know, so it may go to wherever the page has moved.
+    frameRef.current?.contentWindow?.postMessage(
+      { reynrPicker: { on: picking, marks: picks.map((p) => p.picked.id) } },
+      "*"
+    );
+  useEffect(() => askPage.current(), [picking, picks]);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (!frameRef.current || e.source !== frameRef.current.contentWindow) return;
+      const said = (e.data as { reynrPicker?: Record<string, unknown> } | null)?.reynrPicker;
+      if (typeof said !== "object" || said === null) return;
+      if (said.ready) {
+        // Another page: what was pointed at before is gone.
+        setPicks([]);
+        askPage.current();
+      } else if (said.cancelled) {
+        setPicking(false);
+      } else {
+        const picked = readPicked(said.picked);
+        // Only while the user is choosing, whatever the page says.
+        if (!picked || !pickingRef.current) return;
+        pickingRef.current = false;
+        setPicking(false);
+        setPicks((prev) =>
+          prev.length < 10 && prev.every((p) => p.picked.id !== picked.id)
+            ? [...prev, { picked, request: "" }]
+            : prev
+        );
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,6 +114,12 @@ export function LocalPreviewPanel({
   };
 
   const safeActiveUrl = activeUrl ? sanitizeLocalPreviewUrl(activeUrl) : null;
+
+  const sendPicks = () => {
+    if (!onSendToAgent || !safeActiveUrl || !picks.some((p) => p.request.trim())) return;
+    onSendToAgent(formatPicks(isKo, safeActiveUrl, picks));
+    setPicks([]);
+  };
 
   // The open address is already in the box above.
   const others = detectedUrls.filter((url) => sanitizeLocalPreviewUrl(url) !== safeActiveUrl);
@@ -100,7 +151,7 @@ export function LocalPreviewPanel({
       {/* Address bar & Controls */}
       <form
         onSubmit={handleSubmit}
-        className="shrink-0 p-2 border-b border-hairline bg-zinc-900 space-y-1.5"
+        className="shrink-0 p-2 bg-zinc-900 space-y-1.5"
       >
         <div className="flex items-center gap-1.5">
           <input
@@ -164,6 +215,25 @@ export function LocalPreviewPanel({
           </div>
         )}
 
+        {safeActiveUrl && onSendToAgent && loadState === "loaded" && (
+          <button
+            type="button"
+            onClick={() => setPicking((on) => !on)}
+            className="reynr-icon-btn w-full !justify-start"
+            data-on={picking}
+            aria-pressed={picking}
+          >
+            <LineIcon name="pick" />
+            {picking
+              ? isKo
+                ? "바꾸고 싶은 곳을 누르세요 (Esc로 그만두기)"
+                : "Click what you want to change (Esc to stop)"
+              : isKo
+                ? "화면을 짚어서 수정 요청"
+                : "Point at something to change it"}
+          </button>
+        )}
+
         {errorMsg && <p className="text-xs text-amber-400">{errorMsg}</p>}
       </form>
 
@@ -176,6 +246,7 @@ export function LocalPreviewPanel({
             }`}
           >
             <iframe
+              ref={frameRef}
               key={`${safeActiveUrl}-${reloadNonce}`}
               src={safeActiveUrl}
               title="Reynr Localhost Preview"
@@ -185,6 +256,7 @@ export function LocalPreviewPanel({
                 if (slowTimerRef.current) clearTimeout(slowTimerRef.current);
                 // 서버가 꺼져 있어도 오류 페이지로 load 가 올 수 있으니 "down" 은 유지한다.
                 setLoadState((s) => (s === "down" ? s : "loaded"));
+                askPage.current();
               }}
             />
             {loadState !== "loaded" && (
@@ -257,6 +329,56 @@ export function LocalPreviewPanel({
             </div>
           </div>
         </div>
+      )}
+
+      {picks.length > 0 && onSendToAgent && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendPicks();
+          }}
+          className="shrink-0 max-h-[45%] overflow-y-auto border-t border-hairline p-2.5 space-y-2"
+        >
+          {picks.map((p, i) => (
+            <div key={p.picked.id} className="flex items-start gap-2">
+              <span className="mt-1 w-5 h-5 shrink-0 rounded-full bg-blue-600 text-white text-[11px] font-semibold flex items-center justify-center">
+                {i + 1}
+              </span>
+              <label className="flex-1 min-w-0 space-y-1">
+                <span className="block font-mono text-[11px] text-zinc-400 truncate" title={p.picked.selector}>
+                  {p.picked.components[0] ? `${p.picked.components[0]} · ` : ""}
+                  {p.picked.name}
+                </span>
+                <input
+                  type="text"
+                  autoFocus={i === picks.length - 1}
+                  value={p.request}
+                  onChange={(e) =>
+                    setPicks((prev) => prev.map((q) => (q === p ? { ...q, request: e.target.value } : q)))
+                  }
+                  placeholder={isKo ? "예: 이거 더 크게" : "e.g. Make this bigger"}
+                  className="reynr-input w-full"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setPicks((prev) => prev.filter((q) => q !== p))}
+                className="reynr-icon-btn"
+                title={isKo ? "빼기" : "Remove"}
+              >
+                <LineIcon name="close" />
+              </button>
+            </div>
+          ))}
+          <div className="flex justify-end gap-1.5">
+            <button type="button" onClick={() => setPicking(true)} className="reynr-btn-soft">
+              {isKo ? "하나 더 짚기" : "Point at another"}
+            </button>
+            <button type="submit" disabled={!picks.some((p) => p.request.trim())} className="reynr-btn-primary">
+              {isKo ? "에이전트에게 보내기" : "Send to agent"}
+            </button>
+          </div>
+        </form>
       )}
     </div>
   );

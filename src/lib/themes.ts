@@ -117,19 +117,19 @@ export function applyTheme(id: PaletteId, tone: ThemeTone): void {
 export function paletteSwatch(id: PaletteId, tone: ThemeTone): { surface: string; accent: string } {
   if (id === "mint") {
     return tone === "dark"
-      ? { surface: "#0f1617", accent: "#6fd0c3" }
-      : { surface: "#f8fafa", accent: "#17716a" };
+      ? { surface: "#111415", accent: "#6fd0c3" }
+      : { surface: "#fafbfb", accent: "#17716a" };
   }
   const tokens = paletteTokens(id, tone);
   return { surface: tokens["--color-zinc-900"], accent: tokens["--color-blue-400"] };
 }
 
 const DARK_TERMINAL = {
-  background: "#0f1617",
+  background: "#111415",
   foreground: "#dfe6e6",
   cursor: "#8fe0d4",
   selectionBackground: "#26857d66",
-  black: "#0f1617",
+  black: "#111415",
   red: "#ea7f8c",
   green: "#6fcf97",
   yellow: "#e9b95f",

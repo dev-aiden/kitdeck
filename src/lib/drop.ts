@@ -1,0 +1,97 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { isTauriRuntime, isWindows } from "./tauri";
+import { insertText } from "./terminalText";
+
+/** A path as it has to be written so that shells and the CLIs read it as one. */
+export function quotePath(path: string, windows: boolean): string | null {
+  // Control characters could press keys in the terminal.
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f-\x9f]/.test(path)) return null;
+  if (windows) return /[^\w.:\\/~-]/.test(path) ? `"${path}"` : path;
+  return path.replace(/[^\p{L}\p{M}\p{N}_./~@%+=:,-]/gu, "\\$&");
+}
+
+const pane = (x: number, y: number) =>
+  document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop-terminal]") ?? null;
+
+let shown: HTMLElement | null = null;
+function show(next: HTMLElement | null): void {
+  if (shown === next) return;
+  shown?.removeAttribute("data-dropping");
+  next?.setAttribute("data-dropping", "");
+  shown = next;
+}
+
+/** Write the paths where they were let go, and leave pressing Enter to the user. */
+function drop(paths: string[], x: number, y: number): void {
+  const target = pane(x, y);
+  show(null);
+  const quoted = paths.map((p) => quotePath(p, isWindows())).filter((p) => p !== null);
+  if (!target || quoted.length === 0) return;
+  insertText(target.dataset.dropTerminal!, `${quoted.join(" ")} `);
+}
+
+/** Files dragged in from outside, such as a screenshot. */
+export function listenForDroppedFiles(): () => void {
+  if (!isTauriRuntime()) return () => {};
+  const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === "leave") return show(null);
+    // Only Windows reports screen pixels; macOS and Linux already use the units of the page.
+    const scale = isWindows() ? window.devicePixelRatio : 1;
+    const { x, y } = payload.position;
+    if (payload.type === "drop") drop(payload.paths, x / scale, y / scale);
+    else show(pane(x / scale, y / scale));
+  });
+  return () => void stop.then((f) => f()).catch(() => {});
+}
+
+/**
+ * Drag a file of the project to a terminal. Uses the pointer, because dragging inside the page
+ * does not work on Windows while files from outside are accepted.
+ */
+export function startFileDrag(e: React.PointerEvent<HTMLElement>, root: string, relPath: string): void {
+  if (e.button !== 0 || e.pointerType === "touch") return;
+  const { clientX, clientY, currentTarget: row } = e;
+  let ghost: HTMLElement | null = null;
+  const move = (ev: PointerEvent) => {
+    if (!ghost) {
+      if (Math.hypot(ev.clientX - clientX, ev.clientY - clientY) < 6) return;
+      ghost = document.createElement("div");
+      ghost.className = "reynr-drag-ghost";
+      ghost.textContent = relPath.split("/").pop() ?? relPath;
+      document.body.append(ghost);
+      document.body.style.userSelect = "none";
+    }
+    ghost.style.transform = `translate(${ev.clientX + 12}px, ${ev.clientY + 8}px)`;
+    show(pane(ev.clientX, ev.clientY));
+  };
+  const end = (ev: Event) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
+    window.removeEventListener("keydown", cancel, true);
+    if (!ghost) return;
+    ghost.remove();
+    document.body.style.userSelect = "";
+    // Letting go over the row it started from is not a click on it.
+    row.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => row.removeEventListener("click", swallow, true));
+    if (ev instanceof PointerEvent && ev.type === "pointerup") {
+      const separator = isWindows() ? "\\" : "/";
+      drop([[root.replace(/[\\/]$/, ""), ...relPath.split("/")].join(separator)], ev.clientX, ev.clientY);
+    } else {
+      show(null);
+    }
+  };
+  const swallow = (ev: Event) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
+  const cancel = (ev: KeyboardEvent) => {
+    if (ev.key === "Escape") end(ev);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+  window.addEventListener("keydown", cancel, true);
+}

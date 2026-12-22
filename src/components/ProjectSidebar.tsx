@@ -1,3 +1,4 @@
+import { UsageMeter } from "./UsageMeter";
 import { AGENT_CLIS, type CliId } from "../lib/clis";
 import { isStatusUnknown } from "../lib/customClis";
 import { useEffect, useState } from "react";
@@ -25,6 +26,9 @@ export interface ProjectSidebarProps {
   newTaskShortcut: string;
   notificationsEnabled: boolean;
   onToggleNotifications: () => void;
+  showUsage: boolean;
+  /** Changes when a task finished, which is when the figures move. */
+  usageRefresh: number;
   onOpenSettings: () => void;
   onAddProject: () => void;
   onRemoveProject: (projectId: string) => void;
@@ -56,6 +60,8 @@ export function ProjectSidebar({
   newTaskShortcut,
   notificationsEnabled,
   onToggleNotifications,
+  showUsage,
+  usageRefresh,
   onOpenSettings,
   onAddProject,
   onRemoveProject,
@@ -131,7 +137,7 @@ export function ProjectSidebar({
           onClick={() => onSelectSession(projectId, s.id)}
           aria-current={s.id === activeSessionId || undefined}
           title={s.worktreeBranch ? `${name} (${s.worktreeBranch})` : name}
-          className="w-full px-2.5 py-2 text-left"
+          className="w-full px-2.5 py-1.5 text-left"
         >
           <span className="flex items-center gap-2 min-w-0">
             <SessionKindIcon command={s.command} title={s.title} hasWorktree={Boolean(s.worktreePath)} />
@@ -171,14 +177,14 @@ export function ProjectSidebar({
       <div className="px-1.5 pb-3 space-y-4 overflow-y-auto flex-1 min-h-0">
         {/* Everything that needs a look, across all projects */}
         {queue.length > 0 && (
-          <section className={`p-1 rounded-lg ${queue[0].session.status === "blocked" ? "bg-amber-950/70" : "bg-raised/50"}`}>
+          <section>
             <h2
               title={isKo ? `차례로 열기 ${nextWaitingShortcut}` : `Open one after another: ${nextWaitingShortcut}`}
-              className={`px-1.5 py-1 text-xs font-medium ${
-                queue[0].session.status === "blocked" ? "text-amber-300" : "text-zinc-300"
-              }`}
+              className="h-7 px-2.5 flex items-center gap-1.5 text-xs font-medium text-zinc-300"
             >
-              {t(lang, "reviewQueue")} {queue.length}
+              {queue[0].session.status === "blocked" && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />}
+              {t(lang, "reviewQueue")}
+              <span className="font-normal text-zinc-500">{queue.length}</span>
             </h2>
             <ul className="max-h-44 overflow-y-auto">
               {queue.map(({ session: s, files, checkFailed }) => (
@@ -187,7 +193,7 @@ export function ProjectSidebar({
                     type="button"
                     onClick={() => onOpenQueued(s)}
                     title={s.statusMessage ?? undefined}
-                    className="w-full px-1.5 py-1.5 rounded-md flex items-center gap-2 text-left text-xs hover:bg-raised transition"
+                    className="w-full h-7 px-2.5 rounded-lg flex items-center gap-2 text-left text-xs hover:bg-raised/50 transition"
                   >
                     <SessionKindIcon command={s.command} title={s.title} />
                     <span className="flex-1 min-w-0 truncate text-zinc-200">
@@ -212,8 +218,8 @@ export function ProjectSidebar({
 
         {/* Sessions cut off by a reboot, resumed only when the user asks */}
         {interrupted.length > 0 && (
-          <section className="p-2.5 rounded-lg bg-blue-950/60 space-y-2">
-            <p className="text-xs font-semibold text-blue-300">
+          <section className="p-2.5 rounded-lg bg-raised/60 space-y-2">
+            <p className="text-xs font-medium text-zinc-200">
               {isKo
                 ? `중단된 작업 ${interrupted.length}개`
                 : `${interrupted.length} interrupted session${interrupted.length > 1 ? "s" : ""}`}
@@ -240,7 +246,7 @@ export function ProjectSidebar({
               <button
                 type="button"
                 onClick={() => onResumeInterrupted(interrupted.map((m) => m.session_id))}
-                className="flex-1 px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                className="reynr-btn-primary reynr-btn-small flex-1"
               >
                 {isKo ? "모두 이어하기" : "Resume all"}
               </button>
@@ -340,7 +346,7 @@ export function ProjectSidebar({
             <button
               type="button"
               onClick={onAddProject}
-              className="w-full py-1.5 px-2.5 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+              className="reynr-btn-primary reynr-btn-small w-full"
             >
               {t(lang, "addFirstFolder")}
             </button>
@@ -473,6 +479,7 @@ export function ProjectSidebar({
         )}
       </div>
 
+      {showUsage && <UsageMeter lang={lang} refresh={usageRefresh} />}
       <div className="px-1.5 py-1 flex items-center gap-0.5 shrink-0">
         <button type="button" onClick={onOpenSettings} className="reynr-icon-btn flex-1 !justify-start">
           <LineIcon name="sliders" />

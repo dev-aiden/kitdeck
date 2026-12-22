@@ -281,6 +281,25 @@ fn git_file_base_sync(project_dir: String, file_path: String) -> Result<GitFileB
     Ok(GitFileBase { is_repo, content, unsupported })
 }
 
+/// A picture as it was in the last commit, or None when it was not there.
+#[tauri::command]
+pub async fn git_image_base(project_dir: String, file_path: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = Path::new(&project_dir);
+        check_rel_path(&file_path)?;
+        if !is_git_repo(dir) || !exists_in(dir, "HEAD", &file_path) {
+            return Ok(None);
+        }
+        let out = run_git(dir, &["cat-file", "blob", &format!("HEAD:./{file_path}")])?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        crate::files::image_url(&file_path, &out.stdout).map(Some)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 /// A checkpoint that exists in this repository, as its full commit hash.
 fn resolve_checkpoint(dir: &Path, ref_name: &str) -> Result<String, String> {
     if checkpoint_id(ref_name).is_none() || ref_name.contains("..") {
@@ -857,7 +876,7 @@ fn sanitize_worktree_slug(raw: &str) -> String {
     }
 }
 
-fn git_create_worktree_sync(
+pub(crate) fn git_create_worktree_sync(
     project_dir: String,
     task_name: Option<String>,
     copy_env: bool,

@@ -1,4 +1,5 @@
-export type FileView = "edit" | "diff";
+/** "preview" shows a document or drawing as what it is. */
+export type FileView = "edit" | "diff" | "preview";
 
 /** Read-only comparison with a checkpoint: what it had changed, or what changed since. */
 export interface CheckpointCompare {

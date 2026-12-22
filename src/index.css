@@ -10,7 +10,7 @@
 
 /*
  * Colour tokens. The components use Tailwind's zinc/blue/… names; the values here give them
- * Reynr's own look: teal-tinted neutrals and the mint of the fox's eye as the only accent.
+ * Reynr's own look: near-neutral surfaces, buttons in ink, and the mint of the fox's eye as the only accent.
  * "zinc-950 → 100" always runs from surface to ink, so the light theme flips the same scale.
  */
 @theme {
@@ -18,22 +18,22 @@
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
     "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;
 
-  --color-canvas: #090d0e;
+  --color-canvas: #090b0c;
   /* A selected or hovered row lying directly on the canvas. */
-  --color-raised: #1b2427;
-  --color-hairline: rgb(255 255 255 / 0.06);
+  --color-raised: #1c2021;
+  --color-hairline: rgb(255 255 255 / 0.055);
 
   --color-zinc-50: #ffffff;
-  --color-zinc-100: #eef3f3;
-  --color-zinc-200: #d8e0e1;
-  --color-zinc-300: #b9c5c7;
-  --color-zinc-400: #98a7aa;
-  --color-zinc-500: #829296;
-  --color-zinc-600: #465459;
-  --color-zinc-700: #29353a;
-  --color-zinc-800: #1b2427;
-  --color-zinc-900: #0f1617;
-  --color-zinc-950: #0b1112;
+  --color-zinc-100: #eff1f1;
+  --color-zinc-200: #d9dede;
+  --color-zinc-300: #bcc3c4;
+  --color-zinc-400: #9da5a7;
+  --color-zinc-500: #868f91;
+  --color-zinc-600: #4a5153;
+  --color-zinc-700: #2e3435;
+  --color-zinc-800: #1f2324;
+  --color-zinc-900: #111415;
+  --color-zinc-950: #0c0e0f;
 
   --color-blue-300: #9be3d8;
   --color-blue-400: #6fd0c3;
@@ -68,9 +68,9 @@
 html[data-theme="light"] {
   color-scheme: light;
 
-  --color-canvas: #e6ebeb;
+  --color-canvas: #eceeee;
   --color-raised: #fbfcfc;
-  --color-hairline: rgb(12 40 42 / 0.1);
+  --color-hairline: rgb(12 28 30 / 0.09);
 
   --color-zinc-50: #000000;
   --color-zinc-100: #152022;
@@ -79,9 +79,9 @@ html[data-theme="light"] {
   --color-zinc-400: #4f5f62;
   --color-zinc-500: #596a6d;
   --color-zinc-600: #aab8ba;
-  --color-zinc-700: #d0d9da;
-  --color-zinc-800: #e6ecec;
-  --color-zinc-900: #f8fafa;
+  --color-zinc-700: #d8dddd;
+  --color-zinc-800: #eaeded;
+  --color-zinc-900: #fafbfb;
   --color-zinc-950: #ffffff;
 
   --color-blue-300: #11615b;
@@ -253,16 +253,31 @@ button:disabled {
 
 .reynr-btn-primary {
   font-weight: 550;
-  background: var(--color-blue-600);
-  color: white;
+  background: var(--color-zinc-100);
+  color: var(--color-zinc-950);
 }
 
 .reynr-btn-primary:hover {
-  background: var(--color-blue-500);
+  background: var(--color-zinc-50);
+}
+
+/* The main button of a narrow panel or a bar */
+.reynr-btn-small {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
 }
 
 :is(.reynr-btn, .reynr-btn-soft, .reynr-btn-primary):disabled {
-  opacity: 0.45;
+  color: var(--color-zinc-500);
+}
+
+:is(.reynr-btn-soft, .reynr-btn-primary):disabled {
+  background: var(--color-zinc-800);
+}
+
+.reynr-btn:disabled {
+  background: none;
 }
 
 .reynr-input {
@@ -693,4 +708,55 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
 
 .reynr-diagram-art a {
   cursor: default;
+}
+
+/* Where a dragged file would go */
+[data-dropping]::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  inset: 6px;
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 14px;
+  border: 1.5px dashed var(--color-blue-400);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-blue-500) 10%, transparent);
+  color: var(--color-blue-300);
+  font-size: 13px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.reynr-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  max-width: 260px;
+  padding: 3px 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 6px;
+  background: var(--color-zinc-700);
+  color: var(--color-zinc-50);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* Shows through where a picture is transparent */
+.reynr-picture {
+  background: repeating-conic-gradient(var(--color-zinc-800) 0 25%, var(--color-zinc-900) 0 50%) 0 0 / 16px 16px;
+}
+
+.reynr-prose img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+.reynr-prose-small .reynr-prose {
+  font-size: 13px;
+  line-height: 1.6;
 }

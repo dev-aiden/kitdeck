@@ -125,7 +125,7 @@ export default function CheckpointFilePane({
       className={`absolute inset-0 flex flex-col bg-zinc-950 ${visible ? "" : "invisible pointer-events-none"}`}
       inert={!visible}
     >
-      <div className="h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline bg-zinc-900 flex items-center justify-between gap-2 text-xs">
+      <div className="h-10 shrink-0 pl-3.5 pr-2 bg-zinc-900 flex items-center justify-between gap-2 text-xs">
         <span className="min-w-0 truncate" title={`${path}\n${checkpoint.label}`}>
           <span className="font-mono text-[11px] text-zinc-400">{path}</span>
           <span className="ml-2 text-[11px] text-zinc-500">{checkpoint.label}</span>

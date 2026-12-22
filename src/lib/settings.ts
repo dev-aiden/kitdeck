@@ -55,6 +55,7 @@ export interface AppSettings {
   fontFamily: TerminalFontId;
   checkUpdates: boolean;
   showActivity: boolean;
+  showUsage: boolean;
 }
 
 const SETTINGS_KEY = "reynr.settings.v1";
@@ -68,6 +69,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontFamily: "system",
   checkUpdates: true,
   showActivity: true,
+  showUsage: true,
 };
 
 export function loadSettings(): AppSettings {
@@ -99,6 +101,7 @@ export function loadSettings(): AppSettings {
           ? parsed.checkUpdates
           : DEFAULT_SETTINGS.checkUpdates,
       showActivity: parsed?.showActivity !== false,
+      showUsage: parsed?.showUsage !== false,
     };
   } catch {
     return DEFAULT_SETTINGS;

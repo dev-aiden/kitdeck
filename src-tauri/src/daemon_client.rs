@@ -1,4 +1,4 @@
-use crate::collab::CollabAction;
+use crate::collab::{BoardAction, CollabAction, HandedOver, Note};
 use crate::daemon::{
     read_endpoint, read_legacy_endpoint, DaemonEndpoint, DaemonRequest, DaemonResponse, SessionMeta};
 use crate::pty::{PtyExitEvent, PtyOutputEvent, PtyStatusEvent, PtyUrlEvent};
@@ -167,6 +167,9 @@ fn start_reader_loop(
                         DaemonResponse::HistorySaved { session_id } => {
                             let _ = app.emit("history-saved", session_id);
                         }
+                        DaemonResponse::BoardChanged { project_id } => {
+                            let _ = app.emit("board-changed", project_id);
+                        }
                         other => {
                             let _ = reply_tx.send(other);
                         }
@@ -291,6 +294,8 @@ pub async fn spawn_session(
     worktree_branch: Option<String>,
     cols: u16,
     rows: u16,
+    collab: Option<bool>,
+    usage: Option<bool>,
 ) -> Result<(), String> {
     let conn = Arc::clone(&client.conn);
     tauri::async_runtime::spawn_blocking(move || {
@@ -306,6 +311,8 @@ pub async fn spawn_session(
             worktree_branch,
             cols,
             rows,
+            collab: collab.unwrap_or(false),
+            usage: usage.unwrap_or(false),
         };
         match c.send_and_recv(&app, &req, true)? {
             Some(DaemonResponse::Ok { .. }) => Ok(()),
@@ -452,6 +459,33 @@ pub async fn collab_request(
         let request = DaemonRequest::Collab { from, action, by_user: true };
         match c.send_and_recv(&app, &request, true)? {
             Some(DaemonResponse::Collab { text }) => Ok(text),
+            Some(DaemonResponse::Error { error }) => Err(error),
+            _ => Err("Unexpected daemon response".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[derive(serde::Serialize)]
+pub struct TeamBoard {
+    requests: Vec<HandedOver>,
+    notes: Vec<Note>,
+}
+
+/// What the tasks of a project asked each other and their shared notes, after an optional change.
+#[tauri::command]
+pub async fn team_board(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    project_id: String,
+    action: Option<BoardAction>,
+) -> Result<TeamBoard, String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        match c.send_and_recv(&app, &DaemonRequest::Board { project_id, action }, true)? {
+            Some(DaemonResponse::Board { requests, notes }) => Ok(TeamBoard { requests, notes }),
             Some(DaemonResponse::Error { error }) => Err(error),
             _ => Err("Unexpected daemon response".to_string()),
         }

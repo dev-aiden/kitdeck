@@ -29,7 +29,7 @@ export function ChevronIcon({ open = false, className = "w-3 h-3" }: IconProps &
 }
 
 export function FolderIcon({ open = false, isGit = false, className = "w-3.5 h-3.5" }: IconProps & { open?: boolean; isGit?: boolean }) {
-  const color = isGit ? "text-blue-400" : "text-amber-400";
+  const color = isGit ? "text-blue-400" : "text-zinc-400";
   if (open) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} ${color} shrink-0`} aria-hidden="true">
@@ -123,7 +123,7 @@ export function SessionKindIcon({
   // Dev server / preview session
   if (label.includes("서버") || label.includes("server") || label.includes("dev")) {
     return (
-      <svg viewBox="0 0 16 16" fill="none" className={`${className} text-sky-400 shrink-0`} aria-hidden="true">
+      <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <circle cx="8" cy="8" r="6" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeWidth="1.25" />
         <path d="M6.6 5.5 10.6 8l-4 2.5v-5Z" fill="currentColor" />
       </svg>
@@ -152,7 +152,6 @@ export function SessionKindIcon({
 }
 
 interface FileVisual {
-  color: string;
   glyph: ReactNode;
 }
 
@@ -162,7 +161,6 @@ function resolveFileVisual(filename: string): FileVisual {
 
   if (lower.startsWith(".env")) {
     return {
-      color: "text-emerald-400",
       glyph: (
         <>
           <rect x="4" y="7" width="8" height="6" rx="1.2" stroke="currentColor" strokeWidth="1.2" />
@@ -174,7 +172,6 @@ function resolveFileVisual(filename: string): FileVisual {
 
   if (lower === "dockerfile" || lower.startsWith("docker-compose")) {
     return {
-      color: "text-sky-400",
       glyph: (
         <path
           d="M2.5 8.5h11c-.2 2.4-2 4-4.7 4H6c-2.2 0-3.5-1.5-3.5-4Zm2-2h2v2h-2v-2Zm2.5 0h2v2H7v-2Zm2.5 0h2v2h-2v-2ZM7 4.2h2v2H7v-2Z"
@@ -188,7 +185,6 @@ function resolveFileVisual(filename: string): FileVisual {
 
   if (lower === ".gitignore" || lower === ".gitattributes") {
     return {
-      color: "text-orange-400",
       glyph: (
         <>
           <circle cx="5" cy="4.2" r="1.3" stroke="currentColor" strokeWidth="1.2" />
@@ -200,31 +196,11 @@ function resolveFileVisual(filename: string): FileVisual {
     };
   }
 
-  // Code files colored by language
-  const codeColorByExt: Record<string, string> = {
-    ts: "text-blue-400",
-    tsx: "text-sky-400",
-    js: "text-amber-300",
-    jsx: "text-amber-300",
-    mjs: "text-amber-300",
-    cjs: "text-amber-300",
-    rs: "text-orange-400",
-    py: "text-yellow-400",
-    go: "text-cyan-400",
-    java: "text-rose-400",
-    kt: "text-violet-400",
-    swift: "text-orange-400",
-    rb: "text-rose-400",
-    c: "text-blue-300",
-    cpp: "text-blue-300",
-    h: "text-blue-300",
-    sh: "text-emerald-400",
-    zsh: "text-emerald-400",
-    bash: "text-emerald-400",
-  };
-  if (ext in codeColorByExt) {
+  // Code
+  if (
+    ["ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "py", "go", "java", "kt", "swift", "rb", "c", "cpp", "h", "sh", "zsh", "bash"].includes(ext)
+  ) {
     return {
-      color: codeColorByExt[ext],
       glyph: (
         <path
           d="M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3M9 3.75 7 12.25"
@@ -240,7 +216,6 @@ function resolveFileVisual(filename: string): FileVisual {
   // Structured data / config
   if (["json", "yaml", "yml", "toml", "xml", "ini", "lock"].includes(ext)) {
     return {
-      color: "text-amber-400",
       glyph: (
         <path
           d="M5.75 3.25c-1 0-1.5.5-1.5 1.5v1.75c0 .75-.5 1.25-1.25 1.5.75.25 1.25.75 1.25 1.5v1.75c0 1 .5 1.5 1.5 1.5M10.25 3.25c1 0 1.5.5 1.5 1.5v1.75c0 .75.5 1.25 1.25 1.5-.75.25-1.25.75-1.25 1.5v1.75c0 1-.5 1.5-1.5 1.5"
@@ -256,7 +231,6 @@ function resolveFileVisual(filename: string): FileVisual {
   // Styles & markup
   if (["css", "scss", "sass", "less", "html", "htm"].includes(ext)) {
     return {
-      color: ext.startsWith("htm") ? "text-orange-400" : "text-sky-400",
       glyph: (
         <path
           d="M3.5 4.25h9l-.9 7.5L8 13l-3.6-1.25-.9-7.5Zm2.25 2.75h4.5m-4.2 2.25h3.9"
@@ -272,7 +246,6 @@ function resolveFileVisual(filename: string): FileVisual {
   // Images
   if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "icns"].includes(ext)) {
     return {
-      color: "text-fuchsia-400",
       glyph: (
         <>
           <rect x="2.25" y="3" width="11.5" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
@@ -286,7 +259,6 @@ function resolveFileVisual(filename: string): FileVisual {
   // Markdown & docs
   if (["md", "mdx", "txt", "rst"].includes(ext)) {
     return {
-      color: "text-zinc-300",
       glyph: (
         <>
           <path d="M3.5 2.5h6l3 3v8a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
@@ -298,7 +270,6 @@ function resolveFileVisual(filename: string): FileVisual {
 
   // Default file icon
   return {
-    color: "text-zinc-400",
     glyph: (
       <path
         d="M3.75 2.5h5.5l3 3v8a1 1 0 0 1-1 1h-7.5a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"
@@ -313,15 +284,17 @@ function resolveFileVisual(filename: string): FileVisual {
 }
 
 export function FileTypeIcon({ filename, className = "w-3.5 h-3.5" }: IconProps & { filename: string }) {
-  const { color, glyph } = resolveFileVisual(filename);
+  const { glyph } = resolveFileVisual(filename);
   return (
-    <svg viewBox="0 0 16 16" fill="none" className={`${className} ${color} shrink-0`} aria-hidden="true">
+    <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-400 shrink-0`} aria-hidden="true">
       {glyph}
     </svg>
   );
 }
 
 const LINE_ICONS = {
+  eye: "M1.800 8S4 3.800 8 3.800 14.200 8 14.200 8 12 12.200 8 12.200 1.800 8 1.800 8ZM8 9.800a1.800 1.800 0 1 0 0-3.600 1.800 1.800 0 0 0 0 3.600Z",
+  pick: "m6.500 6.500 7 2.600-3 1.300-1.300 3-2.700-6.900ZM5.500 2v1.800M2 5.500h1.800M3 3l1.300 1.300M8 3 6.700 4.300M3 8l1.300-1.300",
   arrowDown: "M8 3v10M4 9l4 4 4-4",
   arrowRight: "M3 8h10M9 4l4 4-4 4",
   arrowUp: "M8 13V3M4 7l4-4 4 4",
@@ -404,7 +377,7 @@ export function StatusMark({
   if (status === "idle") return null;
   if (status === "blocked") {
     return (
-      <span className="shrink-0 px-1.5 py-px rounded-md bg-amber-950 text-[11px] font-medium text-amber-300">
+      <span className="shrink-0 text-[11px] font-medium text-amber-300">
         {label}
       </span>
     );

@@ -3,8 +3,9 @@ import { goToNextChunk, goToPreviousChunk, MergeView } from "@codemirror/merge";
 import { openSearchPanel } from "@codemirror/search";
 import { Compartment, EditorSelection, Text, Transaction, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
+import { Markdown, type DocumentFiles } from "./Markdown";
 import { editorExtensions, loadLanguage } from "../lib/editor";
 import {
   clearDraft,
@@ -16,6 +17,7 @@ import {
   type FileTab,
   type LineEnding,
 } from "../lib/fileTabs";
+import { hasPreview, isSvg, linkedPath, svgUrl } from "../lib/preview";
 import { formatReviewNotesPrompt, type ReviewNote } from "../lib/review";
 import type { UiLanguage } from "../lib/settings";
 import {
@@ -23,6 +25,7 @@ import {
   getGitFileBase,
   getProjectFileStamp,
   readProjectFile,
+  readProjectImage,
   revertGitFile,
   writeProjectFile,
 } from "../lib/tauri";
@@ -47,6 +50,8 @@ export interface FileTabPaneProps {
   onFileChanged: () => void;
   onNotice: (title: string, body: string) => void;
   onSendToAgent: (prompt: string) => void;
+  /** Follow a link in a document to another file. */
+  onOpenFile: (path: string) => void;
 }
 
 interface DiskFile {
@@ -94,6 +99,7 @@ export default function FileTabPane({
   onFileChanged,
   onNotice,
   onSendToAgent,
+  onOpenFile,
 }: FileTabPaneProps) {
   const { id, root, path } = tab;
   const isKo = lang === "ko";
@@ -132,6 +138,8 @@ export default function FileTabPane({
   const readOnly = !disk || disk.truncated || disk.raw.includes("\uFFFD");
   const canCompare = base.isRepo && !base.unsupported && !disk?.truncated;
   const view = canCompare && (tab.view === "diff" || !disk) ? "diff" : "edit";
+
+  const preview = tab.view === "preview" && Boolean(disk) && !disk?.truncated && hasPreview(path);
 
   const latest = useRef({ save: async () => false });
 
@@ -457,7 +465,7 @@ export default function FileTabPane({
 
   // Clicking the tab or the file again also brings the keyboard back.
   useEffect(() => {
-    if (!visible || !ready) return;
+    if (!visible || !ready || preview) return;
     viewRef.current?.requestMeasure();
     viewRef.current?.focus();
     const onWindowFocus = () => {
@@ -465,7 +473,7 @@ export default function FileTabPane({
     };
     window.addEventListener("focus", onWindowFocus);
     return () => window.removeEventListener("focus", onWindowFocus);
-  }, [visible, ready, view, tab.usedAt]);
+  }, [visible, ready, view, preview, tab.usedAt]);
 
   useEffect(
     () => () => {
@@ -473,6 +481,23 @@ export default function FileTabPane({
       window.clearTimeout(saveTimerRef.current);
     },
     []
+  );
+
+  const openFileRef = useRef(onOpenFile);
+  openFileRef.current = onOpenFile;
+  const files = useMemo<DocumentFiles>(
+    () => ({
+      loadImage: async (href) => {
+        const target = linkedPath(path, href);
+        if (!target) throw new Error("Not a file of the project");
+        return readProjectImage(root, target);
+      },
+      open: (href) => {
+        const target = linkedPath(path, href);
+        return target ? () => openFileRef.current(target) : null;
+      },
+    }),
+    [root, path]
   );
 
   const closeComment = () => {
@@ -508,14 +533,14 @@ export default function FileTabPane({
 
   const barButton = "px-2 py-0.5 rounded text-[11px] shrink-0 transition";
   const plainButton = `${barButton} bg-zinc-800 hover:bg-zinc-700 text-zinc-200`;
-  const mainButton = `${barButton} bg-blue-600 hover:bg-blue-500 text-white`;
+  const mainButton = "reynr-btn-primary reynr-btn-small";
 
   return (
     <div
       className={`absolute inset-0 flex flex-col bg-zinc-950 ${visible ? "" : "invisible pointer-events-none"}`}
       inert={!visible}
     >
-      <div className="h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline bg-zinc-900 flex items-center justify-between gap-2 text-xs">
+      <div className="h-10 shrink-0 pl-3.5 pr-2 bg-zinc-900 flex items-center justify-between gap-2 text-xs">
         <span className="font-mono text-[11px] text-zinc-400 truncate" title={path}>
           {path}
         </span>
@@ -545,6 +570,7 @@ export default function FileTabPane({
               </button>
             </>
           )}
+          {!preview && (
           <button
             type="button"
             className="reynr-icon-btn"
@@ -553,6 +579,7 @@ export default function FileTabPane({
           >
             <LineIcon name="search" />
           </button>
+          )}
           <button
             type="button"
             className="reynr-icon-btn"
@@ -565,6 +592,7 @@ export default function FileTabPane({
           >
             <LineIcon name="pin" />
           </button>
+          {!preview && (
           <button
             type="button"
             className="reynr-icon-btn"
@@ -582,6 +610,7 @@ export default function FileTabPane({
           >
             <LineIcon name="chat" />
           </button>
+          )}
           {view === "diff" && review && (
             <button
               type="button"
@@ -611,6 +640,19 @@ export default function FileTabPane({
             >
               <LineIcon name="restore" />
               {isKo ? "되돌리기" : "Revert"}
+            </button>
+          )}
+          {disk && !disk.truncated && hasPreview(path) && (
+            <button
+              type="button"
+              className="reynr-icon-btn"
+              data-on={preview}
+              aria-pressed={preview}
+              onClick={() => onPatch(id, { view: preview ? "edit" : "preview", jump: null })}
+              title={isKo ? "글자 대신 완성된 모습으로 보기" : "Show the finished document instead of its source"}
+            >
+              <LineIcon name="eye" />
+              {isKo ? "미리보기" : "Preview"}
             </button>
           )}
           {canCompare && disk && (
@@ -724,7 +766,22 @@ export default function FileTabPane({
       {loadError ? (
         <div className="flex-1 flex items-center justify-center text-xs text-zinc-400">{loadError}</div>
       ) : (
-        <div ref={hostRef} onBlur={flush} className="reynr-editor flex-1 min-h-0" />
+        <div className="relative flex-1 min-h-0 flex flex-col">
+          <div ref={hostRef} onBlur={flush} inert={preview} className="reynr-editor flex-1 min-h-0" />
+          {ready && preview && (
+            <div className="absolute inset-0 overflow-auto bg-zinc-950" tabIndex={0}>
+              {isSvg(path) ? (
+                <div className="min-h-full p-6 flex items-center justify-center">
+                  <img src={svgUrl(docRef.current.toString())} alt={path} className="reynr-picture max-w-full" />
+                </div>
+              ) : (
+                <div className="max-w-3xl mx-auto px-6 py-6">
+                  <Markdown text={docRef.current.toString()} lang={lang} files={files} />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {comment && (

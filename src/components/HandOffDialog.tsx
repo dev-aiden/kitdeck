@@ -15,6 +15,8 @@ export interface HandOffDialogProps {
   /** Every task of the project. */
   sessions: TerminalSession[];
   clis: DetectedCli[];
+  /** The project has a commit to copy, and this task is not in a workspace of its own. */
+  canIsolate: boolean;
   collab: boolean;
   onCollab: (on: boolean) => void;
   onDone: (title: string, body: string) => void;
@@ -34,6 +36,7 @@ export function HandOffDialog({
   from,
   sessions,
   clis,
+  canIsolate,
   collab,
   onCollab,
   onDone,
@@ -45,6 +48,7 @@ export function HandOffDialog({
   const [target, setTarget] = useState<string>(others[0]?.id ?? `new:${installed[0]?.id ?? ""}`);
   const [text, setText] = useState("");
   const [attach, setAttach] = useState(true);
+  const [isolated, setIsolated] = useState(false);
   const [answer, setAnswer] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,13 +70,13 @@ export function HandOffDialog({
     const title = displaySessionTitle(lang, from.title);
     const message = withContext(lang, text, title, attach ? (answer ?? null) : null);
     const action: CollabAction = target.startsWith("new:")
-      ? { do: "start", cli: target.slice(4), text: message }
+      ? { do: "start", cli: target.slice(4), text: message, isolated }
       : { do: "send", task: target, text: message };
     try {
       await collabRequest(from.id, action);
       onDone(
         isKo ? "일을 맡겼습니다" : "Handed over",
-        isKo ? "끝나면 답변이 이 작업으로 돌아옵니다." : "The answer comes back to this task."
+        isKo ? "진행 상황은 오른쪽 협업 탭에 있고, 끝나면 답변이 이 작업으로 돌아옵니다." : "Follow it in the Team tab on the right. The answer comes back to this task."
       );
       onClose();
     } catch (err) {
@@ -176,6 +180,25 @@ export function HandOffDialog({
           </span>
         </label>
 
+        {target.startsWith("new:") && canIsolate && (
+          <label className="flex items-start gap-2 text-[13px] text-zinc-200">
+            <input
+              type="checkbox"
+              checked={isolated}
+              onChange={(e) => setIsolated(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              {isKo ? "독립 작업 공간에서 하기" : "Work in an isolated workspace"}
+              <span className="block text-xs text-zinc-400 leading-relaxed">
+                {isKo
+                  ? "마지막 커밋의 복사본에서 일합니다. 커밋하지 않은 변경은 보이지 않습니다."
+                  : "Works on a copy of the last commit, without uncommitted changes."}
+              </span>
+            </span>
+          </label>
+        )}
+
         <div className="pt-3 border-t border-hairline space-y-2">
           <label className="flex items-start gap-2 text-[13px] text-zinc-200">
             <input
@@ -203,7 +226,7 @@ export function HandOffDialog({
               }}
               className="ml-5 px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-45 text-xs text-zinc-200 transition"
             >
-              {isKo ? "이 에이전트에게 사용법 알려 주기" : "Tell this agent how"}
+              {isKo ? "이미 켜져 있던 이 에이전트에게 알려 주기" : "Tell this agent, which was already running"}
             </button>
           )}
         </div>

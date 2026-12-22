@@ -134,7 +134,7 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
                     onClick={() => execute(item)}
                     className={`w-full px-3.5 py-2 text-left flex items-center justify-between gap-3 text-[13px] transition ${
                       isSelected
-                        ? "bg-blue-600/20 text-zinc-100"
+                        ? "bg-zinc-800 text-zinc-50"
                         : "text-zinc-300 hover:bg-zinc-800/60"
                     }`}
                   >

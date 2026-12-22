@@ -9,7 +9,8 @@ import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
 import { markEntered, registerTerminal } from "../lib/terminalText";
 import { tr } from "../lib/i18n";
-import type { UiLanguage } from "../lib/settings";
+import { loadCollabProjects } from "../lib/collab";
+import { loadSettings, type UiLanguage } from "../lib/settings";
 import {
   attachSession,
   isMacOS,
@@ -417,6 +418,8 @@ export function TerminalPane({
             worktreeBranch,
             cols: term.cols || 80,
             rows: term.rows || 24,
+            collab: loadCollabProjects().includes(projectId),
+            usage: loadSettings().showUsage,
           });
           if (initialInput && !disposed) {
             const delayMs = command ? 1500 : 250;

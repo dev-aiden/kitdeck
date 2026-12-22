@@ -223,7 +223,7 @@ function CheckpointItem({
               load();
             })
           }
-          className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition"
+          className="reynr-btn-primary reynr-btn-small"
         >
           {action ?? (isKo ? "되돌리기" : "Restore")}
         </button>

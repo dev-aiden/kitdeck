@@ -11,10 +11,12 @@ mod files;
 mod gh;
 mod git;
 mod history;
+mod launch;
 mod migrate;
 mod osc;
 mod pty;
 mod replies;
+mod usage;
 
 /// Entry point for the headless local daemon (`reynr --daemon`).
 pub fn run_daemon() {
@@ -24,6 +26,11 @@ pub fn run_daemon() {
 /// Entry point for agents (`reynr task …`). Returns the exit code.
 pub fn run_task_command(args: &[String]) -> i32 {
     collab::run_task_command(args)
+}
+
+/// Entry point for Claude Code's status line (`reynr usage`). Returns the exit code.
+pub fn run_usage_command() -> i32 {
+    usage::run_usage_command()
 }
 
 /// Open a new Reynr window focused on a specific project (for dual-monitor workflows).
@@ -190,6 +197,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(
+            // Lets the user point at something on the page in the preview. Does nothing in the app itself.
+            tauri::plugin::Builder::<tauri::Wry>::new("picker")
+                .js_init_script_on_all_frames(include_str!("picker.js"))
+                .build(),
+        )
         .manage(daemon_client::DaemonClient::default())
         .invoke_handler(tauri::generate_handler![
             open_project_window,
@@ -219,12 +232,15 @@ pub fn run() {
             gh::gh_pr_status,
             gh::gh_create_pr,
             gh::gh_fetch_pr_comments,
+            gh::gh_failed_checks,
             files::list_project_files,
             files::read_project_file,
             files::project_file_stamp,
             files::search_project_text,
             files::search_project_files,
             files::write_project_file,
+            files::read_project_image,
+            git::git_image_base,
             replies::read_replies,
             pty::get_default_cwd,
             daemon_client::list_sessions,
@@ -237,6 +253,8 @@ pub fn run() {
             daemon_client::kill_session,
             daemon_client::set_collab,
             daemon_client::collab_request,
+            daemon_client::team_board,
+            usage::read_usage,
             daemon_client::shutdown_daemon,
         ])
         .run(tauri::generate_context!())

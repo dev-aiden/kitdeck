@@ -123,7 +123,7 @@ export function HistoryPanel({
             onSaved(cp);
           });
         }}
-        className="p-2.5 border-b border-hairline flex items-center gap-1.5"
+        className="p-2.5 flex items-center gap-1.5"
       >
         <input
           type="text"

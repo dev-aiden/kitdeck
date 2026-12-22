@@ -7,6 +7,7 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { asPaste } from "./terminalText";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
 export type StatusSource = "osc" | "heuristic";
@@ -378,6 +379,10 @@ export async function spawnSession(args: {
   worktreeBranch?: string;
   cols: number;
   rows: number;
+  /** Agents of the project may work together. */
+  collab?: boolean;
+  /** Collect how much of the subscription is used. */
+  usage?: boolean;
 }): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("spawn_session", args);
@@ -405,7 +410,7 @@ export async function writeSession(sessionId: string, data: string): Promise<voi
  * that arrives together with it as a paste and leave the prompt unsent.
  */
 export async function submitPrompt(sessionId: string, prompt: string): Promise<void> {
-  await writeSession(sessionId, prompt);
+  await writeSession(sessionId, asPaste(sessionId, prompt));
   await new Promise((resolve) => setTimeout(resolve, 150));
   await writeSession(sessionId, "\r");
 }
@@ -574,11 +579,18 @@ export async function openProjectWindow(projectId: string, projectName: string):
   return invoke("open_project_window", { projectId, projectName });
 }
 
+export interface PrChecks {
+  passed: number;
+  running: number;
+  failed: { name: string; url: string }[];
+}
+
 export interface GhPrInfo {
   number: number;
   title: string;
   url: string;
   state: string;
+  checks: PrChecks;
 }
 
 export interface GhPrStatus {
@@ -606,6 +618,21 @@ export async function createGhPr(
 export async function fetchGhPrComments(projectDir: string): Promise<string> {
   if (!isTauriRuntime()) return "PR 리뷰 코멘트 (미리보기)";
   return invoke<string>("gh_fetch_pr_comments", { projectDir });
+}
+
+/** A request to repair the failed checks, with the end of their logs. */
+export async function describeFailedChecks(projectDir: string, korean: boolean): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("gh_failed_checks", { projectDir, korean });
+}
+
+export async function readProjectImage(projectDir: string, relPath: string): Promise<string> {
+  return invoke<string>("read_project_image", { projectDir, relPath });
+}
+
+/** The picture in the last commit, or null when it was not there. */
+export async function readImageBase(projectDir: string, filePath: string): Promise<string | null> {
+  return invoke<string | null>("git_image_base", { projectDir, filePath });
 }
 
 export interface FileEntry {

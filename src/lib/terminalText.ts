@@ -17,6 +17,20 @@ export function registerTerminal(sessionId: string, term: Terminal): () => void 
   };
 }
 
+/** Type into a terminal as a paste. Nothing is run until the user presses Enter. */
+export function insertText(sessionId: string, text: string): void {
+  const term = terminals.get(sessionId);
+  term?.paste(text);
+  term?.focus();
+}
+
+/** Several lines as one paste, for programs that can tell; typed line by line they could be sent too early. */
+export function asPaste(sessionId: string, text: string): string {
+  if (!text.includes("\n") || !terminals.get(sessionId)?.modes.bracketedPasteMode) return text;
+  // eslint-disable-next-line no-control-regex
+  return `\x1b[200~${text.replace(/\x1b/g, "")}\x1b[201~`;
+}
+
 export function terminalText(sessionId: string): string {
   const buffer = terminals.get(sessionId)?.buffer.active;
   if (!buffer) return "";
