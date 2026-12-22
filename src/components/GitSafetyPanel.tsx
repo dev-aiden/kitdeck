@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Project } from "../lib/projects";
-import { formatCrossReviewPrompt, formatDiffFeedbackPrompt } from "../lib/review";
+import {
+  diffLineNumbers,
+  formatCrossReviewPrompt,
+  formatReviewNotesPrompt,
+  loadReviewNotes,
+  saveReviewNotes,
+  type ReviewNote,
+} from "../lib/review";
 import {
   commitAndPushGit,
   createGhPr,
@@ -71,9 +78,10 @@ export function GitSafetyPanel({
   const [diffText, setDiffText] = useState<string>("");
   const [diffLoading, setDiffLoading] = useState<boolean>(false);
 
-  const [selectedDiffLine, setSelectedDiffLine] = useState<string | null>(null);
+  const [selectedDiffIndex, setSelectedDiffIndex] = useState<number | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState<boolean>(false);
   const [feedbackText, setFeedbackText] = useState<string>("");
+  const [notesByPath, setNotesByPath] = useState<Record<string, ReviewNote[]>>({});
 
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [cpLabel, setCpLabel] = useState<string>("");
@@ -97,6 +105,20 @@ export function GitSafetyPanel({
   const projectPath = project?.path ?? null;
   const projectBranch = project?.branch ?? null;
   const projectName = project?.name ?? "";
+  const notes = useMemo(
+    () => (projectPath ? (notesByPath[projectPath] ?? loadReviewNotes(projectPath)) : []),
+    [notesByPath, projectPath]
+  );
+  const updateNotes = (next: ReviewNote[]) => {
+    if (!projectPath) return;
+    saveReviewNotes(projectPath, next);
+    setNotesByPath((prev) => ({ ...prev, [projectPath]: next }));
+  };
+
+  // A line picked in one diff means nothing in another.
+  useEffect(() => {
+    setSelectedDiffIndex(null);
+  }, [projectPath, selectedPath, diffText]);
 
   useEffect(() => {
     if (!projectPath || !isRepo) {
@@ -268,6 +290,29 @@ export function GitSafetyPanel({
 
   const allDiffLines = diffText ? diffText.split("\n") : [];
   const visibleDiffLines = allDiffLines.slice(0, MAX_DIFF_LINES);
+  const lineNumbers = diffLineNumbers(visibleDiffLines);
+  const notedLines = new Set(
+    notes.filter((n) => n.filePath === selectedPath).map((n) => `${n.line}|${n.lineText}`)
+  );
+  const selectedLineText = selectedDiffIndex === null ? null : visibleDiffLines[selectedDiffIndex];
+  const selectedLineNumber = selectedDiffIndex === null ? null : lineNumbers[selectedDiffIndex];
+
+  const closeFeedback = () => {
+    setFeedbackText("");
+    setSelectedDiffIndex(null);
+    setFeedbackOpen(false);
+  };
+  const draftNote = (): ReviewNote | null => {
+    const comment = feedbackText.trim();
+    if (!comment || !selectedPath) return null;
+    return {
+      id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      filePath: selectedPath,
+      line: selectedLineNumber,
+      lineText: selectedLineText,
+      comment,
+    };
+  };
   const truncatedLines = Math.max(0, allDiffLines.length - MAX_DIFF_LINES);
 
   return (
@@ -388,7 +433,7 @@ export function GitSafetyPanel({
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedDiffLine(null);
+                    setSelectedDiffIndex(null);
                     setFeedbackOpen((v) => !v);
                   }}
                   className="text-[11px] text-blue-400 hover:underline shrink-0"
@@ -414,13 +459,18 @@ export function GitSafetyPanel({
               ) : (
                 <>
                   {visibleDiffLines.map((line, i) => {
-                    const isSelectedLine = feedbackOpen && selectedDiffLine === line;
+                    const isSelectedLine = feedbackOpen && selectedDiffIndex === i;
                     const selectable = Boolean(selectedPath && hasActiveSession && onSendFeedback);
                     const baseCls = selectable ? "cursor-pointer hover:ring-1 hover:ring-blue-500/60" : "";
-                    const selCls = isSelectedLine ? "ring-1 ring-blue-400" : "";
+                    const hasNote = notedLines.has(`${lineNumbers[i]}|${line}`);
+                    const selCls = isSelectedLine
+                      ? "ring-1 ring-blue-400"
+                      : hasNote
+                        ? "border-l-2 border-blue-400"
+                        : "";
                     const onClickLine = selectable
                       ? () => {
-                          setSelectedDiffLine(line);
+                          setSelectedDiffIndex(i);
                           setFeedbackOpen(true);
                         }
                       : undefined;
@@ -431,7 +481,7 @@ export function GitSafetyPanel({
                           key={i}
                           onClick={onClickLine}
                           className={`px-1 rounded bg-emerald-950/60 text-emerald-300 whitespace-pre ${baseCls} ${selCls}`}
-                          title={selectable ? (isKo ? "클릭해 이 줄에 대한 수정 피드백 보내기" : "Click to send feedback about this line") : undefined}
+                          title={selectable ? (isKo ? "클릭해 이 줄에 의견 달기" : "Click to comment on this line") : undefined}
                         >
                           {line}
                         </div>
@@ -443,7 +493,7 @@ export function GitSafetyPanel({
                           key={i}
                           onClick={onClickLine}
                           className={`px-1 rounded bg-rose-950/60 text-rose-300 whitespace-pre ${baseCls} ${selCls}`}
-                          title={selectable ? (isKo ? "클릭해 이 줄에 대한 수정 피드백 보내기" : "Click to send feedback about this line") : undefined}
+                          title={selectable ? (isKo ? "클릭해 이 줄에 의견 달기" : "Click to comment on this line") : undefined}
                         >
                           {line}
                         </div>
@@ -477,61 +527,116 @@ export function GitSafetyPanel({
               )}
             </div>
 
-            {/* Inline Diff Feedback Composer */}
+            {/* Comment composer: collect several notes, or send one right away */}
             {feedbackOpen && selectedPath && hasActiveSession && onSendFeedback && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const comment = feedbackText.trim();
-                  if (!comment) return;
-                  const prompt = formatDiffFeedbackPrompt({
-                    filePath: selectedPath,
-                    lineText: selectedDiffLine,
-                    comment,
-                  });
-                  onSendFeedback(prompt);
-                  setFeedbackText("");
-                  setSelectedDiffLine(null);
-                  setFeedbackOpen(false);
+                  const note = draftNote();
+                  if (!note) return;
+                  updateNotes([...notes, note]);
+                  closeFeedback();
                 }}
                 className="p-2.5 border-t border-blue-500/50 bg-zinc-900 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-blue-300 truncate font-mono">
-                    {selectedDiffLine ? selectedDiffLine.trim() : selectedPath}
+                    {selectedLineText
+                      ? `${selectedLineNumber ?? ""} ${selectedLineText.trim()}`
+                      : selectedPath}
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setFeedbackOpen(false);
-                      setSelectedDiffLine(null);
-                    }}
+                    onClick={closeFeedback}
+                    aria-label={isKo ? "의견 입력 닫기" : "Close comment box"}
                     className="text-zinc-500 hover:text-zinc-200 shrink-0"
                   >
                     ✕
                   </button>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={feedbackText}
-                    onChange={(e) => setFeedbackText(e.target.value)}
-                    placeholder={
-                      isKo
-                        ? "에이전트에게 수정 요청 입력… (Enter)"
-                        : "Request a change from the agent… (Enter)"
-                    }
-                    className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
-                  />
+                <input
+                  type="text"
+                  autoFocus
+                  value={feedbackText}
+                  onChange={(e) => setFeedbackText(e.target.value)}
+                  placeholder={
+                    isKo ? "수정할 내용 입력… (Enter로 모으기)" : "What should change? (Enter to add)"
+                  }
+                  className="w-full px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!feedbackText.trim()}
+                    onClick={() => {
+                      const note = draftNote();
+                      if (!note) return;
+                      onSendFeedback(formatReviewNotesPrompt([note]));
+                      closeFeedback();
+                    }}
+                    className="px-2.5 py-1 rounded border border-zinc-700 hover:border-blue-500 disabled:opacity-45 text-xs text-zinc-200 transition"
+                  >
+                    {isKo ? "이것만 바로 전송" : "Send just this"}
+                  </button>
                   <button
                     type="submit"
-                    className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0"
+                    disabled={!feedbackText.trim()}
+                    className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-xs font-medium text-white transition"
                   >
-                    {isKo ? "전송" : "Send"}
+                    {isKo ? "의견 모으기" : "Add comment"}
                   </button>
                 </div>
               </form>
+            )}
+
+            {/* Collected review notes */}
+            {notes.length > 0 && onSendFeedback && (
+              <section className="p-2.5 border-t border-zinc-800 bg-zinc-900 space-y-1.5">
+                <ul className="max-h-28 overflow-y-auto space-y-1">
+                  {notes.map((n) => (
+                    <li key={n.id} className="flex items-start gap-1.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPath(n.filePath)}
+                        disabled={!files.some((f) => f.path === n.filePath)}
+                        className="flex-1 min-w-0 text-left"
+                        title={n.lineText ?? n.filePath}
+                      >
+                        <span className="block font-mono text-[11px] text-blue-300 truncate">
+                          {n.filePath}
+                          {n.line === null ? "" : `:${n.line}`}
+                        </span>
+                        <span className="block text-zinc-200 truncate">{n.comment}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateNotes(notes.filter((o) => o.id !== n.id))}
+                        aria-label={isKo ? "의견 삭제" : "Delete comment"}
+                        className="text-zinc-500 hover:text-rose-400 shrink-0"
+                      >
+                        ✕
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  disabled={!hasActiveSession}
+                  onClick={() => {
+                    onSendFeedback(formatReviewNotesPrompt(notes));
+                    updateNotes([]);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-xs font-medium text-white transition"
+                >
+                  {hasActiveSession
+                    ? isKo
+                      ? `의견 ${notes.length}개 에이전트에게 보내기`
+                      : `Send ${notes.length} comment${notes.length > 1 ? "s" : ""} to agent`
+                    : isKo
+                      ? "보내려면 작업을 먼저 시작하세요"
+                      : "Start a task to send"}
+                </button>
+              </section>
             )}
           </div>
 

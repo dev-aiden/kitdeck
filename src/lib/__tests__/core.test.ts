@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeLocalPreviewUrl } from "../../components/LocalPreviewPanel";
 import { t } from "../i18n";
-import { formatCrossReviewPrompt, formatDiffFeedbackPrompt } from "../review";
+import { diffLineNumbers, formatCrossReviewPrompt, formatReviewNotesPrompt } from "../review";
 import { isNewerVersion } from "../update";
 
 describe("sanitizeLocalPreviewUrl", () => {
@@ -22,15 +22,30 @@ describe("sanitizeLocalPreviewUrl", () => {
 });
 
 describe("review prompt formatters", () => {
-  it("formats inline diff feedback with file path and selected line", () => {
-    const prompt = formatDiffFeedbackPrompt({
-      filePath: "src/App.tsx",
-      lineText: "+  const x = 1;",
-      comment: "이름을 count로 바꿔줘",
-    });
-    expect(prompt).toContain("src/App.tsx");
-    expect(prompt).toContain("const x = 1;");
-    expect(prompt).toContain("이름을 count로 바꿔줘");
+  const note = {
+    id: "1",
+    filePath: "src/App.tsx",
+    line: 12,
+    lineText: "+  const x = 1;",
+    comment: "이름을 count로\n바꿔줘",
+  };
+
+  it("sends one note as feedback and several as one numbered single-line prompt", () => {
+    expect(formatReviewNotesPrompt([note])).toBe(
+      "Review feedback on src/App.tsx:12 (`+ const x = 1;`): 이름을 count로 바꿔줘"
+    );
+    const many = formatReviewNotesPrompt([
+      note,
+      { id: "2", filePath: "README.md", line: null, lineText: null, comment: "오타" },
+    ]);
+    expect(many).toContain("(1) src/App.tsx:12");
+    expect(many).toContain("(2) README.md: 오타");
+    expect(many).not.toMatch(/[\r\n]/);
+  });
+
+  it("numbers diff lines by the file they belong to", () => {
+    const diff = ["--- a/x", "+++ b/x", "@@ -10,3 +20,3 @@ fn", " same", "-old", "+new", " end"];
+    expect(diffLineNumbers(diff)).toEqual([null, null, null, 20, 11, 21, 22]);
   });
 
   it("formats cross-review prompt listing changed files", () => {

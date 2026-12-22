@@ -26,7 +26,14 @@ import {
 import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
-import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "./lib/sessions";
+import {
+  nextWaitingSession,
+  QUICK_CHAT_PROJECT_ID,
+  sessionsFromMetas,
+  STATUS_BADGE,
+  withResumeArgs,
+  type TerminalSession,
+} from "./lib/sessions";
 import {
   loadSettings,
   resolveTerminalFontCss,
@@ -42,6 +49,7 @@ import {
   getGitStatus,
   isMacOS,
   killSession,
+  listInterruptedSessions,
   listSessions,
   mergeGitWorktree,
   onMenuCloseTab,
@@ -52,8 +60,10 @@ import {
   removeGitWorktree,
   sendOsNotification,
   shutdownDaemon,
-  writeSession,
+  submitPrompt,
+  takeInterruptedSessions,
   type DetectedCli,
+  type SessionMeta,
   type StatusUpdate,
 } from "./lib/tauri";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
@@ -104,6 +114,9 @@ export default function App() {
   });
 
   const [sessions, setSessions] = useState<TerminalSession[]>([]);
+  const sessionsRef = useRef<TerminalSession[]>(sessions);
+  sessionsRef.current = sessions;
+  const [interrupted, setInterrupted] = useState<SessionMeta[]>([]);
   const [activeSessionByProject, setActiveSessionByProject] = useState<Record<string, string>>({});
   const [secondarySessionByProject, setSecondarySessionByProject] = useState<
     Record<string, string | null>
@@ -211,6 +224,34 @@ export default function App() {
       .catch(() => {});
   }, []);
 
+  const addSessions = useCallback(
+    (metas: SessionMeta[], prepare: (list: TerminalSession[]) => TerminalSession[]) => {
+      const { sessions: found, newProjects } = sessionsFromMetas(
+        metas,
+        projectsRef.current,
+        langRef.current
+      );
+      const added = prepare(found);
+      if (newProjects.length > 0) {
+        setProjects((prev) => [...prev, ...newProjects]);
+        newProjects.forEach((p) => refreshProjectGit(p.id, p.path));
+      }
+      setSessions((prev) => {
+        const seen = new Set(prev.map((s) => s.id));
+        return [...prev, ...added.filter((s) => !seen.has(s.id))];
+      });
+      setActiveSessionByProject((prev) => {
+        const next = { ...prev };
+        for (const s of added) {
+          if (!next[s.projectId]) next[s.projectId] = s.id;
+        }
+        return next;
+      });
+      return added;
+    },
+    [refreshProjectGit]
+  );
+
   // Restore any live sessions still running in the local background daemon
   useEffect(() => {
     let cancelled = false;
@@ -218,80 +259,9 @@ export default function App() {
       .then((live) => {
         if (cancelled || live.length === 0) return;
 
-        const restoredProjects: Project[] = [];
-        const existingProjects = projectsRef.current;
-
-        const mapped: TerminalSession[] = live.map((meta) => {
-          if (meta.project_id === QUICK_CHAT_PROJECT_ID) {
-            return {
-              id: meta.session_id,
-              projectId: QUICK_CHAT_PROJECT_ID,
-              title: meta.title || "Quick Chat",
-              cwd: meta.cwd,
-              command: meta.command ?? undefined,
-              detectedUrl: meta.detected_url ?? undefined,
-              reattached: true,
-              status: meta.status?.status ?? "idle",
-              statusMessage: meta.status?.message ?? null,
-            };
-          }
-
-          let proj =
-            existingProjects.find((p) => p.id === meta.project_id) ??
-            restoredProjects.find((p) => p.id === meta.project_id) ??
-            existingProjects.find(
-              (p) => normalizePathKey(p.path) === normalizePathKey(meta.cwd)
-            ) ??
-            restoredProjects.find(
-              (p) => normalizePathKey(p.path) === normalizePathKey(meta.cwd)
-            );
-
-          if (!proj) {
-            proj = {
-              id: meta.project_id || `proj-daemon-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-              name: folderNameFromPath(meta.cwd),
-              path: meta.cwd,
-              branch: null,
-              isGitRepo: false,
-            };
-            restoredProjects.push(proj);
-          }
-
-          return {
-            id: meta.session_id,
-            projectId: proj.id,
-            title: meta.title || tr(langRef.current, "터미널", "Terminal"),
-            cwd: meta.cwd,
-            command: meta.command ?? undefined,
-            detectedUrl: meta.detected_url ?? undefined,
-            worktreePath: meta.worktree_path ?? undefined,
-            worktreeBranch: meta.worktree_branch ?? undefined,
-            reattached: true,
-            status: meta.status?.status ?? "idle",
-            statusMessage:
-              meta.status?.message ?? (meta.worktree_branch ? `🌿 ${meta.worktree_branch}` : null),
-          };
-        });
-
-        if (restoredProjects.length > 0) {
-          setProjects((prev) => [...prev, ...restoredProjects]);
-          restoredProjects.forEach((p) => refreshProjectGit(p.id, p.path));
-        }
-
-        setSessions((prev) => {
-          const seen = new Set(prev.map((s) => s.id));
-          const unique = mapped.filter((s) => !seen.has(s.id));
-          return [...prev, ...unique];
-        });
-
-        setActiveSessionByProject((prev) => {
-          const next = { ...prev };
-          for (const s of mapped) {
-            if (!next[s.projectId]) next[s.projectId] = s.id;
-          }
-          return next;
-        });
-
+        const mapped = addSessions(live, (list) =>
+          list.map((s) => ({ ...s, reattached: true }))
+        );
         setActiveProjectId((curr) => curr ?? mapped[0]?.projectId ?? null);
 
         const toastId = `toast-reattach-${Date.now()}`;
@@ -313,10 +283,33 @@ export default function App() {
       .catch(() => {
         // Ignore if daemon is not available (e.g. browser preview)
       });
+    void listInterruptedSessions()
+      .then((list) => {
+        if (!cancelled) setInterrupted(list);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [refreshProjectGit]);
+  }, [addSessions]);
+
+  const resumeInterrupted = useCallback(
+    async (sessionIds: string[]) => {
+      const taken = await takeInterruptedSessions(sessionIds).catch(() => []);
+      setInterrupted((prev) => prev.filter((m) => !sessionIds.includes(m.session_id)));
+      if (taken.length === 0) return;
+      const added = addSessions(taken, (list) => withResumeArgs(list, sessionsRef.current));
+      const first = added[0];
+      setActiveProjectId(first.projectId);
+      setActiveSessionByProject((prev) => ({ ...prev, [first.projectId]: first.id }));
+    },
+    [addSessions]
+  );
+
+  const dismissInterrupted = useCallback(() => {
+    void takeInterruptedSessions(interrupted.map((m) => m.session_id)).catch(() => {});
+    setInterrupted([]);
+  }, [interrupted]);
 
   // Persist settings & apply light/dark theme attribute
   useEffect(() => {
@@ -675,7 +668,13 @@ export default function App() {
 
       return prev.map((s) =>
         s.id === sessionId
-          ? { ...s, status: update.status, statusMessage: update.message }
+          ? {
+              ...s,
+              status: update.status,
+              statusMessage: update.message,
+              blockedSince:
+                update.status === "blocked" ? (s.blockedSince ?? Date.now()) : undefined,
+            }
           : s
       );
     });
@@ -799,6 +798,14 @@ export default function App() {
     };
   }, []);
 
+  const openNextWaitingRef = useRef<() => void>(() => {});
+  openNextWaitingRef.current = () => {
+    const next = nextWaitingSession(sessions, activeSessionId);
+    if (!next) return;
+    setActiveProjectId(next.projectId);
+    setActiveSessionByProject((prev) => ({ ...prev, [next.projectId]: next.id }));
+  };
+
   // Global keyboard shortcuts (⌘K / Ctrl+K command palette, split, new task, preview, settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -825,6 +832,9 @@ export default function App() {
       } else if (e.key === "," && !e.shiftKey) {
         e.preventDefault();
         setSettingsOpen((v) => !v);
+      } else if (key === "u" && e.shiftKey) {
+        e.preventDefault();
+        openNextWaitingRef.current();
       } else if (key === "p" && e.shiftKey) {
         e.preventDefault();
         setRightTab("preview");
@@ -959,6 +969,17 @@ export default function App() {
       keywords: "settings theme language cli daemon",
       onSelect: () => setSettingsOpen(true),
     });
+
+    if (sessions.some((s) => s.status === "blocked")) {
+      items.push({
+        id: "act-next-waiting",
+        group: isKo ? "빠른 실행" : "Quick Actions",
+        label: isKo ? "가장 오래 기다린 작업 열기" : "Open longest-waiting agent",
+        shortcut: mac ? "⌘⇧U" : "Ctrl+Shift+U",
+        keywords: "next waiting blocked attention approve",
+        onSelect: () => openNextWaitingRef.current(),
+      });
+    }
 
     if (sessions.length > 0) {
       items.push({
@@ -1259,6 +1280,11 @@ export default function App() {
           projects={projects}
           activeProjectId={activeProjectId}
           sessions={sessions}
+          interrupted={interrupted}
+          nextWaitingShortcut={mac ? "⌘⇧U" : "Ctrl+Shift+U"}
+          onNextWaiting={() => openNextWaitingRef.current()}
+          onResumeInterrupted={(ids) => void resumeInterrupted(ids)}
+          onDismissInterrupted={dismissInterrupted}
           activeSessionId={activeSessionId}
           secondarySessionId={effectiveSecondaryId}
           clis={clis}
@@ -1631,6 +1657,7 @@ export default function App() {
                   title={s.title}
                   cwd={s.cwd}
                   command={s.command}
+                  args={s.args}
                   initialInput={s.initialInput}
                   worktreePath={s.worktreePath}
                   worktreeBranch={s.worktreeBranch}
@@ -1713,7 +1740,7 @@ export default function App() {
               lang={settings.language}
               prompts={quickPrompts}
               onSendPrompt={(prompt) => {
-                void writeSession(activeSessionId, `${prompt}\r`);
+                void submitPrompt(activeSessionId, prompt);
                 const toastId = `toast-qp-${Date.now()}`;
                 setToasts((list) => [
                   ...list.slice(-3),
@@ -1872,7 +1899,7 @@ export default function App() {
                   hasActiveSession={Boolean(activeSessionId)}
                   onSendToAgent={(prompt) => {
                     if (!activeSessionId || !activeWorkspaceId) return;
-                    void writeSession(activeSessionId, `${prompt}\r`);
+                    void submitPrompt(activeSessionId, prompt);
                     const toastId = `toast-exp-${Date.now()}`;
                     setToasts((list) => [
                       ...list.slice(-3),
@@ -1900,7 +1927,7 @@ export default function App() {
                   crossReviewTargetLabel={reviewerCli?.name ?? null}
                   onSendFeedback={(prompt) => {
                     if (!activeSessionId || !activeProject) return;
-                    void writeSession(activeSessionId, `${prompt}\r`);
+                    void submitPrompt(activeSessionId, prompt);
                     const toastId = `toast-${Date.now()}`;
                     setToasts((list) => [
                       ...list.slice(-3),
@@ -1928,7 +1955,7 @@ export default function App() {
                         [activeProject.id]: existingReviewer.id,
                       }));
                       setSplitOpen(true);
-                      void writeSession(existingReviewer.id, `${prompt}\r`);
+                      void submitPrompt(existingReviewer.id, prompt);
                     } else {
                       setSplitOpen(true);
                       launchSession(

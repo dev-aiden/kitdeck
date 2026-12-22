@@ -17,6 +17,7 @@ import {
   openExternalUrl,
   resizeSession,
   spawnSession,
+  submitPrompt,
   writeSession,
   type StatusUpdate,
 } from "../lib/tauri";
@@ -27,6 +28,7 @@ export interface TerminalPaneProps {
   title: string;
   cwd: string;
   command?: string;
+  args?: string[];
   initialInput?: string;
   worktreePath?: string;
   worktreeBranch?: string;
@@ -109,6 +111,7 @@ export function TerminalPane({
   title,
   cwd,
   command,
+  args,
   initialInput,
   worktreePath,
   worktreeBranch,
@@ -384,6 +387,11 @@ export function TerminalPane({
         } else if (payload.update.status === "blocked") {
           heuristicState = "blocked";
           clearIdleTimer();
+        } else if (payload.update.status === "idle") {
+          // The CLI withdrew its own status (it exited); guess again for what runs next.
+          oscSupported = false;
+          heuristicState = "idle";
+          clearIdleTimer();
         }
         onStatusRef.current?.(payload.update);
       });
@@ -411,6 +419,7 @@ export function TerminalPane({
         if (reattached) {
           const attached = await attachSession(sessionId);
           if (attached && !disposed) {
+            if (attached.meta.status?.source === "osc") oscSupported = true;
             if (attached.data) {
               term.write(attached.data);
             }
@@ -424,6 +433,7 @@ export function TerminalPane({
             title,
             cwd,
             command,
+            args,
             worktreePath,
             worktreeBranch,
             cols: term.cols || 80,
@@ -433,7 +443,10 @@ export function TerminalPane({
             const delayMs = command ? 1500 : 250;
             setTimeout(() => {
               if (!disposed) {
-                void writeSession(sessionId, initialInput);
+                // A trailing Enter must be typed on its own to submit (see submitPrompt).
+                void (initialInput.endsWith("\r")
+                  ? submitPrompt(sessionId, initialInput.slice(0, -1))
+                  : writeSession(sessionId, initialInput));
               }
             }, delayMs);
           }
@@ -497,6 +510,8 @@ export function TerminalPane({
     const raf = requestAnimationFrame(() => {
       try {
         fitRef.current?.fit();
+        // A hidden WebGL canvas can lose its contents; fit() redraws only if the size changed.
+        termRef.current?.refresh(0, termRef.current.rows - 1);
         if (isTauriRuntime() && termRef.current) {
           const cols = termRef.current.cols;
           const rows = termRef.current.rows;

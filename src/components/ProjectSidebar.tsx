@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
 import { FolderIcon, SessionKindIcon } from "./Icons";
 import { displaySessionTitle, statusLabel, t } from "../lib/i18n";
-import type { Project } from "../lib/projects";
-import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "../lib/sessions";
+import { folderNameFromPath, type Project } from "../lib/projects";
+import {
+  QUICK_CHAT_PROJECT_ID,
+  STATUS_BADGE,
+  waitingSessions,
+  type TerminalSession,
+} from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
-import type { DetectedCli } from "../lib/tauri";
+import type { DetectedCli, SessionMeta } from "../lib/tauri";
 
 export interface ProjectSidebarProps {
   lang?: UiLanguage;
@@ -12,6 +17,8 @@ export interface ProjectSidebarProps {
   projects: Project[];
   activeProjectId: string | null;
   sessions: TerminalSession[];
+  interrupted: SessionMeta[];
+  nextWaitingShortcut: string;
   activeSessionId: string | null;
   secondarySessionId: string | null;
   clis: DetectedCli[];
@@ -19,6 +26,9 @@ export interface ProjectSidebarProps {
   onRemoveProject: (projectId: string) => void;
   onSelectProject: (projectId: string) => void;
   onSelectSession: (projectId: string, sessionId: string) => void;
+  onNextWaiting: () => void;
+  onResumeInterrupted: (sessionIds: string[]) => void;
+  onDismissInterrupted: () => void;
   onCloseSession: (sessionId: string) => void;
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
@@ -32,6 +42,8 @@ export function ProjectSidebar({
   projects,
   activeProjectId,
   sessions,
+  interrupted,
+  nextWaitingShortcut,
   activeSessionId,
   secondarySessionId,
   clis,
@@ -39,6 +51,9 @@ export function ProjectSidebar({
   onRemoveProject,
   onSelectProject,
   onSelectSession,
+  onNextWaiting,
+  onResumeInterrupted,
+  onDismissInterrupted,
   onCloseSession,
   onOpenNewSession,
   onLaunchQuickChat,
@@ -46,7 +61,7 @@ export function ProjectSidebar({
   onOpenKitroom,
 }: ProjectSidebarProps) {
   const isKo = lang === "ko";
-  const blockedSessions = sessions.filter((s) => s.status === "blocked");
+  const blockedSessions = waitingSessions(sessions);
   const quickChatSessions = sessions.filter((s) => s.projectId === QUICK_CHAT_PROJECT_ID);
 
   // Multi-expand state: all projects start expanded so users can monitor multiple projects at once.
@@ -167,10 +182,12 @@ export function ProjectSidebar({
         {blockedSessions.length > 0 && (
           <button
             type="button"
-            onClick={() => {
-              const first = blockedSessions[0];
-              onSelectSession(first.projectId, first.id);
-            }}
+            onClick={onNextWaiting}
+            title={
+              isKo
+                ? `가장 오래 기다린 작업부터 열기 (${nextWaitingShortcut})`
+                : `Open the longest-waiting agent first (${nextWaitingShortcut})`
+            }
             className="w-full text-left p-2.5 rounded-lg border border-amber-500/60 bg-amber-950/30 hover:bg-amber-950/50 transition flex items-start justify-between gap-2"
           >
             <div className="space-y-0.5 min-w-0">
@@ -187,6 +204,51 @@ export function ProjectSidebar({
             </div>
             <span className="text-xs text-amber-300 shrink-0">→</span>
           </button>
+        )}
+
+        {/* Sessions cut off by a reboot, resumed only when the user asks */}
+        {interrupted.length > 0 && (
+          <section className="p-2.5 rounded-lg border border-blue-500/50 bg-blue-950/20 space-y-2">
+            <p className="text-xs font-semibold text-blue-300">
+              {isKo
+                ? `중단된 작업 ${interrupted.length}개`
+                : `${interrupted.length} interrupted session${interrupted.length > 1 ? "s" : ""}`}
+            </p>
+            <ul className="space-y-0.5 max-h-40 overflow-y-auto">
+              {interrupted.map((m) => (
+                <li key={m.session_id}>
+                  <button
+                    type="button"
+                    onClick={() => onResumeInterrupted([m.session_id])}
+                    title={`${m.command ?? (isKo ? "셸" : "Shell")} · ${m.cwd}`}
+                    className="w-full px-1.5 py-1 rounded flex items-center gap-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 transition"
+                  >
+                    <SessionKindIcon command={m.command ?? undefined} title={m.title} />
+                    <span className="truncate flex-1">{displaySessionTitle(lang, m.title)}</span>
+                    <span className="text-[11px] text-zinc-500 truncate max-w-[40%]">
+                      {folderNameFromPath(m.cwd)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onResumeInterrupted(interrupted.map((m) => m.session_id))}
+                className="flex-1 px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+              >
+                {isKo ? "모두 이어하기" : "Resume all"}
+              </button>
+              <button
+                type="button"
+                onClick={onDismissInterrupted}
+                className="px-2 py-1 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
+              >
+                {isKo ? "목록 지우기" : "Dismiss"}
+              </button>
+            </div>
+          </section>
         )}
 
         {/* Quick Chat (Project-less 1-click AI Q&A) */}

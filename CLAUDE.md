@@ -17,7 +17,8 @@
 - **백엔드 (`src-tauri/src/`)**: Rust (Tauri v2)
   - `cli.rs`: 설치된 AI CLI 탐지 (`claude`, `codex`)
   - `pty.rs`: `portable-pty` 기반 세션 생성·입출력·리사이즈·종료
-  - `osc.rs`: `OSC 7501` 에이전트 상태 시퀀스 파서 (`working / blocked / done / idle`)
+  - `osc.rs`: `OSC 7501` 에이전트 상태 시퀀스 파서 (`working / blocked / done / idle`). Claude Code는 `7501;?` 질문에 답해야 상태를 보내므로 데몬이 답한다
+  - `daemon.rs`: 세션을 가진 백그라운드 데몬. 세션 목록만 `~/.reynr/sessions.json`에 저장해 재부팅 후 이어하기에 쓴다(터미널 출력은 저장하지 않음)
   - `migrate.rs`: Kitdeck 시절 웹뷰 저장소(설정·프로젝트 목록)를 처음 한 번 복사. 예전 폴더는 읽기만 한다
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **기획 문서 (`docs/ko/spec.md`)**: 제품 기획서 및 로드맵

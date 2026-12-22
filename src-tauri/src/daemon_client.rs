@@ -227,15 +227,15 @@ impl DaemonClient {
     }
 }
 
-#[tauri::command]
-pub async fn list_sessions(
+async fn request_sessions(
     app: AppHandle,
     client: State<'_, DaemonClient>,
+    req: DaemonRequest,
 ) -> Result<Vec<SessionMeta>, String> {
     let conn = Arc::clone(&client.conn);
     tauri::async_runtime::spawn_blocking(move || {
         let c = DaemonClient { conn };
-        match c.send_and_recv(&app, &DaemonRequest::ListSessions, true)? {
+        match c.send_and_recv(&app, &req, true)? {
             Some(DaemonResponse::Sessions { sessions }) => Ok(sessions),
             Some(DaemonResponse::Error { error }) => Err(error),
             _ => Ok(Vec::new()),
@@ -243,6 +243,31 @@ pub async fn list_sessions(
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn list_sessions(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+) -> Result<Vec<SessionMeta>, String> {
+    request_sessions(app, client, DaemonRequest::ListSessions).await
+}
+
+#[tauri::command]
+pub async fn list_interrupted_sessions(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+) -> Result<Vec<SessionMeta>, String> {
+    request_sessions(app, client, DaemonRequest::ListInterrupted).await
+}
+
+#[tauri::command]
+pub async fn take_interrupted_sessions(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    session_ids: Vec<String>,
+) -> Result<Vec<SessionMeta>, String> {
+    request_sessions(app, client, DaemonRequest::TakeInterrupted { session_ids }).await
 }
 
 #[tauri::command]
@@ -254,6 +279,7 @@ pub async fn spawn_session(
     title: Option<String>,
     cwd: String,
     command: Option<String>,
+    args: Option<Vec<String>>,
     worktree_path: Option<String>,
     worktree_branch: Option<String>,
     cols: u16,
@@ -268,6 +294,7 @@ pub async fn spawn_session(
             title: title.unwrap_or_else(|| "터미널".to_string()),
             cwd,
             command,
+            args: args.unwrap_or_default(),
             worktree_path,
             worktree_branch,
             cols,

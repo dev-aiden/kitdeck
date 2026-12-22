@@ -268,6 +268,8 @@ pub fn run() {
             files::write_project_file,
             pty::get_default_cwd,
             daemon_client::list_sessions,
+            daemon_client::list_interrupted_sessions,
+            daemon_client::take_interrupted_sessions,
             daemon_client::spawn_session,
             daemon_client::attach_session,
             daemon_client::write_session,
