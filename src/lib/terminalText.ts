@@ -22,10 +22,10 @@ export function terminalText(sessionId: string): string {
   return lines.join("\n");
 }
 
-export type ReplyCli = "claude" | "codex";
+export type ReplyCli = "claude" | "codex" | "copilot";
 
 /** The CLI whose saved conversation can be shown, or null for a shell or another program. */
 export function replyCli(command: string | undefined): ReplyCli | null {
   const program = command?.trim().split(/\s+/)[0].split(/[\\/]/).pop()?.replace(/\.(exe|cmd)$/i, "");
-  return program === "claude" || program === "codex" ? program : null;
+  return program === "claude" || program === "codex" || program === "copilot" ? program : null;
 }

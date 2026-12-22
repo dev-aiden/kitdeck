@@ -103,6 +103,23 @@ export function SessionKindIcon({
     );
   }
 
+  // Copilot CLI: goggles
+  if (cmd.includes("copilot") || label.includes("copilot")) {
+    return (
+      <svg viewBox="0 0 16 16" fill="none" className={`${className} text-violet-400 shrink-0`} aria-hidden="true">
+        <path
+          d="M2 8.750c0-3.300 2.300-5.500 6-5.500s6 2.200 6 5.500v1.500c0 1.300-1 2.250-2.250 2.250h-7.500C3 12.500 2 11.550 2 10.250v-1.500Z"
+          fill="currentColor"
+          fillOpacity="0.18"
+          stroke="currentColor"
+          strokeWidth="1.25"
+          strokeLinejoin="round"
+        />
+        <path d="M5.900 7.750v1.750M10.100 7.750v1.750" stroke="currentColor" strokeWidth="1.500" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
   // Dev server / preview session
   if (label.includes("서버") || label.includes("server") || label.includes("dev")) {
     return (
@@ -322,6 +339,7 @@ const LINE_ICONS = {
   globe: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12ZM2 8h12M8 2c2 1.700 2.700 3.700 2.700 6S10 12.300 8 14C6 12.300 5.300 10.300 5.300 8S6 3.700 8 2Z",
   monitor: "M3 3h10c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1V4c0-.6.4-1 1-1ZM5.500 13.500h5",
   panel: "M3.500 3h9A1.500 1.500 0 0 1 14 4.500v7a1.500 1.500 0 0 1-1.500 1.500h-9A1.500 1.500 0 0 1 2 11.500v-7A1.500 1.500 0 0 1 3.500 3ZM10 3v10",
+  handoff: "M2.500 4.500h5A2.500 2.500 0 0 1 10 7v5M7.200 9.500 10 12.300l2.800-2.800",
   phone: "M5.500 2h5c.6 0 1 .4 1 1v10c0 .6-.4 1-1 1h-5c-.6 0-1-.4-1-1V3c0-.6.4-1 1-1ZM7.300 12h1.400",
   trash: "M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500M6.800 7v3.500M9.200 7v3.500",
   pin: "M6 2.500h4M7 2.500v4L4.500 9.500h7L9 6.500v-4M8 9.500v4",

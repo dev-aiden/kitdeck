@@ -154,6 +154,7 @@ pub async fn detect_clis() -> Vec<DetectedCli> {
         let candidates = [
             ("claude", "Claude Code", "claude"),
             ("codex", "Codex CLI", "codex"),
+            ("copilot", "Copilot CLI", "copilot"),
         ];
 
         candidates

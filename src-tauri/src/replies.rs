@@ -123,6 +123,32 @@ fn codex_entries(line: &Value) -> Vec<Entry> {
     }
 }
 
+fn copilot_entries(line: &Value) -> Vec<Entry> {
+    let data = &line["data"];
+    // Subagents write to the same file.
+    if data["parentToolCallId"].is_string() || line["agentId"].is_string() {
+        return Vec::new();
+    }
+    match str_at(line, "/type") {
+        "user.message" => typed_text(str_at(data, "/content"))
+            .map(|t| Entry::Prompt(t.to_string(), line["timestamp"].as_str().map(str::to_string)))
+            .into_iter()
+            .collect(),
+        "assistant.message" => {
+            let mut entries = Vec::new();
+            let text = str_at(data, "/content");
+            if !text.trim().is_empty() {
+                entries.push(Entry::Text(text.to_string()));
+            }
+            if data["toolRequests"].as_array().is_some_and(|t| !t.is_empty()) {
+                entries.push(Entry::Tool);
+            }
+            entries
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn read_turns(path: &Path, parse: fn(&Value) -> Vec<Entry>) -> Vec<ReplyTurn> {
     let mut turns: Vec<ReplyTurn> = Vec::new();
     let mut tool_since_text = false;
@@ -237,16 +263,42 @@ fn codex_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
         .into_iter()
         .take(MAX_CODEX_FILES)
         .filter(|path| {
-            let mut first = String::new();
-            let Ok(file) = File::open(path) else { return false };
-            if BufReader::new(file.take(1024 * 1024)).read_line(&mut first).is_err() {
-                return false;
-            }
-            serde_json::from_str::<Value>(&first)
-                .is_ok_and(|v| Path::new(str_at(&v, "/payload/cwd")) == cwd)
+            first_line(path).is_some_and(|v| Path::new(str_at(&v, "/payload/cwd")) == cwd)
         })
         .take(MAX_CANDIDATES)
         .collect()
+}
+
+/// Copilot CLI keeps one folder per conversation, with the working folder in the first line.
+fn copilot_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let files = fs::read_dir(root.join("session-state"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join("events.jsonl"))
+        .filter(|p| p.is_file())
+        .collect();
+    newest_first(files)
+        .into_iter()
+        .take(MAX_CODEX_FILES)
+        .filter(|path| {
+            first_line(path).is_some_and(|v| Path::new(str_at(&v, "/data/context/cwd")) == cwd)
+        })
+        .take(MAX_CANDIDATES)
+        .collect()
+}
+
+fn first_line(path: &Path) -> Option<Value> {
+    let mut first = String::new();
+    let file = File::open(path).ok()?;
+    BufReader::new(file.take(1024 * 1024)).read_line(&mut first).ok()?;
+    serde_json::from_str(&first).ok()
+}
+
+/// The CLI's own name for a conversation file.
+fn conversation_id(path: &Path) -> Option<String> {
+    let named = if path.file_name()? == "events.jsonl" { path.parent()? } else { path };
+    Some(named.file_stem()?.to_string_lossy().into_owned())
 }
 
 /// The conversation shown in this terminal. Several can share a folder, so the one whose end is
@@ -261,12 +313,12 @@ fn pick(
 ) -> Option<Replies> {
     let screen = letters(screen);
     let load = |path: &Path| {
-        let id = path.file_stem()?.to_string_lossy().into_owned();
+        let id = conversation_id(path)?;
         Some(Replies { id, turns: read_turns(path, parse) })
     };
     let known = files
         .iter()
-        .find(|p| known.is_some() && p.file_stem().and_then(|s| s.to_str()) == known)
+        .find(|p| known.is_some() && conversation_id(p).as_deref() == known)
         .cloned();
     let fallback = known.as_deref().and_then(load);
     if fallback.as_ref().is_some_and(|r| quick || on_screen(&r.turns, &screen) >= ON_SCREEN) {
@@ -292,6 +344,27 @@ fn cli_home(var: &str, default: &str) -> Option<PathBuf> {
 }
 
 /// Answers of the conversation in a terminal, or None when it can't be told which one it is.
+pub fn find_replies(
+    command: &str,
+    cwd: &str,
+    screen: &str,
+    known: Option<&str>,
+    quick: bool,
+) -> Option<Replies> {
+    // macOS folders such as /tmp are links, and the CLIs record the real path.
+    let given = PathBuf::from(cwd);
+    #[cfg(not(windows))]
+    let given = fs::canonicalize(&given).unwrap_or(given);
+    let home = |var, default| cli_home(var, default);
+    let (files, parse): (_, fn(&Value) -> Vec<Entry>) = match command {
+        "claude" => (claude_files(&home("CLAUDE_CONFIG_DIR", ".claude")?, &given), claude_entries),
+        "codex" => (codex_files(&home("CODEX_HOME", ".codex")?, &given), codex_entries),
+        "copilot" => (copilot_files(&home("COPILOT_HOME", ".copilot")?, &given), copilot_entries),
+        _ => return None,
+    };
+    pick(files, parse, screen, known, quick)
+}
+
 #[tauri::command]
 pub async fn read_replies(
     command: String,
@@ -301,22 +374,7 @@ pub async fn read_replies(
     quick: bool,
 ) -> Result<Option<Replies>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        // macOS folders such as /tmp are links, and the CLIs record the real path.
-        let given = PathBuf::from(&cwd);
-        #[cfg(not(windows))]
-        let given = fs::canonicalize(&given).unwrap_or(given);
-        let (files, parse): (_, fn(&Value) -> Vec<Entry>) = match command.as_str() {
-            "claude" => {
-                let root = cli_home("CLAUDE_CONFIG_DIR", ".claude")?;
-                (claude_files(&root, &given), claude_entries)
-            }
-            "codex" => {
-                let root = cli_home("CODEX_HOME", ".codex")?;
-                (codex_files(&root, &given), codex_entries)
-            }
-            _ => return None,
-        };
-        pick(files, parse, &screen, known.as_deref(), quick)
+        find_replies(&command, &cwd, &screen, known.as_deref(), quick)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))
@@ -410,6 +468,30 @@ mod tests {
         assert_eq!(found.turns.len(), 1);
         assert_eq!(found.turns[0].reply, "테스트를 추가했습니다.");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_copilot_conversations_of_the_folder_only() {
+        let root = std::env::temp_dir().join(format!("reynr-replies-{}", uuid::Uuid::new_v4()));
+        for (name, cwd) in [("a1", "/work/app"), ("b2", "/work/other")] {
+            write(
+                &root.join(format!("session-state/{name}/events.jsonl")),
+                &[
+                    json!({"type":"session.start","data":{"context":{"cwd":cwd}}}),
+                    json!({"type":"user.message","timestamp":"t","data":{"content":"파일을 만들어줘"}}),
+                    json!({"type":"assistant.message","data":{"content":"만들겠습니다.","toolRequests":[{"name":"bash"}]}}),
+                    json!({"type":"assistant.message","data":{"content":"파일을 만들었습니다.","toolRequests":[]}}),
+                ],
+            );
+        }
+        let files = copilot_files(&root, Path::new("/work/app"));
+        assert_eq!(files.len(), 1);
+        let screen = "파일을 만들어줘 파일을 만들었습니다.";
+        let found = pick(files, copilot_entries, screen, None, false).unwrap();
+        assert_eq!(found.id, "a1");
+        assert_eq!(found.turns.len(), 1);
+        assert_eq!(found.turns[0].reply, "파일을 만들었습니다.");
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -4,6 +4,8 @@ import { CommandPalette, type CommandPaletteItem } from "./components/CommandPal
 import { FileTabStrip } from "./components/FileTabStrip";
 import { LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
+import { HandOffDialog } from "./components/HandOffDialog";
+import { HistoryPanel } from "./components/HistoryPanel";
 import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
 import {
   NewSessionModal,
@@ -13,6 +15,7 @@ import {
 import { ProjectExplorerPanel } from "./components/ProjectExplorerPanel";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { QuickPromptsBar } from "./components/QuickPromptsBar";
+import { RemoteDialog } from "./components/RemoteDialog";
 import { SettingsModal } from "./components/SettingsModal";
 import { TerminalPane } from "./components/TerminalPane";
 import {
@@ -24,6 +27,8 @@ import {
   saveProjects,
   type Project,
 } from "./lib/projects";
+import { remoteCommand } from "./lib/clis";
+import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
 import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
@@ -53,7 +58,9 @@ import {
   listInterruptedSessions,
   listSessions,
   mergeGitWorktree,
+  onHistorySaved,
   onMenuCloseTab,
+  onSessionSpawned,
   openExternalUrl,
   openProjectWindow,
   pickProjectDirectory,
@@ -133,7 +140,11 @@ export default function App() {
 
   const [splitOpen, setSplitOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
-  const [rightTab, setRightTab] = useState<"explorer" | "git" | "preview">("explorer");
+  const [rightTab, setRightTab] = useState<"explorer" | "git" | "history" | "preview">("explorer");
+  const [historyFocus, setHistoryFocus] = useState<{ refName: string } | null>(null);
+  /** Open dialog about one session. */
+  const [sessionDialog, setSessionDialog] = useState<{ kind: "handoff" | "remote"; id: string } | null>(null);
+  const [collabIds, setCollabIds] = useState<string[]>(loadCollabProjects);
   const [leftWidth, setLeftWidth] = useState<number>(() =>
     loadPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH)
   );
@@ -299,6 +310,24 @@ export default function App() {
       cancelled = true;
     };
   }, [addSessions]);
+
+  // Agents can start other agents, and the daemon records what every agent changed.
+  useEffect(() => {
+    const stops = [
+      onSessionSpawned((meta) => {
+        addSessions([meta], (list) => list.map((s) => ({ ...s, reattached: true })));
+      }),
+      onHistorySaved(() => setGitRefreshTick((n) => n + 1)),
+    ];
+    return () => stops.forEach((stop) => void stop.then((f) => f()).catch(() => {}));
+  }, [addSessions]);
+
+  // The daemon forgets this when it restarts, so it is told again whenever sessions change.
+  const sessionCount = sessions.length;
+  useEffect(() => {
+    saveCollabProjects(collabIds);
+    if (sessionCount > 0) void setCollab(collabIds, settings.language === "ko").catch(() => {});
+  }, [collabIds, sessionCount, settings.language]);
 
   const resumeInterrupted = useCallback(
     async (sessionIds: string[]) => {
@@ -808,7 +837,7 @@ export default function App() {
     });
     if (!on) setFocusTick((n) => n + 1);
   }, []);
-  const dialogOpen = settingsOpen || paletteOpen || modalProjectId !== null;
+  const dialogOpen = settingsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -845,6 +874,24 @@ export default function App() {
     ]);
     setTimeout(() => setToasts((list) => list.filter((t) => t.id !== toastId)), 4000);
   };
+
+  const closeSessionDialog = useCallback(() => {
+    setSessionDialog(null);
+    focusTerminal();
+  }, [focusTerminal]);
+  const saveCheckpoint = async () => {
+    if (!inspectedPath) return;
+    try {
+      const cp = await createGitCheckpoint(inspectedPath);
+      setGitRefreshTick((n) => n + 1);
+      setHistoryFocus({ refName: cp.ref_name });
+      setRightTab("history");
+      setRightOpen(true);
+    } catch (err) {
+      showNotice(tr(langRef.current, "체크포인트를 저장하지 못했습니다", "Could not save the checkpoint"), String(err));
+    }
+  };
+  const dialogSession = sessionDialog ? (sessions.find((s) => s.id === sessionDialog.id) ?? null) : null;
 
   // ⌘W (macOS 메뉴) / Ctrl+Shift+W: 앱을 끄지 않고 보고 있는 파일 탭이나 포커스된 터미널 탭(세션)만 닫는다.
   // 2분할이면 키보드 포커스가 있는 쪽 패인을 닫고, 없으면 주 패인을 닫는다.
@@ -1001,7 +1048,7 @@ export default function App() {
     items.push({
       id: "act-toggle-git",
       group: isKo ? "빠른 실행" : "Quick Actions",
-      label: isKo ? "변경·체크포인트 패널 전환" : "Toggle Git safety panel",
+      label: isKo ? "변경 패널 전환" : "Toggle changes panel",
       keywords: "git diff checkpoint changes",
       onSelect: () => {
         if (rightOpen && rightTab === "git") {
@@ -1013,33 +1060,27 @@ export default function App() {
       },
     });
 
+    if (activeProject) {
+      items.push({
+        id: "act-history",
+        group: isKo ? "빠른 실행" : "Quick Actions",
+        label: isKo ? "기록 보기 (작업·체크포인트)" : "Show history (tasks and checkpoints)",
+        keywords: "history checkpoint undo restore 기록 체크포인트 되돌리기",
+        onSelect: () => {
+          setRightTab("history");
+          setRightOpen(true);
+        },
+      });
+    }
+
     if (activeProject && activeProject.isGitRepo) {
       items.push({
         id: "act-checkpoint",
         group: isKo ? "빠른 실행" : "Quick Actions",
-        label: isKo ? "현재 상태 Git 체크포인트 저장" : "Save Git checkpoint now",
+        label: isKo ? "체크포인트 저장" : "Save Git checkpoint now",
         detail: activeProject.name,
         keywords: "checkpoint snapshot backup git",
-        onSelect: () => {
-          void createGitCheckpoint(activeProject.path).then((cp) => {
-            setGitRefreshTick((n) => n + 1);
-            const toastId = `toast-${Date.now()}`;
-            setToasts((list) => [
-              ...list.slice(-3),
-              {
-                id: toastId,
-                projectId: activeProject.id,
-                sessionId: activeSessionId ?? "",
-                title: tr(langRef.current, "Git 체크포인트 저장됨", "Git checkpoint saved"),
-                body: `${activeProject.name} · "${cp.label}" (${cp.commit})`,
-                kind: "done",
-              },
-            ]);
-            setTimeout(() => {
-              setToasts((list) => list.filter((t) => t.id !== toastId));
-            }, 4500);
-          });
-        },
+        onSelect: () => void saveCheckpoint(),
       });
     }
 
@@ -1210,28 +1251,9 @@ export default function App() {
           {activeProject && activeProject.isGitRepo && (
             <button
               type="button"
-              onClick={() => {
-                void createGitCheckpoint(activeProject.path).then((cp) => {
-                  setGitRefreshTick((n) => n + 1);
-                  const toastId = `toast-${Date.now()}`;
-                  setToasts((list) => [
-                    ...list.slice(-3),
-                    {
-                      id: toastId,
-                      projectId: activeProject.id,
-                      sessionId: activeSessionId ?? "",
-                      title: tr(langRef.current, "Git 체크포인트 저장됨", "Git checkpoint saved"),
-                      body: `${activeProject.name} · "${cp.label}" (${cp.commit})`,
-                      kind: "done",
-                    },
-                  ]);
-                  setTimeout(() => {
-                    setToasts((list) => list.filter((t) => t.id !== toastId));
-                  }, 4500);
-                });
-              }}
+              onClick={() => void saveCheckpoint()}
               className="reynr-icon-btn"
-              title={tr(settings.language, "현재 프로젝트 상태 체크포인트 저장", "Save a checkpoint of the current project")}
+              title={tr(settings.language, "지금 상태를 저장하고 기록에서 보기", "Save the current state and show it in History")}
             >
               <LineIcon name="flag" />
               <span>{t(settings.language, "checkpoint")}</span>
@@ -1293,11 +1315,6 @@ export default function App() {
           clis={clis}
           newTaskShortcut={mac ? "⌘N" : "Ctrl+Shift+N"}
           notificationsEnabled={notificationsEnabled}
-          onNewTask={() => {
-            if (activeProject) setModalProjectId(activeProject.id);
-            else if (projects.length > 0) setModalProjectId(projects[0].id);
-            else void handleAddProject();
-          }}
           onToggleNotifications={() => setNotificationsEnabled((v) => !v)}
           onOpenSettings={() => setSettingsOpen(true)}
           onAddProject={() => void handleAddProject()}
@@ -1559,6 +1576,28 @@ export default function App() {
                           {tr(settings.language, "답변", "Answers")}
                         </button>
                       </div>
+                    )}
+                    {cli && s.projectId !== QUICK_CHAT_PROJECT_ID && (
+                      <button
+                        type="button"
+                        onClick={() => setSessionDialog({ kind: "handoff", id: s.id })}
+                        className="reynr-icon-btn"
+                        aria-label={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
+                        title={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
+                      >
+                        <LineIcon name="handoff" />
+                      </button>
+                    )}
+                    {remoteCommand(cli) && (
+                      <button
+                        type="button"
+                        onClick={() => setSessionDialog({ kind: "remote", id: s.id })}
+                        className="reynr-icon-btn"
+                        aria-label={tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device")}
+                        title={tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device")}
+                      >
+                        <LineIcon name="phone" />
+                      </button>
                     )}
                     {s.worktreePath && s.worktreeBranch && activeProject && (
                       <>
@@ -1916,12 +1955,23 @@ export default function App() {
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
-                      {t(settings.language, "changesAndCheckpoints")}
+                      {t(settings.language, "changes")}
                       {changedCount > 0 && (
                         <span className="ml-1 px-1.5 rounded-full bg-zinc-700 text-zinc-100 text-[10px] font-semibold">
                           {changedCount}
                         </span>
                       )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRightTab("history")}
+                      className={`px-2.5 py-1 rounded-lg transition truncate ${
+                        rightTab === "history"
+                          ? "bg-zinc-800 text-zinc-100 font-medium"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {t(settings.language, "history")}
                     </button>
                     <button
                       type="button"
@@ -1973,27 +2023,39 @@ export default function App() {
                   activePath={fileTabs.active?.path ?? null}
                   onOpenFile={(path, line) => fileTabs.open(path, "edit", line)}
                 />
+              ) : rightTab === "history" && inspectedProject && git.isRepo ? (
+                <HistoryPanel
+                  lang={settings.language}
+                  project={inspectedProject}
+                  git={git}
+                  refreshTrigger={gitRefreshTick}
+                  agentBusy={sessions.some(
+                    (s) =>
+                      (s.status === "working" || s.status === "blocked") &&
+                      normalizePathKey(s.cwd) === normalizePathKey(inspectedProject.path)
+                  )}
+                  focus={historyFocus}
+                  active={
+                    fileTabs.active?.checkpoint
+                      ? { ...fileTabs.active.checkpoint, path: fileTabs.active.path }
+                      : null
+                  }
+                  onOpen={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}
+                  onSaved={(cp) => setHistoryFocus({ refName: cp.ref_name })}
+                  onNotice={showNotice}
+                />
               ) : (
                 <GitSafetyPanel
                   lang={settings.language}
                   project={inspectedProject}
                   git={git}
-                  refreshTrigger={gitRefreshTick}
                   hasActiveSession={Boolean(activeSessionId)}
                   crossReviewTargetLabel={reviewerCli?.name ?? null}
                   onSendFeedback={(prompt) =>
                     sendToActiveAgent(prompt, tr(settings.language, "의견 전송됨", "Comments sent"))
                   }
                   activePath={fileTabs.active?.checkpoint ? null : (fileTabs.active?.path ?? null)}
-                  activeCheckpoint={
-                    fileTabs.active?.checkpoint
-                      ? { ...fileTabs.active.checkpoint, path: fileTabs.active.path }
-                      : null
-                  }
                   onOpenDiff={(path, line) => fileTabs.open(path, "diff", line)}
-                  onOpenCheckpointDiff={(path, checkpoint) =>
-                    fileTabs.open(path, "diff", undefined, checkpoint)
-                  }
                   onCrossReview={(prompt) => {
                     if (!activeProject || !reviewerCli) return;
                     const existingReviewer = activeProjectSessions.find(
@@ -2055,6 +2117,28 @@ export default function App() {
           setCustomPresets((prev) => prev.filter((cp) => cp.id !== id));
         }}
       />
+
+      {dialogSession && sessionDialog?.kind === "handoff" && (
+        <HandOffDialog
+          key={dialogSession.id}
+          lang={settings.language}
+          from={dialogSession}
+          sessions={sessions.filter((s) => s.projectId === dialogSession.projectId)}
+          clis={clis}
+          collab={collabIds.includes(dialogSession.projectId)}
+          onCollab={(on) =>
+            setCollabIds((prev) => {
+              const rest = prev.filter((id) => id !== dialogSession.projectId);
+              return on ? [...rest, dialogSession.projectId] : rest;
+            })
+          }
+          onDone={showNotice}
+          onClose={closeSessionDialog}
+        />
+      )}
+      {dialogSession && sessionDialog?.kind === "remote" && (
+        <RemoteDialog lang={settings.language} session={dialogSession} onClose={closeSessionDialog} />
+      )}
 
       {/* Command Palette (⌘K / Ctrl+K) */}
       <CommandPalette

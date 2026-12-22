@@ -3,11 +3,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 
 mod cli;
+mod collab;
 mod daemon;
 mod daemon_client;
 mod files;
 mod gh;
 mod git;
+mod history;
 mod migrate;
 mod osc;
 mod pty;
@@ -16,6 +18,11 @@ mod replies;
 /// Entry point for the headless local daemon (`reynr --daemon`).
 pub fn run_daemon() {
     daemon::run_daemon();
+}
+
+/// Entry point for agents (`reynr task …`). Returns the exit code.
+pub fn run_task_command(args: &[String]) -> i32 {
+    collab::run_task_command(args)
 }
 
 /// Open a new Reynr window focused on a specific project (for dual-monitor workflows).
@@ -198,6 +205,7 @@ pub fn run() {
             git::git_checkpoint_file,
             git::git_delete_checkpoint,
             git::git_undelete_checkpoint,
+            history::git_undo_turn,
             git::git_create_worktree,
             git::git_merge_worktree,
             git::git_remove_worktree,
@@ -221,6 +229,8 @@ pub fn run() {
             daemon_client::write_session,
             daemon_client::resize_session,
             daemon_client::kill_session,
+            daemon_client::set_collab,
+            daemon_client::collab_request,
             daemon_client::shutdown_daemon,
         ])
         .run(tauri::generate_context!())

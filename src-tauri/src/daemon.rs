@@ -1,13 +1,15 @@
 #[cfg(target_os = "windows")]
 use crate::cli::resolve_command;
 use crate::cli::resolved_path;
+use crate::collab::{self, CollabAction, Mailbox};
+use crate::history::{self, RunningTurns, TurnEvent};
 use crate::osc::{detect_heuristic_prompt, extract_local_url, AgentStatus, OscEvent, OscScanner, StatusSource, StatusUpdate,
     OSC_7501_REPLY,
 };
 use crate::pty::drain_valid_utf8;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -88,6 +90,18 @@ pub enum DaemonRequest {
     Kill {
         session_id: String,
     },
+    /// Projects whose agents may ask each other for work, and the language of those messages.
+    SetCollab {
+        project_ids: Vec<String>,
+        korean: bool,
+    },
+    /// `from` is the session the request comes from; `by_user` when it was made in the app.
+    Collab {
+        from: String,
+        action: CollabAction,
+        #[serde(default)]
+        by_user: bool,
+    },
     Shutdown,
 }
 
@@ -125,9 +139,20 @@ pub enum DaemonResponse {
         session_id: String,
         code: Option<u32>,
     },
+    /// A session that an agent started, for windows to show.
+    Spawned {
+        meta: SessionMeta,
+    },
+    /// A new entry in the task history of this session's folder.
+    HistorySaved {
+        session_id: String,
+    },
+    Collab {
+        text: String,
+    },
 }
 
-struct ReplayBuffer {
+pub(crate) struct ReplayBuffer {
     chunks: VecDeque<String>,
     total_bytes: usize,
 }
@@ -155,7 +180,7 @@ impl ReplayBuffer {
         }
     }
 
-    fn snapshot(&self) -> String {
+    pub(crate) fn snapshot(&self) -> String {
         let mut out = String::with_capacity(self.total_bytes);
         for c in &self.chunks {
             out.push_str(c);
@@ -164,33 +189,47 @@ impl ReplayBuffer {
     }
 }
 
-struct LiveSession {
-    meta: SessionMeta,
+pub(crate) struct LiveSession {
+    pub(crate) meta: SessionMeta,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    pub(crate) writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
-    replay: ReplayBuffer,
+    pub(crate) replay: ReplayBuffer,
+    pub(crate) mail: Mailbox,
+    /// Dropping the sender closes the record that is still open.
+    turns: Sender<TurnEvent>,
+    recorder: std::thread::JoinHandle<()>,
 }
 
 #[derive(Default)]
-struct DaemonState {
-    sessions: HashMap<String, LiveSession>,
+pub(crate) struct DaemonState {
+    pub(crate) sessions: HashMap<String, LiveSession>,
     subscribers: HashMap<u64, Sender<DaemonResponse>>,
     next_sub_id: u64,
     interrupted: Vec<SessionMeta>,
+    running_turns: RunningTurns,
+    pub(crate) collab: HashSet<String>,
+    pub(crate) korean: bool,
+    /// Requests made by agents since the user last typed, by project.
+    pub(crate) agent_requests: HashMap<String, u32>,
     /// Where the session list is saved; `None` keeps it in memory only (tests).
     store: Option<PathBuf>,
 }
 
 impl DaemonState {
-    fn broadcast(&mut self, msg: DaemonResponse) {
+    pub(crate) fn broadcast(&mut self, msg: DaemonResponse) {
         self.subscribers.retain(|_, tx| tx.send(msg.clone()).is_ok());
     }
 
-    fn kill_all(&mut self) {
-        for (_, mut sess) in self.sessions.drain() {
-            let _ = sess.killer.kill();
-        }
+    /// Returns the threads that are still writing the last task records.
+    fn kill_all(&mut self) -> Vec<std::thread::JoinHandle<()>> {
+        self.sessions
+            .drain()
+            .map(|(_, mut sess)| {
+                let _ = sess.killer.kill();
+                sess.recorder
+            })
+            .collect()
     }
 
     fn save(&self) {
@@ -333,10 +372,12 @@ fn build_session_command(command: Option<&str>, args: &[String]) -> (CommandBuil
     }
 }
 
-fn spawn_in_daemon(
+pub(crate) fn spawn_in_daemon(
     state: Arc<Mutex<DaemonState>>,
     req: SessionMeta,
     args: &[String],
+    // First instruction, and the session that gets the answer.
+    request: Option<(String, String)>,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
@@ -350,7 +391,18 @@ fn spawn_in_daemon(
         })
         .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-    let (mut cmd, initial_command) = build_session_command(req.command.as_deref(), args);
+    let (prompt, reply_to) = request.unzip();
+    let mut args = args.to_vec();
+    if let Some(prompt) = &prompt {
+        args.extend(prompt_args(req.command.as_deref(), prompt));
+    }
+    let (mut cmd, initial_command) = build_session_command(req.command.as_deref(), &args);
+    #[cfg(not(target_os = "windows"))]
+    if let Some(prompt) = &prompt {
+        cmd.env("REYNR_PROMPT", prompt);
+    }
+    // Which task a `reynr task` command comes from.
+    cmd.env("REYNR_TASK", &req.session_id);
     cmd.cwd(&req.cwd);
     cmd.env("PATH", resolved_path());
     cmd.env("TERM", "xterm-256color");
@@ -378,6 +430,19 @@ fn spawn_in_daemon(
     let session_id = req.session_id.clone();
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let (saved_state, saved_id) = (Arc::clone(&state), session_id.clone());
+        let (turns, recorder) = history::record_session(
+            session_id.clone(),
+            req.title.clone(),
+            req.command.clone(),
+            PathBuf::from(&req.cwd),
+            guard.running_turns.clone(),
+            move || {
+                if let Ok(mut guard) = saved_state.lock() {
+                    guard.broadcast(DaemonResponse::HistorySaved { session_id: saved_id.clone() });
+                }
+            },
+        );
         if let Some(mut old) = guard.sessions.insert(
             session_id.clone(),
             LiveSession {
@@ -386,6 +451,9 @@ fn spawn_in_daemon(
                 writer,
                 killer,
                 replay: ReplayBuffer::new(),
+                mail: Mailbox::new(reply_to),
+                turns,
+                recorder,
             },
         ) {
             let _ = old.killer.kill();
@@ -511,11 +579,26 @@ fn spawn_in_daemon(
                                     }
                                     OscEvent::Status(update) => {
                                         saw_osc = true;
+                                        match update.status {
+                                            AgentStatus::Working => {
+                                                turn_began(&mut guard, &session_id)
+                                            }
+                                            AgentStatus::Blocked => {}
+                                            AgentStatus::Done | AgentStatus::Idle => {
+                                                turn_ended(&mut guard, &state_ref, &session_id)
+                                            }
+                                        }
+                                        update
+                                    }
+                                    OscEvent::Failed(update) => {
+                                        saw_osc = true;
+                                        turn_ended(&mut guard, &state_ref, &session_id);
                                         update
                                     }
                                     // Back to guessing for whatever runs next in this terminal.
                                     OscEvent::Clear => {
                                         saw_osc = false;
+                                        turn_ended(&mut guard, &state_ref, &session_id);
                                         StatusUpdate {
                                             status: AgentStatus::Idle,
                                             message: None,
@@ -567,6 +650,37 @@ fn spawn_in_daemon(
     });
 
     Ok(())
+}
+
+/// Arguments that start a CLI with its first instruction. On macOS and Linux the text travels in
+/// an environment variable, so nothing in it can be run by the shell.
+fn prompt_args(command: Option<&str>, prompt: &str) -> Vec<String> {
+    let text = if cfg!(target_os = "windows") {
+        // npm's .cmd launchers cut an argument at the first line break.
+        prompt.replace('\n', " ")
+    } else {
+        "\"$REYNR_PROMPT\"".to_string()
+    };
+    match command {
+        Some("copilot") => vec!["-i".to_string(), text],
+        _ => vec![text],
+    }
+}
+
+fn turn_began(state: &mut DaemonState, session_id: &str) {
+    if let Some(sess) = state.sessions.get_mut(session_id) {
+        sess.mail.turn_began();
+        let _ = sess.turns.send(TurnEvent::Begin);
+    }
+}
+
+fn turn_ended(state: &mut DaemonState, shared: &Arc<Mutex<DaemonState>>, session_id: &str) {
+    let Some(sess) = state.sessions.get_mut(session_id) else { return };
+    let _ = sess.turns.send(TurnEvent::End);
+    let waiting = sess.mail.turn_ended();
+    if !waiting.is_empty() {
+        collab::report_back(Arc::clone(shared), session_id.to_string(), waiting);
+    }
 }
 
 fn handle_client(
@@ -688,7 +802,7 @@ fn handle_client(
                             detected_url: None,
                             status: None,
                         };
-                        match spawn_in_daemon(Arc::clone(&state), meta, &args, cols, rows) {
+                        match spawn_in_daemon(Arc::clone(&state), meta, &args, None, cols, rows) {
                             Ok(()) => {
                                 let _ = sub_tx.send(DaemonResponse::Ok { message: None });
                             }
@@ -722,6 +836,11 @@ fn handle_client(
                                     .sessions
                                     .get_mut(&session_id)
                                     .ok_or_else(|| format!("Session not found: {session_id}"))?;
+                                if sess.mail.typed(&data) {
+                                    let project = sess.meta.project_id.clone();
+                                    g.agent_requests.remove(&project);
+                                }
+                                let sess = g.sessions.get_mut(&session_id).ok_or("gone")?;
                                 sess.writer
                                     .write_all(data.as_bytes())
                                     .map_err(|e| e.to_string())?;
@@ -756,10 +875,31 @@ fn handle_client(
                         }
                         let _ = sub_tx.send(DaemonResponse::Ok { message: None });
                     }
-                    DaemonRequest::Shutdown => {
+                    DaemonRequest::SetCollab { project_ids, korean } => {
                         if let Ok(mut g) = state.lock() {
-                            g.kill_all();
+                            g.collab = project_ids.into_iter().collect();
+                            g.korean = korean;
+                        }
+                        let _ = sub_tx.send(DaemonResponse::Ok { message: None });
+                    }
+                    DaemonRequest::Collab { from, action, by_user } => {
+                        let _ = sub_tx.send(match collab::handle(&state, &from, action, by_user) {
+                            Ok(text) => DaemonResponse::Collab { text },
+                            Err(error) => DaemonResponse::Error { error },
+                        });
+                    }
+                    DaemonRequest::Shutdown => {
+                        let mut recorders = Vec::new();
+                        if let Ok(mut g) = state.lock() {
+                            recorders = g.kill_all();
                             g.save();
+                        }
+                        // What the agents were in the middle of is recorded before leaving.
+                        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+                        while recorders.iter().any(|r| !r.is_finished())
+                            && std::time::Instant::now() < deadline
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
                         }
                         let _ = sub_tx.send(DaemonResponse::Ok {
                             message: Some("shutting_down".to_string()),
@@ -806,12 +946,28 @@ pub fn run_daemon() {
     }
 
     let store = endpoint_file_path().with_file_name("sessions.json");
+    if let Err(e) = collab::install_command(endpoint_file_path().with_file_name("bin")) {
+        eprintln!("reynr-daemon could not install the reynr command: {e}");
+    }
+    let interrupted = load_interrupted(&store);
+    let cut_off = interrupted.clone();
+    std::thread::spawn(move || {
+        for meta in cut_off {
+            history::finish_interrupted(Path::new(&meta.cwd), &meta.session_id);
+        }
+    });
     let state = Arc::new(Mutex::new(DaemonState {
-        interrupted: load_interrupted(&store),
+        interrupted,
         store: Some(store),
         ..DaemonState::default()
     }));
     let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>();
+
+    let mail_state = Arc::clone(&state);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        collab::deliver(&mail_state);
+    });
 
     let accept_state = Arc::clone(&state);
     let accept_token = Arc::clone(&token);
@@ -999,6 +1155,11 @@ mod tests {
 
         let (_cmd, resumed) = build_session_command(Some("claude"), &["--continue".into()]);
         assert_eq!(resumed.as_deref(), Some("claude --continue\r"));
+
+        // The instruction itself never reaches the shell's command line.
+        let args = prompt_args(Some("copilot"), "$(rm -rf /) \"x\"");
+        let (_cmd, asked) = build_session_command(Some("copilot"), &args);
+        assert_eq!(asked.as_deref(), Some("copilot -i \"$REYNR_PROMPT\"\r"));
 
         let (_shell_cmd, no_boot) = build_session_command(None, &[]);
         assert!(no_boot.is_none());

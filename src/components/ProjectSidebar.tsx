@@ -1,3 +1,4 @@
+import { AGENT_CLIS } from "../lib/clis";
 import { useEffect, useState } from "react";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./Icons";
 import { displaySessionTitle, t } from "../lib/i18n";
@@ -23,7 +24,6 @@ export interface ProjectSidebarProps {
   clis: DetectedCli[];
   newTaskShortcut: string;
   notificationsEnabled: boolean;
-  onNewTask: () => void;
   onToggleNotifications: () => void;
   onOpenSettings: () => void;
   onAddProject: () => void;
@@ -52,7 +52,6 @@ export function ProjectSidebar({
   clis,
   newTaskShortcut,
   notificationsEnabled,
-  onNewTask,
   onToggleNotifications,
   onOpenSettings,
   onAddProject,
@@ -108,9 +107,6 @@ export function ProjectSidebar({
   };
 
   const anyExpanded = projects.some((p) => expandedIds.has(p.id));
-
-  const claude = clis.find((c) => c.id === "claude");
-  const codex = clis.find((c) => c.id === "codex");
 
   const renderSessionCard = (s: TerminalSession, projectId: string) => {
     const name = displaySessionTitle(lang, s.title);
@@ -168,16 +164,6 @@ export function ProjectSidebar({
       className="reynr-side text-zinc-100 min-w-[190px] flex flex-col min-h-0"
     >
       <div className="px-1.5 pt-1 pb-3">
-        <button
-          type="button"
-          onClick={onNewTask}
-          title={`${t(lang, "newTask")} (${newTaskShortcut})`}
-          className="w-full h-9 px-2.5 rounded-lg bg-raised hover:bg-zinc-700/70 flex items-center gap-2 text-[13px] font-medium text-zinc-100 transition"
-        >
-          <LineIcon name="plus" className="w-4 h-4 text-blue-300" />
-          <span className="flex-1 text-left">{t(lang, "newTask")}</span>
-          <span className="text-[11px] font-normal text-zinc-500">{newTaskShortcut}</span>
-        </button>
       </div>
       <div className="px-1.5 pb-3 space-y-4 overflow-y-auto flex-1 min-h-0">
         {/* Global Attention Banner across all projects */}
@@ -268,10 +254,8 @@ export function ProjectSidebar({
             >
               {t(lang, "quickChat")}
             </button>
-            {[
-              { cli: claude, id: "claude", label: "Claude", install: "npm i -g @anthropic-ai/claude-code" },
-              { cli: codex, id: "codex", label: "Codex", install: "npm i -g @openai/codex" },
-            ].map(({ cli, id, label, install }) => {
+            {AGENT_CLIS.map(({ id, short: label, install }) => {
+              const cli = clis.find((c) => c.id === id);
               const installed = Boolean(cli?.installed);
               const hint = installed
                 ? isKo
@@ -364,7 +348,7 @@ export function ProjectSidebar({
                       onSelectProject(proj.id);
                       if (!isExpanded) toggleExpand(proj.id);
                     }}
-                    className={`group cursor-pointer flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md transition ${
+                    className={`group cursor-pointer flex items-center justify-between gap-1.5 pl-2 pr-0 py-1 rounded-lg transition ${
                       isSelectedProject
                         ? "text-zinc-100"
                         : "text-zinc-300 hover:bg-raised/40"
@@ -452,31 +436,20 @@ export function ProjectSidebar({
                           e.stopPropagation();
                           onOpenNewSession(proj.id);
                         }}
-                        className={`px-1 text-zinc-500 hover:text-zinc-100 focus-visible:opacity-100 transition ${
-                          isSelectedProject ? "" : "opacity-0 group-hover:opacity-100"
-                        }`}
-                        title={t(lang, "startNewTask")}
+                        className="reynr-icon-btn"
+                        title={`${isKo ? `${proj.name}에 새 작업` : `New task in ${proj.name}`}${isSelectedProject ? ` (${newTaskShortcut})` : ""}`}
                         aria-label={`${proj.name}: ${t(lang, "startNewTask")}`}
                       >
-                        <LineIcon name="plus" />
+                        <LineIcon name="plus" className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
                   {/* Level 2: Session Cards */}
-                  {isExpanded && (
+                  {isExpanded && projSessions.length > 0 && (
                     <div className="pl-3 space-y-0.5">
                       {projSessions.map((s) => renderSessionCard(s, proj.id))}
 
-                      {projSessions.length === 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenNewSession(proj.id)}
-                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-raised/50 text-xs text-zinc-500 hover:text-zinc-100 transition"
-                        >
-                          {t(lang, "startNewTask")}
-                        </button>
-                      )}
                     </div>
                   )}
                 </div>

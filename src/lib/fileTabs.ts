@@ -5,6 +5,8 @@ export interface CheckpointCompare {
   refName: string;
   label: string;
   since: boolean;
+  /** One recorded task: its start on the left, its end on the right. */
+  turn?: boolean;
 }
 
 export interface FileTab {

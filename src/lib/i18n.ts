@@ -7,8 +7,9 @@ const DICT = {
     splitView: "2분할",
     checkpoint: "체크포인트",
     preview: "미리보기",
-    explorer: "탐색·검색",
-    changesAndCheckpoints: "변경",
+    explorer: "탐색",
+    history: "기록",
+    changes: "변경",
     projects: "프로젝트",
     expandAll: "모두 펼치기",
     collapseAll: "모두 접기",
@@ -49,8 +50,9 @@ const DICT = {
     splitView: "Split",
     checkpoint: "Checkpoint",
     preview: "Preview",
-    explorer: "Explorer",
-    changesAndCheckpoints: "Changes",
+    explorer: "Files",
+    history: "History",
+    changes: "Changes",
     projects: "Projects",
     expandAll: "Expand all",
     collapseAll: "Collapse all",
@@ -128,5 +130,7 @@ export function displaySessionTitle(lang: UiLanguage, title: string): string {
   if (builtin) return builtin[lang];
   const review = /^(.*) \((?:리뷰|Review)\)$/.exec(title);
   if (review) return `${review[1]} (${lang === "ko" ? "리뷰" : "Review"})`;
+  const handed = /^(.*) \((?:맡긴 일|handed over)\)$/.exec(title);
+  if (handed) return `${handed[1]} (${lang === "ko" ? "맡긴 일" : "handed over"})`;
   return title;
 }

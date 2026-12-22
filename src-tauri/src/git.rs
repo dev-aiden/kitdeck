@@ -1,3 +1,4 @@
+use crate::history::{self, TurnInfo, TURN_REF_PREFIX};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -16,6 +17,7 @@ fn checkpoint_id(ref_name: &str) -> Option<&str> {
     ref_name
         .strip_prefix(CHECKPOINT_REF_PREFIX)
         .or_else(|| ref_name.strip_prefix(LEGACY_CHECKPOINT_REF_PREFIX))
+        .or_else(|| ref_name.strip_prefix(TURN_REF_PREFIX))
 }
 
 fn is_app_branch(branch: &str) -> bool {
@@ -48,24 +50,38 @@ pub struct GitCheckpoint {
     pub label: String,
     pub created_at: i64,
     pub commit: String,
+    /// Set when this was recorded automatically for one instruction to an agent.
+    pub turn: Option<TurnInfo>,
 }
 
-fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
+pub(crate) fn git_command(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir);
+    // Neither the app nor the daemon has a console; without this Windows flashes one open.
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+pub(crate) fn run_git(dir: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    git_command(dir)
         .args(args)
-        .current_dir(dir)
         .output()
         .map_err(|e| format!("Failed to run git: {e}"))
 }
 
-fn is_git_repo(dir: &Path) -> bool {
+pub(crate) fn is_git_repo(dir: &Path) -> bool {
     run_git(dir, &["rev-parse", "--is-inside-work-tree"])
         .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
         .unwrap_or(false)
 }
 
 /// Split `-z` output. Unlike the default format it never quotes non-ASCII file names.
-fn nul_fields(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn nul_fields(bytes: &[u8]) -> Vec<String> {
     bytes
         .split(|&b| b == 0)
         .filter(|f| !f.is_empty())
@@ -455,7 +471,7 @@ fn git_init_repo_sync(project_dir: String) -> Result<(), String> {
 }
 
 /// Write the current working tree as a Git tree without touching the user's index.
-fn snapshot_tree(dir: &Path) -> Result<String, String> {
+pub(crate) fn snapshot_tree(dir: &Path) -> Result<String, String> {
     // Unique per call: checkpoints of two projects can start in the same millisecond.
     let tmp_index = std::env::temp_dir().join(format!("reynr-index-{}", uuid::Uuid::new_v4()));
     // Start from the real index: committed files that .gitignore also matches are only kept
@@ -475,9 +491,8 @@ fn snapshot_tree(dir: &Path) -> Result<String, String> {
         }
     }
     let run = |args: &[&str]| {
-        let out = Command::new("git")
+        let out = git_command(dir)
             .args(args)
-            .current_dir(dir)
             .env("GIT_INDEX_FILE", &tmp_index)
             .output()
             .map_err(|e| format!("Failed to write checkpoint: {e}"))?;
@@ -490,6 +505,32 @@ fn snapshot_tree(dir: &Path) -> Result<String, String> {
     let tree = run(&["add", "-A"]).and_then(|_| run(&["write-tree"]));
     let _ = fs::remove_file(&tmp_index);
     tree
+}
+
+/// Write a commit that belongs to no branch.
+pub(crate) fn commit_tree(
+    dir: &Path,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+) -> Result<String, String> {
+    let mut cmd = git_command(dir);
+    cmd.args(["commit-tree", tree]);
+    for parent in parents {
+        cmd.args(["-p", parent]);
+    }
+    let out = cmd
+        .args(["-m", message])
+        .env("GIT_AUTHOR_NAME", "Reynr Checkpoint")
+        .env("GIT_AUTHOR_EMAIL", "checkpoint@reynr.local")
+        .env("GIT_COMMITTER_NAME", "Reynr Checkpoint")
+        .env("GIT_COMMITTER_EMAIL", "checkpoint@reynr.local")
+        .output()
+        .map_err(|e| format!("Failed to create checkpoint commit: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, String> {
@@ -518,27 +559,8 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
         label.trim()
     };
 
-    let mut commit_cmd = Command::new("git");
-    commit_cmd.current_dir(dir);
-    commit_cmd.args(["commit-tree", &tree_hash]);
-    if let Some(parent) = &head_hash {
-        commit_cmd.args(["-p", parent]);
-    }
-    commit_cmd.args(["-m", clean_label]);
-    commit_cmd.env("GIT_AUTHOR_NAME", "Reynr Checkpoint");
-    commit_cmd.env("GIT_AUTHOR_EMAIL", "checkpoint@reynr.local");
-    commit_cmd.env("GIT_COMMITTER_NAME", "Reynr Checkpoint");
-    commit_cmd.env("GIT_COMMITTER_EMAIL", "checkpoint@reynr.local");
-
-    let commit_out = commit_cmd
-        .output()
-        .map_err(|e| format!("Failed to create checkpoint commit: {e}"))?;
-    if !commit_out.status.success() {
-        return Err(String::from_utf8_lossy(&commit_out.stderr).trim().to_string());
-    }
-    let commit_hash = String::from_utf8_lossy(&commit_out.stdout)
-        .trim()
-        .to_string();
+    let parents: Vec<&str> = head_hash.as_deref().into_iter().collect();
+    let commit_hash = commit_tree(dir, &tree_hash, &parents, clean_label)?;
 
     let ref_out = run_git(dir, &["update-ref", &ref_name, &commit_hash])?;
     if !ref_out.status.success() {
@@ -552,10 +574,11 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
         label: clean_label.to_string(),
         created_at,
         commit: commit_hash.chars().take(7).collect(),
+        turn: None,
     })
 }
 
-fn git_list_checkpoints_sync(project_dir: String) -> Result<Vec<GitCheckpoint>, String> {
+pub(crate) fn git_list_checkpoints_sync(project_dir: String) -> Result<Vec<GitCheckpoint>, String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() || !is_git_repo(dir) {
         return Ok(Vec::new());
@@ -566,9 +589,10 @@ fn git_list_checkpoints_sync(project_dir: String) -> Result<Vec<GitCheckpoint>, 
         &[
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname)\t%(objectname:short)\t%(committerdate:unix)\t%(subject)",
+            "--format=%(refname)%1f%(objectname:short)%1f%(committerdate:unix)%1f%(subject)%1f%(body)%1e",
             CHECKPOINT_REF_PREFIX,
             LEGACY_CHECKPOINT_REF_PREFIX,
+            TURN_REF_PREFIX,
         ],
     )?;
 
@@ -576,25 +600,39 @@ fn git_list_checkpoints_sync(project_dir: String) -> Result<Vec<GitCheckpoint>, 
         return Ok(Vec::new());
     }
 
+    // Worktrees share their refs, but a record only makes sense in the folder it was made in.
+    let root = history::repo_root(dir).map(|r| r.to_string_lossy().into_owned());
     let mut items = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let parts: Vec<&str> = line.splitn(4, '\t').collect();
-        if parts.len() < 4 {
+    for record in String::from_utf8_lossy(&out.stdout).split('\x1e') {
+        let parts: Vec<&str> = record.trim_start().splitn(5, '\x1f').collect();
+        if parts.len() < 5 {
             continue;
         }
         let ref_name = parts[0].to_string();
-        let id = checkpoint_id(&ref_name).unwrap_or(&ref_name).to_string();
-        let commit = parts[1].to_string();
-        let created_at = parts[2].parse::<i64>().unwrap_or(0);
-        let label = parts[3].to_string();
+        let turn: Option<TurnInfo> = ref_name
+            .starts_with(TURN_REF_PREFIX)
+            .then(|| serde_json::from_str(parts[4].trim()).unwrap_or_default());
+        if turn.as_ref().is_some_and(|t| Some(&t.root) != root.as_ref()) {
+            continue;
+        }
+        let label = match &turn {
+            Some(t) => t.title.clone(),
+            None => parts[3].to_string(),
+        };
         items.push(GitCheckpoint {
-            id,
+            id: checkpoint_id(&ref_name).unwrap_or(&ref_name).to_string(),
+            commit: parts[1].to_string(),
+            created_at: parts[2].parse().unwrap_or(0),
             ref_name,
             label,
-            created_at,
-            commit,
+            turn,
         });
     }
+    // Git keeps commit times in seconds; short tasks can end within the same one.
+    items.sort_by_key(|cp| {
+        let ended = cp.turn.as_ref().map_or(0, |t| t.ended_ms);
+        std::cmp::Reverse((cp.created_at, ended))
+    });
 
     Ok(items)
 }
@@ -887,7 +925,8 @@ fn git_merge_worktree_sync(
     }
 
     // 1. Auto-backup the main repository before merging.
-    let _ = create_checkpoint_internal(dir, &format!("병합 전 자동 백업 ({branch_name})"));
+    create_checkpoint_internal(dir, &format!("병합 전 자동 백업 ({branch_name})"))
+        .map_err(|e| format!("백업하지 못해 병합하지 않았습니다: {e}"))?;
 
     // 2. If the worktree has uncommitted changes, commit them on the worktree branch first.
     let wt_status = run_git(wt_dir, &["status", "--porcelain"])?;
@@ -896,9 +935,8 @@ fn git_merge_worktree_sync(
         if !add_out.status.success() {
             return Err(String::from_utf8_lossy(&add_out.stderr).trim().to_string());
         }
-        let commit_out = Command::new("git")
+        let commit_out = git_command(wt_dir)
             .args(["commit", "-m", &format!("Reynr worktree: {branch_name}")])
-            .current_dir(wt_dir)
             .env("GIT_AUTHOR_NAME", "Reynr")
             .env("GIT_AUTHOR_EMAIL", "worktree@reynr.local")
             .env("GIT_COMMITTER_NAME", "Reynr")
@@ -911,7 +949,7 @@ fn git_merge_worktree_sync(
     }
 
     // 3. Merge into main repository's current branch.
-    let merge_out = Command::new("git")
+    let merge_out = git_command(dir)
         .args([
             "merge",
             "--no-ff",
@@ -919,7 +957,6 @@ fn git_merge_worktree_sync(
             "-m",
             &format!("Merge {branch_name}"),
         ])
-        .current_dir(dir)
         .env("GIT_AUTHOR_NAME", "Reynr")
         .env("GIT_AUTHOR_EMAIL", "worktree@reynr.local")
         .env("GIT_COMMITTER_NAME", "Reynr")
