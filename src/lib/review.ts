@@ -37,27 +37,6 @@ export function saveReviewNotes(projectPath: string, notes: ReviewNote[]): void 
   }
 }
 
-/** File line number for each line of a unified diff; null for headers. */
-export function diffLineNumbers(lines: string[]): (number | null)[] {
-  let oldLine = 0;
-  let newLine = 0;
-  let inHunk = false;
-  return lines.map((line) => {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      inHunk = true;
-      return null;
-    }
-    if (!inHunk || line.startsWith("\\")) return null;
-    if (line.startsWith("-")) return oldLine++;
-    if (line.startsWith("+")) return newLine++;
-    oldLine++;
-    return newLine++;
-  });
-}
-
 function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }

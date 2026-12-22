@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeLocalPreviewUrl } from "../../components/LocalPreviewPanel";
 import { t } from "../i18n";
-import { diffLineNumbers, formatCrossReviewPrompt, formatReviewNotesPrompt } from "../review";
+import { formatCrossReviewPrompt, formatReviewNotesPrompt } from "../review";
 import { isNewerVersion } from "../update";
 
 describe("sanitizeLocalPreviewUrl", () => {
@@ -41,11 +41,6 @@ describe("review prompt formatters", () => {
     expect(many).toContain("(1) src/App.tsx:12");
     expect(many).toContain("(2) README.md: 오타");
     expect(many).not.toMatch(/[\r\n]/);
-  });
-
-  it("numbers diff lines by the file they belong to", () => {
-    const diff = ["--- a/x", "+++ b/x", "@@ -10,3 +20,3 @@ fn", " same", "-old", "+new", " end"];
-    expect(diffLineNumbers(diff)).toEqual([null, null, null, 20, 11, 21, 22]);
   });
 
   it("formats cross-review prompt listing changed files", () => {

@@ -17,7 +17,6 @@ const DICT = {
     noProjectsHint: "등록된 프로젝트가 없습니다. 폴더를 추가해 AI 코딩 CLI를 바로 시작해 보세요.",
     startNewTask: "+ 새 작업 시작",
     detectedTools: "감지된 도구",
-    openKitroom: "Kitroom에서 설정 관리",
     waitingAgents: "확인 기다리는 에이전트",
     quickChat: "빠른 질문",
     quickChatDesc: "프로젝트 없이 바로 질문",
@@ -45,8 +44,6 @@ const DICT = {
     noMatches: "검색 결과가 없습니다.",
     selectProjectForExplorer: "프로젝트를 선택하면 파일 트리와 전체 문자열 검색을 사용할 수 있습니다.",
     sendToAgent: "에이전트에 전달",
-    closePreview: "미리보기 닫기",
-    truncatedNotice: "파일이 커서 일부만 표시됩니다",
     emptyFolder: "비어 있는 폴더입니다.",
   },
   en: {
@@ -64,7 +61,6 @@ const DICT = {
     noProjectsHint: "No projects yet. Add a folder to launch AI coding CLIs right away.",
     startNewTask: "+ Start New Task",
     detectedTools: "Detected CLIs",
-    openKitroom: "Manage in Kitroom",
     waitingAgents: "Agents waiting for input",
     quickChat: "Quick Chat",
     quickChatDesc: "Ask without a project",
@@ -92,8 +88,6 @@ const DICT = {
     noMatches: "No matches found.",
     selectProjectForExplorer: "Select a project to browse files and search text across the workspace.",
     sendToAgent: "Send to agent",
-    closePreview: "Close",
-    truncatedNotice: "Showing partial file preview",
     emptyFolder: "Empty folder.",
   },
 } as const;

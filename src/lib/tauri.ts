@@ -105,11 +105,22 @@ export async function getGitStatus(projectDir: string): Promise<GitStatusSummary
   return invoke<GitStatusSummary>("git_status", { projectDir });
 }
 
-export async function getGitFileDiff(projectDir: string, filePath: string): Promise<string> {
-  if (!isTauriRuntime()) {
-    return "";
-  }
-  return invoke<string>("git_file_diff", { projectDir, filePath });
+export interface GitFileBase {
+  is_repo: boolean;
+  /** null when the last commit does not have the file. */
+  content: string | null;
+  unsupported: boolean;
+}
+
+/** The file as of the last commit. */
+export async function getGitFileBase(projectDir: string, filePath: string): Promise<GitFileBase> {
+  if (!isTauriRuntime()) return { is_repo: false, content: null, unsupported: false };
+  return invoke<GitFileBase>("git_file_base", { projectDir, filePath });
+}
+
+/** Put one file back to the last commit. Returns the checkpoint that backs up the state before it. */
+export async function revertGitFile(projectDir: string, filePath: string): Promise<GitCheckpoint> {
+  return invoke<GitCheckpoint>("git_revert_file", { projectDir, filePath });
 }
 
 export async function initGitRepo(projectDir: string): Promise<void> {
@@ -373,12 +384,6 @@ export async function openProjectWindow(projectId: string, projectName: string):
   return invoke("open_project_window", { projectId, projectName });
 }
 
-export async function openInKitroom(projectDir?: string): Promise<"opened" | "not_installed"> {
-  if (!isTauriRuntime()) return "not_installed";
-  const res = await invoke<string>("open_in_kitroom", { projectDir: projectDir ?? null });
-  return res === "opened" ? "opened" : "not_installed";
-}
-
 export interface GhPrInfo {
   number: number;
   title: string;
@@ -424,7 +429,6 @@ export interface FilePreview {
   rel_path: string;
   content: string;
   truncated: boolean;
-  total_lines: number;
 }
 
 export interface SearchMatch {
@@ -446,7 +450,7 @@ export async function readProjectFile(
   relPath: string
 ): Promise<FilePreview> {
   if (!isTauriRuntime()) {
-    return { rel_path: relPath, content: "", truncated: false, total_lines: 0 };
+    return { rel_path: relPath, content: "", truncated: false };
   }
   return invoke<FilePreview>("read_project_file", { projectDir, relPath });
 }
@@ -459,10 +463,20 @@ export async function searchProjectFiles(projectDir: string, query: string): Pro
 export async function writeProjectFile(
   projectDir: string,
   relPath: string,
-  content: string
+  content: string,
+  expected: string
 ): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke("write_project_file", { projectDir, relPath, content });
+  await invoke("write_project_file", { projectDir, relPath, content, expected });
+}
+
+/** Rejection of writeProjectFile when the file no longer matches `expected`. */
+export const FILE_CHANGED_ON_DISK = "FILE_CHANGED_ON_DISK";
+
+/** Changes whenever the file is written; null when it does not exist. */
+export async function getProjectFileStamp(projectDir: string, relPath: string): Promise<string | null> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string | null>("project_file_stamp", { projectDir, relPath });
 }
 
 export async function searchProjectText(

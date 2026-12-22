@@ -21,7 +21,8 @@ fn checkpoint_id(ref_name: &str) -> Option<&str> {
 fn is_app_branch(branch: &str) -> bool {
     branch.starts_with(WORKTREE_BRANCH_PREFIX) || branch.starts_with(LEGACY_WORKTREE_BRANCH_PREFIX)
 }
-const MAX_DIFF_BYTES: usize = 120_000;
+const MAX_BASE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_EXPANDED_FILES: usize = 200;
 const MAX_UNTRACKED_COUNT_BYTES: u64 = 256_000;
 const MAX_STATUS_FILES: usize = 300;
 
@@ -63,27 +64,69 @@ fn is_git_repo(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Split `-z` output. Unlike the default format it never quotes non-ASCII file names.
+fn nul_fields(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split(|&b| b == 0)
+        .filter(|f| !f.is_empty())
+        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .collect()
+}
+
 fn parse_numstat(dir: &Path) -> HashMap<String, (usize, usize)> {
-    let mut map = HashMap::new();
-    let output = run_git(dir, &["diff", "--numstat", "HEAD"])
+    let base = ["diff", "--numstat", "-z", "--no-renames", "--relative"];
+    let output = run_git(dir, &[&base[..], &["HEAD"]].concat())
         .ok()
         .filter(|o| o.status.success())
-        .or_else(|| run_git(dir, &["diff", "--numstat"]).ok());
+        .or_else(|| run_git(dir, &base).ok().filter(|o| o.status.success()));
 
+    let mut map = HashMap::new();
     if let Some(out) = output {
-        if out.status.success() {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                let parts: Vec<&str> = line.split('\t').collect();
-                if parts.len() >= 3 {
-                    let add = parts[0].parse::<usize>().unwrap_or(0);
-                    let del = parts[1].parse::<usize>().unwrap_or(0);
-                    let path = parts[2].trim().to_string();
-                    map.insert(path, (add, del));
-                }
+        for line in nul_fields(&out.stdout) {
+            let mut parts = line.splitn(3, '\t');
+            if let (Some(add), Some(del), Some(path)) = (parts.next(), parts.next(), parts.next()) {
+                map.insert(
+                    path.to_string(),
+                    (add.parse().unwrap_or(0), del.parse().unwrap_or(0)),
+                );
             }
         }
     }
     map
+}
+
+fn count_files_up_to(dir: &Path, limit: usize) -> usize {
+    let mut count = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        for entry in fs::read_dir(next).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => stack.push(entry.path()),
+                _ => count += 1,
+            }
+            if count > limit {
+                return count;
+            }
+        }
+    }
+    count
+}
+
+/// Git reports a new folder as one `dir/` entry. List its files so each can be compared and
+/// reverted, unless the folder is large enough to stall the panel.
+fn expand_untracked(dir: &Path, path: String) -> Vec<String> {
+    if !path.ends_with('/') || count_files_up_to(&dir.join(&path), MAX_EXPANDED_FILES) > MAX_EXPANDED_FILES {
+        return vec![path];
+    }
+    let listed = run_git(
+        dir,
+        &["--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--", &path],
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| nul_fields(&o.stdout))
+    .unwrap_or_default();
+    if listed.is_empty() { vec![path] } else { listed }
 }
 
 fn git_status_sync(project_dir: String) -> Result<GitStatusSummary, String> {
@@ -108,49 +151,51 @@ fn git_status_sync(project_dir: String) -> Result<GitStatusSummary, String> {
         .filter(|s| !s.is_empty());
 
     let numstat = parse_numstat(dir);
+    // Status paths are relative to the repository root; the project may be a folder inside it.
+    let prefix = run_git(dir, &["rev-parse", "--show-prefix"])
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches(['\r', '\n']).to_string())
+        .unwrap_or_default();
     // Use default `-unormal` (not `-uall`) so large untracked directories do not stall git.
-    let status_out = run_git(dir, &["status", "--porcelain"])?;
+    let status_out = run_git(dir, &["status", "--porcelain", "-z", "--no-renames", "--", "."])?;
 
     let mut files = Vec::new();
     if status_out.status.success() {
-        let stdout = String::from_utf8_lossy(&status_out.stdout);
-        for line in stdout.lines().take(MAX_STATUS_FILES) {
-            if line.len() < 4 {
+        for entry in nul_fields(&status_out.stdout) {
+            let (Some(code), Some(full_path)) = (entry.get(..2), entry.get(3..)) else {
                 continue;
-            }
-            let raw_code = line[..2].trim();
-            let raw_path = line[3..].trim();
-            let path = raw_path
-                .split(" -> ")
-                .last()
-                .unwrap_or(raw_path)
-                .trim_matches('"')
-                .to_string();
+            };
+            let raw_code = code.trim();
+            let path = full_path.strip_prefix(&prefix).unwrap_or(full_path).to_string();
+            let paths = if raw_code == "??" { expand_untracked(dir, path) } else { vec![path] };
 
             let status = match raw_code {
                 "??" => "A".to_string(),
-                "" => "M".to_string(),
                 other => other.chars().next().unwrap_or('M').to_string(),
             };
 
-            let (mut additions, deletions) = numstat.get(&path).copied().unwrap_or((0, 0));
-            if raw_code == "??" && additions == 0 {
-                let full = dir.join(&path);
-                if let Ok(meta) = fs::metadata(&full) {
-                    if meta.is_file() && meta.len() <= MAX_UNTRACKED_COUNT_BYTES {
-                        if let Ok(content) = fs::read_to_string(&full) {
-                            additions = content.lines().count();
+            for path in paths {
+                let (mut additions, deletions) = numstat.get(&path).copied().unwrap_or((0, 0));
+                if raw_code == "??" && additions == 0 {
+                    let full = dir.join(&path);
+                    if let Ok(meta) = fs::metadata(&full) {
+                        if meta.is_file() && meta.len() <= MAX_UNTRACKED_COUNT_BYTES {
+                            if let Ok(content) = fs::read_to_string(&full) {
+                                additions = content.lines().count();
+                            }
                         }
                     }
                 }
+                files.push(ChangedFile {
+                    path,
+                    status: status.clone(),
+                    additions,
+                    deletions,
+                });
             }
-
-            files.push(ChangedFile {
-                path,
-                status,
-                additions,
-                deletions,
-            });
+            if files.len() >= MAX_STATUS_FILES {
+                files.truncate(MAX_STATUS_FILES);
+                break;
+            }
         }
     }
 
@@ -161,59 +206,94 @@ fn git_status_sync(project_dir: String) -> Result<GitStatusSummary, String> {
     })
 }
 
-fn git_file_diff_sync(project_dir: String, file_path: String) -> Result<String, String> {
+fn check_rel_path(file_path: &str) -> Result<(), String> {
+    let ok = !file_path.is_empty()
+        && Path::new(file_path)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if ok { Ok(()) } else { Err("Invalid file path".to_string()) }
+}
+
+/// The file as of the last commit, for the "before" side of a comparison.
+#[derive(Debug, Clone, Serialize)]
+pub struct GitFileBase {
+    pub is_repo: bool,
+    /// None when the last commit does not have the file.
+    pub content: Option<String>,
+    /// Binary or too large to compare as text.
+    pub unsupported: bool,
+}
+
+fn exists_in_head(dir: &Path, file_path: &str) -> bool {
+    run_git(dir, &["cat-file", "-e", &format!("HEAD:./{file_path}")])
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn git_file_base_sync(project_dir: String, file_path: String) -> Result<GitFileBase, String> {
     let dir = Path::new(&project_dir);
-    if !dir.is_dir() {
-        return Err(format!("Project directory does not exist: {project_dir}"));
+    check_rel_path(&file_path)?;
+    let mut base = GitFileBase {
+        is_repo: is_git_repo(dir),
+        content: None,
+        unsupported: false,
+    };
+    if !base.is_repo || !exists_in_head(dir, &file_path) {
+        return Ok(base);
     }
-    if file_path.contains("..") || Path::new(&file_path).is_absolute() {
-        return Err("Invalid file path".to_string());
+    let out = run_git(dir, &["cat-file", "blob", &format!("HEAD:./{file_path}")])?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
-
-    let diff_out = run_git(dir, &["diff", "HEAD", "--", &file_path])
-        .ok()
-        .filter(|o| o.status.success() && !o.stdout.is_empty())
-        .or_else(|| {
-            run_git(dir, &["diff", "--", &file_path])
-                .ok()
-                .filter(|o| o.status.success() && !o.stdout.is_empty())
-        });
-
-    if let Some(out) = diff_out {
-        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-        if text.len() > MAX_DIFF_BYTES {
-            let boundary = text.floor_char_boundary(MAX_DIFF_BYTES);
-            text.truncate(boundary);
-            text.push_str("\n… (diff truncated)");
-        }
-        return Ok(text);
+    if out.stdout.len() > MAX_BASE_BYTES || out.stdout.iter().take(4096).any(|&b| b == 0) {
+        base.unsupported = true;
+    } else {
+        base.content = Some(String::from_utf8_lossy(&out.stdout).into_owned());
     }
+    Ok(base)
+}
 
+/// Put one file back to the last commit; a file the commit does not have is removed.
+/// The whole working tree is saved as a checkpoint first, so this can be undone.
+fn git_revert_file_sync(project_dir: String, file_path: String) -> Result<GitCheckpoint, String> {
+    let dir = Path::new(&project_dir);
+    check_rel_path(&file_path)?;
+    if !is_git_repo(dir) {
+        return Err("Git 저장소가 아닙니다.".to_string());
+    }
     let full = dir.join(&file_path);
-    if full.is_file() {
-        let bytes = fs::read(&full).map_err(|e| format!("Failed to read file: {e}"))?;
-        if bytes.iter().take(4096).any(|&b| b == 0) {
-            return Ok("(바이너리 파일은 미리보기를 지원하지 않습니다.)".to_string());
+    let in_head = exists_in_head(dir, &file_path);
+    let on_disk = fs::symlink_metadata(&full).ok();
+    if !in_head {
+        match &on_disk {
+            Some(meta) if meta.is_dir() => {
+                return Err("폴더는 한 번에 되돌릴 수 없습니다.".to_string())
+            }
+            None => return Err("되돌릴 파일을 찾을 수 없습니다.".to_string()),
+            _ => {}
         }
-        let slice = if bytes.len() > MAX_DIFF_BYTES {
-            &bytes[..MAX_DIFF_BYTES]
-        } else {
-            &bytes
-        };
-        let content = String::from_utf8_lossy(slice);
-        let mut rendered = format!("--- /dev/null\n+++ b/{file_path}\n");
-        for line in content.lines() {
-            rendered.push('+');
-            rendered.push_str(line);
-            rendered.push('\n');
+        // The backup skips ignored files, so deleting one could not be undone.
+        let ignored = run_git(dir, &["check-ignore", "-q", "--", &file_path])?;
+        if ignored.status.success() {
+            return Err("Git이 무시하는 파일은 백업할 수 없어 되돌리지 않았습니다.".to_string());
         }
-        if bytes.len() > MAX_DIFF_BYTES {
-            rendered.push_str("… (file preview truncated)\n");
-        }
-        return Ok(rendered);
     }
 
-    Ok("(표시할 변경 내용이 없습니다.)".to_string())
+    let backup = create_checkpoint_internal(dir, &format!("되돌리기 전 자동 백업: {file_path}"))?;
+
+    if in_head {
+        let out = run_git(dir, &["--literal-pathspecs", "checkout", "HEAD", "--", &file_path])?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+    } else {
+        let _ = run_git(
+            dir,
+            &["--literal-pathspecs", "rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", &file_path],
+        );
+        fs::remove_file(&full).map_err(|e| format!("파일 삭제 실패: {e}"))?;
+    }
+    Ok(backup)
 }
 
 fn git_init_repo_sync(project_dir: String) -> Result<(), String> {
@@ -407,8 +487,18 @@ pub async fn git_status(project_dir: String) -> Result<GitStatusSummary, String>
 }
 
 #[tauri::command]
-pub async fn git_file_diff(project_dir: String, file_path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || git_file_diff_sync(project_dir, file_path))
+pub async fn git_file_base(project_dir: String, file_path: String) -> Result<GitFileBase, String> {
+    tauri::async_runtime::spawn_blocking(move || git_file_base_sync(project_dir, file_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_revert_file(
+    project_dir: String,
+    file_path: String,
+) -> Result<GitCheckpoint, String> {
+    tauri::async_runtime::spawn_blocking(move || git_revert_file_sync(project_dir, file_path))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
 }
@@ -789,9 +879,6 @@ mod tests {
         assert!(status.is_repo);
         assert_eq!(status.files.len(), 2);
 
-        let diff = git_file_diff_sync(dir_str.clone(), "app.txt".into()).expect("diff");
-        assert!(diff.contains("+v2 broken"));
-
         let backup =
             git_restore_checkpoint_sync(dir_str.clone(), cp1.ref_name.clone()).expect("restore");
         assert_eq!(backup.label, "복구 전 자동 백업");
@@ -803,6 +890,71 @@ mod tests {
         assert!(list.len() >= 2);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reverts_single_files_and_keeps_a_backup() {
+        let repo = std::env::temp_dir().join(format!("reynr-revert-test-{}", uuid::Uuid::new_v4()));
+        // The project is a folder inside the repository, with a non-ASCII file name.
+        let dir = repo.join("앱");
+        fs::create_dir_all(dir.join("새 폴더")).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        git_init_repo_sync(repo.to_string_lossy().into_owned()).expect("git init");
+        run_git(&repo, &["config", "core.autocrlf", "false"]).unwrap();
+        fs::write(dir.join("결제 화면.txt"), "v1\n").unwrap();
+        fs::write(dir.join("other.txt"), "v1\n").unwrap();
+        fs::write(repo.join("outside.txt"), "v1\n").unwrap();
+        run_git(&repo, &["add", "-A"]).unwrap();
+        let commit = run_git(
+            &repo,
+            &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "first"],
+        )
+        .unwrap();
+        assert!(commit.status.success());
+
+        fs::write(dir.join("결제 화면.txt"), "v2\nmore\n").unwrap();
+        fs::write(dir.join("other.txt"), "v2\n").unwrap();
+        fs::write(repo.join("outside.txt"), "v2\n").unwrap();
+        fs::write(dir.join("새 폴더/a.txt"), "new\n").unwrap();
+
+        let paths = |s: &GitStatusSummary| {
+            let mut p: Vec<_> = s.files.iter().map(|f| f.path.clone()).collect();
+            p.sort();
+            p
+        };
+        let status = git_status_sync(dir_str.clone()).unwrap();
+        assert_eq!(paths(&status), ["other.txt", "결제 화면.txt", "새 폴더/a.txt"]);
+        let changed = status.files.iter().find(|f| f.path == "결제 화면.txt").unwrap();
+        assert_eq!((changed.additions, changed.deletions), (2, 1));
+
+        let base = git_file_base_sync(dir_str.clone(), "결제 화면.txt".into()).unwrap();
+        assert_eq!(base.content.as_deref(), Some("v1\n"));
+        let new = git_file_base_sync(dir_str.clone(), "새 폴더/a.txt".into()).unwrap();
+        assert!(new.is_repo && new.content.is_none());
+
+        let backup = git_revert_file_sync(dir_str.clone(), "결제 화면.txt".into()).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("결제 화면.txt")).unwrap(), "v1\n");
+        assert_eq!(fs::read_to_string(dir.join("other.txt")).unwrap(), "v2\n");
+        let saved = run_git(&dir, &["show", &format!("{}:./결제 화면.txt", backup.ref_name)]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&saved.stdout), "v2\nmore\n");
+
+        // A new file is removed, even after it was staged; a deleted one comes back.
+        run_git(&dir, &["add", "-A"]).unwrap();
+        git_revert_file_sync(dir_str.clone(), "새 폴더/a.txt".into()).unwrap();
+        assert!(!dir.join("새 폴더/a.txt").exists());
+        fs::remove_file(dir.join("other.txt")).unwrap();
+        git_revert_file_sync(dir_str.clone(), "other.txt".into()).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("other.txt")).unwrap(), "v1\n");
+        assert!(git_status_sync(dir_str.clone()).unwrap().files.is_empty());
+
+        // Nothing outside the project, and nothing the backup would miss.
+        assert!(git_revert_file_sync(dir_str.clone(), "../outside.txt".into()).is_err());
+        fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+        fs::write(dir.join(".env"), "A=1\n").unwrap();
+        assert!(git_revert_file_sync(dir_str, ".env".into()).is_err());
+        assert!(dir.join(".env").exists());
+
+        let _ = fs::remove_dir_all(&repo);
     }
 
     #[test]

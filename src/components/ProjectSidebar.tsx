@@ -33,7 +33,6 @@ export interface ProjectSidebarProps {
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
   onOpenProjectWindow: (projectId: string, projectName: string) => void;
-  onOpenKitroom: () => void;
 }
 
 export function ProjectSidebar({
@@ -58,7 +57,6 @@ export function ProjectSidebar({
   onOpenNewSession,
   onLaunchQuickChat,
   onOpenProjectWindow,
-  onOpenKitroom,
 }: ProjectSidebarProps) {
   const isKo = lang === "ko";
   const blockedSessions = waitingSessions(sessions);
@@ -497,7 +495,7 @@ export function ProjectSidebar({
         )}
       </div>
 
-      {/* Footer: Detected CLIs + Kitroom Integration */}
+      {/* Footer: Detected CLIs */}
       <div className="p-3 border-t border-hairline space-y-2 shrink-0">
         <div className="space-y-1.5">
           <div className="text-xs text-zinc-500">{t(lang, "detectedTools")}</div>
@@ -517,19 +515,6 @@ export function ProjectSidebar({
             ))}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onOpenKitroom}
-          className="w-full -mx-1 py-1.5 px-1 rounded-md hover:bg-zinc-800/60 text-xs text-zinc-400 hover:text-zinc-100 flex items-center justify-between transition"
-          title={
-            isKo
-              ? "자매 앱 Kitroom에서 에이전트·스킬·MCP·권한 설정 열기"
-              : "Open Kitroom to manage agents, skills, MCP, and permissions"
-          }
-        >
-          <span>{t(lang, "openKitroom")}</span>
-          <LineIcon name="external" className="w-3.5 h-3.5 text-zinc-500" />
-        </button>
       </div>
     </aside>
   );

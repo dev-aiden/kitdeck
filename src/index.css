@@ -199,3 +199,30 @@ button:disabled {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Side-by-side comparison: one scroller for both sides, with the per-block revert arrows between. */
+.reynr-editor .cm-mergeView {
+  height: 100%;
+  overflow: auto;
+}
+
+.reynr-editor .cm-mergeViewEditors {
+  min-height: 100%;
+}
+
+.reynr-editor .cm-merge-revert {
+  width: 24px;
+  background: var(--color-zinc-900);
+  border-inline: 1px solid var(--color-hairline);
+}
+
+.reynr-editor .cm-merge-revert button {
+  color: var(--color-blue-300);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.reynr-editor .cm-merge-revert button:hover {
+  background: var(--color-blue-600);
+  color: white;
+}

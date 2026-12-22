@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 
@@ -41,73 +40,6 @@ async fn open_project_window(
         .map_err(|e| format!("Failed to open project window: {e}"))?;
 
     Ok(())
-}
-
-/// Launch the sister app Kitroom (optionally focused on `project_dir` via `--project`).
-/// Returns `"opened"` if launched, or `"not_installed"` if Kitroom was not found on this machine.
-#[tauri::command]
-async fn open_in_kitroom(project_dir: Option<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        #[cfg(target_os = "macos")]
-        {
-            let mut candidates = vec![PathBuf::from("/Applications/Kitroom.app")];
-            if let Ok(home) = std::env::var("HOME") {
-                candidates.push(PathBuf::from(home).join("Applications/Kitroom.app"));
-            }
-            let Some(app_path) = candidates.into_iter().find(|p| p.exists()) else {
-                return Ok("not_installed".to_string());
-            };
-            let mut cmd = Command::new("open");
-            cmd.arg("-a").arg(app_path);
-            if let Some(dir) = project_dir.as_deref().filter(|s| !s.is_empty()) {
-                cmd.args(["--args", "--project", dir]);
-            }
-            cmd.spawn()
-                .map_err(|e| format!("Failed to launch Kitroom: {e}"))?;
-            Ok("opened".to_string())
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            let mut candidates = Vec::new();
-            if let Ok(local) = std::env::var("LOCALAPPDATA") {
-                candidates.push(PathBuf::from(local).join("Programs\\Kitroom\\Kitroom.exe"));
-            }
-            if let Ok(pf) = std::env::var("ProgramFiles") {
-                candidates.push(PathBuf::from(pf).join("Kitroom\\Kitroom.exe"));
-            }
-            let exe = candidates
-                .into_iter()
-                .find(|p| p.is_file())
-                .or_else(|| which::which("kitroom").ok());
-            let Some(exe_path) = exe else {
-                return Ok("not_installed".to_string());
-            };
-            let mut cmd = Command::new(exe_path);
-            if let Some(dir) = project_dir.as_deref().filter(|s| !s.is_empty()) {
-                cmd.args(["--project", dir]);
-            }
-            cmd.spawn()
-                .map_err(|e| format!("Failed to launch Kitroom: {e}"))?;
-            Ok("opened".to_string())
-        }
-
-        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-        {
-            let Ok(exe_path) = which::which("kitroom") else {
-                return Ok("not_installed".to_string());
-            };
-            let mut cmd = Command::new(exe_path);
-            if let Some(dir) = project_dir.as_deref().filter(|s| !s.is_empty()) {
-                cmd.args(["--project", dir]);
-            }
-            cmd.spawn()
-                .map_err(|e| format!("Failed to launch Kitroom: {e}"))?;
-            Ok("opened".to_string())
-        }
-    })
-    .await
-    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 /// 미리보기 전에 로컬 개발 서버 포트가 열려 있는지 확인한다 (localhost 전용, 0.8초 제한).
@@ -245,11 +177,11 @@ pub fn run() {
         .manage(daemon_client::DaemonClient::default())
         .invoke_handler(tauri::generate_handler![
             open_project_window,
-            open_in_kitroom,
             probe_local_port,
             cli::detect_clis,
             git::git_status,
-            git::git_file_diff,
+            git::git_file_base,
+            git::git_revert_file,
             git::git_init_repo,
             git::git_create_checkpoint,
             git::git_list_checkpoints,
@@ -263,6 +195,7 @@ pub fn run() {
             gh::gh_fetch_pr_comments,
             files::list_project_files,
             files::read_project_file,
+            files::project_file_stamp,
             files::search_project_text,
             files::search_project_files,
             files::write_project_file,
