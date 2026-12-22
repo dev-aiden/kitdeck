@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { CheckRow } from "./CheckRow";
 import { LineIcon } from "./Icons";
+import type { CheckConfig, CheckState } from "../lib/checks";
 import type { Project } from "../lib/projects";
 import {
   formatCrossReviewPrompt,
@@ -12,18 +14,30 @@ import {
   getGhPrStatus,
   initGitRepo,
   openExternalUrl,
+  pushGit,
   revertGitFile,
+  type ChangedFile,
   type GhPrStatus,
 } from "../lib/tauri";
 
 import type { UiLanguage } from "../lib/settings";
 import type { GitStatusApi } from "../lib/useGitStatus";
+import type { ReviewedFilesApi } from "../lib/useReviewedFiles";
 import { useReviewNotes } from "../lib/useReviewNotes";
 
 export interface GitSafetyPanelProps {
   lang?: UiLanguage;
   project: Project | null;
   git: GitStatusApi;
+  reviewed: ReviewedFilesApi;
+  /** Files changed by the finished work on screen, shown apart from older changes. */
+  taskFiles: string[] | null;
+  /** Another task is waiting to be looked at. */
+  onNextTask: (() => void) | null;
+  checkConfig: CheckConfig | null;
+  checkResult: CheckState | null;
+  onCheckConfig: (config: CheckConfig | null) => void;
+  onRunCheck: (command: string) => void;
   hasActiveSession?: boolean;
   crossReviewTargetLabel?: string | null;
   onSendFeedback?: (prompt: string) => void;
@@ -38,6 +52,13 @@ export function GitSafetyPanel({
   lang = "ko",
   project,
   git,
+  reviewed,
+  taskFiles,
+  onNextTask,
+  checkConfig,
+  checkResult,
+  onCheckConfig,
+  onRunCheck,
   hasActiveSession = false,
   crossReviewTargetLabel = null,
   onSendFeedback,
@@ -128,6 +149,48 @@ export function GitSafetyPanel({
     }
   };
 
+  const isFolder = (f: ChangedFile) => f.path.endsWith("/");
+  const reviewable = files.filter((f) => !isFolder(f));
+  const checkedFiles = reviewable.filter((f) => reviewed.marks[f.path]);
+  const allChecked = reviewable.length > 0 && checkedFiles.length === reviewable.length;
+  const setReviewed = (paths: string[], on: boolean) => {
+    void reviewed.setReviewed(paths, on).catch((err) => setErrorMsg(String(err)));
+  };
+
+  const commit = (push: boolean) => {
+    const msg = commitMsg.trim();
+    if (!projectPath || !msg || commitBusy) return;
+    setCommitBusy(true);
+    setErrorMsg(null);
+    const chosen =
+      checkedFiles.length > 0
+        ? Object.fromEntries(checkedFiles.map((f) => [f.path, reviewed.marks[f.path]]))
+        : undefined;
+    void commitAndPushGit(projectPath, msg, push, chosen)
+      .then((res) => {
+        setCommitMsg("");
+        onNoticeRef.current?.(
+          push ? (isKo ? "커밋하고 푸시했습니다" : "Committed & pushed") : isKo ? "커밋했습니다" : "Committed",
+          res
+        );
+      })
+      .catch((err) => setErrorMsg(String(err)))
+      .finally(() => {
+        setCommitBusy(false);
+        void refresh();
+      });
+  };
+
+  const mine = taskFiles ? files.filter((f) => taskFiles.some((p) => p === f.path || (isFolder(f) && p.startsWith(f.path)))) : [];
+  const others = files.filter((f) => !mine.includes(f));
+  const groups =
+    mine.length > 0 && others.length > 0
+      ? [
+          { title: isKo ? "이번 작업" : "This task", files: mine },
+          { title: isKo ? "그 밖의 변경" : "Other changes", files: others },
+        ]
+      : [{ title: null, files }];
+
   if (!project) {
     return (
       <div className="flex-1 p-4 flex items-center justify-center text-center">
@@ -170,20 +233,40 @@ export function GitSafetyPanel({
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
           {/* Changed files list */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
+          {reviewable.length > 0 && (
+            <div className="shrink-0 h-9 pl-3.5 pr-2 flex items-center gap-2 text-xs text-zinc-400">
+              <ReviewBox
+                checked={allChecked}
+                label={isKo ? "모두 확인함" : "Mark all reviewed"}
+                onChange={() => setReviewed(reviewable.map((f) => f.path), !allChecked)}
+              />
+              <span className="flex-1" role="status">
+                {isKo
+                  ? `파일 ${reviewable.length}개 중 ${checkedFiles.length}개 확인함`
+                  : `${checkedFiles.length} of ${reviewable.length} files reviewed`}
+              </span>
+              {allChecked && onNextTask && <NextTaskButton isKo={isKo} onClick={onNextTask} />}
+            </div>
+          )}
+          <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2">
             {files.length === 0 ? (
-              <div className="py-4 text-center text-xs text-zinc-500">
-                {isKo ? "변경된 파일이 없습니다." : "No changed files."}
+              <div className="py-6 text-center text-xs text-zinc-500 space-y-3">
+                <p>{isKo ? "변경된 파일이 없습니다." : "No changed files."}</p>
+                {onNextTask && <NextTaskButton isKo={isKo} onClick={onNextTask} />}
               </div>
             ) : (
-              files.map((f) => {
+              groups.map((group) => (
+              <section key={group.title ?? "all"} className="space-y-0.5">
+              {group.title && <h3 className="px-1.5 pt-2 pb-1 text-[11px] text-zinc-500">{group.title}</h3>}
+              {group.files.map((f) => {
                 const statusColor =
                   f.status === "A"
                     ? "text-emerald-400"
                     : f.status === "D"
                       ? "text-rose-400"
                       : "text-amber-400";
-                const isFolder = f.path.endsWith("/");
+                const folder = isFolder(f);
+                const checked = Boolean(reviewed.marks[f.path]);
                 const slash = f.path.lastIndexOf("/", f.path.length - 2) + 1;
                 return (
                   <div key={f.path}>
@@ -192,13 +275,22 @@ export function GitSafetyPanel({
                         f.path === activePath ? "bg-zinc-800" : "hover:bg-zinc-800/50"
                       }`}
                     >
+                      <span className="w-7 shrink-0 flex justify-center">
+                        {!folder && (
+                          <ReviewBox
+                            checked={checked}
+                            label={isKo ? `${f.path} 확인함` : `Reviewed ${f.path}`}
+                            onChange={() => setReviewed([f.path], !checked)}
+                          />
+                        )}
+                      </span>
                       <button
                         type="button"
-                        disabled={isFolder}
+                        disabled={folder}
                         onClick={() => onOpenDiff(f.path)}
-                        className="flex-1 min-w-0 flex items-center gap-2 pl-2 py-1.5 text-left"
+                        className="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left"
                         title={
-                          isFolder
+                          folder
                             ? isKo
                               ? `${f.path} (파일이 많은 새 폴더)`
                               : `${f.path} (new folder with many files)`
@@ -209,7 +301,7 @@ export function GitSafetyPanel({
                       >
                         <span className={`font-mono font-bold shrink-0 ${statusColor}`}>{f.status}</span>
                         <span className="min-w-0 truncate">
-                          <span className="text-zinc-200">{f.path.slice(slash)}</span>
+                          <span className={checked ? "text-zinc-400" : "text-zinc-200"}>{f.path.slice(slash)}</span>
                           <span className="ml-1.5 text-[11px] text-zinc-500">{f.path.slice(0, slash)}</span>
                         </span>
                         <span className="ml-auto pr-1 font-mono text-[11px] shrink-0 flex items-center gap-1">
@@ -217,7 +309,7 @@ export function GitSafetyPanel({
                           {f.deletions > 0 && <span className="text-rose-400">-{f.deletions}</span>}
                         </span>
                       </button>
-                      {!isFolder && (
+                      {!folder && (
                         <button
                           type="button"
                           disabled={busy}
@@ -264,7 +356,9 @@ export function GitSafetyPanel({
                     )}
                   </div>
                 );
-              })
+              })}
+              </section>
+              ))
             )}
           </div>
 
@@ -319,69 +413,53 @@ export function GitSafetyPanel({
 
           {/* Footer Quick Actions: Commit & Push + GitHub PR + Cross-review + Checkpoint */}
           <div className="p-2.5 border-t border-hairline space-y-1.5">
+            {projectPath && (files.length > 0 || checkConfig) && (
+              <CheckRow
+                lang={lang}
+                root={projectPath}
+                config={checkConfig}
+                result={checkResult}
+                onConfig={onCheckConfig}
+                onRun={onRunCheck}
+                onSend={hasActiveSession && onSendFeedback ? onSendFeedback : null}
+              />
+            )}
             {files.length > 0 && projectPath && (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const msg = commitMsg.trim();
-                  if (!msg || commitBusy) return;
-                  setCommitBusy(true);
-                  setErrorMsg(null);
-                  void commitAndPushGit(projectPath, msg, false)
-                    .then((res) => {
-                      setCommitMsg("");
-                      onNoticeRef.current?.(isKo ? "Git 커밋 완료" : "Git Commit Done", res);
-                      return refresh();
-                    })
-                    .catch((err) => setErrorMsg(String(err)))
-                    .finally(() => setCommitBusy(false));
+                  commit(false);
                 }}
-                className="space-y-1.5 pb-1.5 border-b border-hairline"
+                className="space-y-1.5"
               >
                 <input
                   type="text"
                   value={commitMsg}
                   onChange={(e) => setCommitMsg(e.target.value)}
-                  placeholder={isKo ? "커밋 메시지 입력…" : "Commit message…"}
-                  className="w-full px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                  placeholder={isKo ? "커밋 메시지" : "Commit message"}
+                  aria-label={isKo ? "커밋 메시지" : "Commit message"}
+                  className="reynr-input w-full"
                 />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="submit"
-                    disabled={commitBusy || !commitMsg.trim()}
-                    className="py-1 px-2 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-xs font-medium text-zinc-200 transition"
-                  >
+                <div className="flex items-center gap-1.5">
+                  <span className="flex-1 text-xs text-zinc-400">
+                    {checkedFiles.length > 0
+                      ? isKo
+                        ? `확인한 ${checkedFiles.length}개만`
+                        : `${checkedFiles.length} reviewed only`
+                      : isKo
+                        ? `변경 ${files.length}개 모두`
+                        : `All ${files.length} changes`}
+                  </span>
+                  <button type="submit" disabled={commitBusy || !commitMsg.trim()} className="reynr-btn-soft">
                     {commitBusy ? (isKo ? "처리 중…" : "Working…") : isKo ? "커밋" : "Commit"}
                   </button>
                   <button
                     type="button"
                     disabled={commitBusy || !commitMsg.trim()}
-                    onClick={() => {
-                      const msg = commitMsg.trim();
-                      if (!msg || commitBusy) return;
-                      setCommitBusy(true);
-                      setErrorMsg(null);
-                      void commitAndPushGit(projectPath, msg, true)
-                        .then((res) => {
-                          setCommitMsg("");
-                          onNoticeRef.current?.(
-                            isKo ? "Git 커밋·푸시 완료" : "Committed & Pushed",
-                            res
-                          );
-                          return refresh();
-                        })
-                        .catch((err) => setErrorMsg(String(err)))
-                        .finally(() => setCommitBusy(false));
-                    }}
-                    className="py-1 px-2 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-xs font-medium text-white transition"
+                    onClick={() => commit(true)}
+                    className="reynr-btn-primary"
                   >
-                    {commitBusy
-                      ? isKo
-                        ? "처리 중…"
-                        : "Working…"
-                      : isKo
-                        ? "커밋 & 푸시"
-                        : "Commit & Push"}
+                    {isKo ? "커밋하고 푸시" : "Commit & push"}
                   </button>
                 </div>
               </form>
@@ -435,7 +513,8 @@ export function GitSafetyPanel({
                   onClick={() => {
                     setGhBusy(true);
                     setErrorMsg(null);
-                    void createGhPr(projectPath)
+                    void pushGit(projectPath)
+                      .then(() => createGhPr(projectPath))
                       .then((url) => {
                         onNoticeRef.current?.(
                           isKo ? "GitHub PR 생성됨" : "GitHub PR Created",
@@ -454,8 +533,8 @@ export function GitSafetyPanel({
                       ? "PR 생성 중…"
                       : "Creating PR…"
                     : isKo
-                      ? `${projectBranch} 브랜치 PR 만들기 (gh)`
-                      : `Create PR for ${projectBranch} (gh)`}
+                      ? "푸시하고 PR 만들기"
+                      : "Push and create PR"}
                 </button>
               ) : null
             )}
@@ -474,5 +553,32 @@ export function GitSafetyPanel({
         </div>
       )}
     </div>
+  );
+}
+
+function ReviewBox({ checked, label, onChange }: { checked: boolean; label: string; onChange: () => void }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      title={label}
+      onClick={onChange}
+      className={`w-4 h-4 shrink-0 rounded flex items-center justify-center border transition ${
+        checked ? "bg-blue-600 border-blue-600 text-white" : "border-zinc-600 hover:border-zinc-400"
+      }`}
+    >
+      {checked && <LineIcon name="check" className="w-3 h-3" />}
+    </button>
+  );
+}
+
+function NextTaskButton({ isKo, onClick }: { isKo: boolean; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="reynr-btn-soft">
+      {isKo ? "다음 작업" : "Next task"}
+      <LineIcon name="arrowRight" />
+    </button>
   );
 }

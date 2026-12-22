@@ -1,11 +1,11 @@
-import { AGENT_CLIS } from "../lib/clis";
+import { AGENT_CLIS, type CliId } from "../lib/clis";
+import { isStatusUnknown } from "../lib/customClis";
 import { useEffect, useState } from "react";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./Icons";
 import { displaySessionTitle, t } from "../lib/i18n";
 import { folderNameFromPath, type Project } from "../lib/projects";
 import {
   QUICK_CHAT_PROJECT_ID,
-  waitingSessions,
   type TerminalSession,
 } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
@@ -30,12 +30,15 @@ export interface ProjectSidebarProps {
   onRemoveProject: (projectId: string) => void;
   onSelectProject: (projectId: string) => void;
   onSelectSession: (projectId: string, sessionId: string) => void;
-  onNextWaiting: () => void;
+  /** Sessions to look at, in order, with how many files each finished one changed. */
+  queue: { session: TerminalSession; files: number; checkFailed: boolean }[];
+  onOpenQueued: (session: TerminalSession) => void;
   onResumeInterrupted: (sessionIds: string[]) => void;
   onDismissInterrupted: () => void;
   onCloseSession: (sessionId: string) => void;
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
+  onInstallCli: (id: CliId) => void;
   onOpenProjectWindow: (projectId: string, projectName: string) => void;
 }
 
@@ -58,16 +61,17 @@ export function ProjectSidebar({
   onRemoveProject,
   onSelectProject,
   onSelectSession,
-  onNextWaiting,
+  queue,
+  onOpenQueued,
   onResumeInterrupted,
   onDismissInterrupted,
   onCloseSession,
   onOpenNewSession,
   onLaunchQuickChat,
+  onInstallCli,
   onOpenProjectWindow,
 }: ProjectSidebarProps) {
   const isKo = lang === "ko";
-  const blockedSessions = waitingSessions(sessions);
   const quickChatSessions = sessions.filter((s) => s.projectId === QUICK_CHAT_PROJECT_ID);
 
   // Multi-expand state: all projects start expanded so users can monitor multiple projects at once.
@@ -138,7 +142,7 @@ export function ProjectSidebar({
                   {changed}
                 </span>
               )}
-              <StatusMark status={s.status} lang={lang} />
+              <StatusMark status={s.status} lang={lang} unknown={isStatusUnknown(s)} />
             </span>
           </span>
           {s.statusMessage && (
@@ -163,37 +167,47 @@ export function ProjectSidebar({
       style={{ width }}
       className="reynr-side text-zinc-100 min-w-[190px] flex flex-col min-h-0"
     >
-      <div className="px-1.5 pt-1 pb-3">
-      </div>
+      <div className="h-3 shrink-0" />
       <div className="px-1.5 pb-3 space-y-4 overflow-y-auto flex-1 min-h-0">
-        {/* Global Attention Banner across all projects */}
-        {blockedSessions.length > 0 && (
-          <button
-            type="button"
-            onClick={onNextWaiting}
-            title={
-              isKo
-                ? `가장 오래 기다린 작업부터 열기 (${nextWaitingShortcut})`
-                : `Open the longest-waiting agent first (${nextWaitingShortcut})`
-            }
-            className="w-full text-left p-2.5 rounded-lg bg-amber-950/70 hover:bg-amber-950 transition flex items-start justify-between gap-2"
-          >
-            <div className="space-y-0.5 min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-                <span>
-                  {t(lang, "waitingAgents")} ({blockedSessions.length})
-                </span>
-              </div>
-              <p className="text-xs text-zinc-300 truncate">
-                {displaySessionTitle(lang, blockedSessions[0].title)}
-                {blockedSessions[0].statusMessage ? ` · ${blockedSessions[0].statusMessage}` : ""}
-              </p>
-            </div>
-            <span className="text-amber-300 shrink-0 mt-0.5">
-              <LineIcon name="arrowRight" />
-            </span>
-          </button>
+        {/* Everything that needs a look, across all projects */}
+        {queue.length > 0 && (
+          <section className={`p-1 rounded-lg ${queue[0].session.status === "blocked" ? "bg-amber-950/70" : "bg-raised/50"}`}>
+            <h2
+              title={isKo ? `차례로 열기 ${nextWaitingShortcut}` : `Open one after another: ${nextWaitingShortcut}`}
+              className={`px-1.5 py-1 text-xs font-medium ${
+                queue[0].session.status === "blocked" ? "text-amber-300" : "text-zinc-300"
+              }`}
+            >
+              {t(lang, "reviewQueue")} {queue.length}
+            </h2>
+            <ul className="max-h-44 overflow-y-auto">
+              {queue.map(({ session: s, files, checkFailed }) => (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenQueued(s)}
+                    title={s.statusMessage ?? undefined}
+                    className="w-full px-1.5 py-1.5 rounded-md flex items-center gap-2 text-left text-xs hover:bg-raised transition"
+                  >
+                    <SessionKindIcon command={s.command} title={s.title} />
+                    <span className="flex-1 min-w-0 truncate text-zinc-200">
+                      {projects.find((p) => p.id === s.projectId)?.name ?? t(lang, "quickChat")}
+                      <span className="text-zinc-400"> · {displaySessionTitle(lang, s.title)}</span>
+                    </span>
+                    {s.status === "blocked" ? (
+                      <span className="shrink-0 text-amber-300">{t(lang, "statusBlocked")}</span>
+                    ) : checkFailed ? (
+                      <span className="shrink-0 text-rose-400">{isKo ? "검사 실패" : "Check failed"}</span>
+                    ) : (
+                      <span className="shrink-0 text-zinc-400">
+                        {files > 0 ? (isKo ? `파일 ${files}개` : `${files} file${files > 1 ? "s" : ""}`) : isKo ? "답변" : "Answer"}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         {/* Sessions cut off by a reboot, resumed only when the user asks */}
@@ -254,7 +268,7 @@ export function ProjectSidebar({
             >
               {t(lang, "quickChat")}
             </button>
-            {AGENT_CLIS.map(({ id, short: label, install }) => {
+            {AGENT_CLIS.map(({ id, short: label }) => {
               const cli = clis.find((c) => c.id === id);
               const installed = Boolean(cli?.installed);
               const hint = installed
@@ -262,17 +276,17 @@ export function ProjectSidebar({
                   ? `${label}에게 바로 질문`
                   : `Ask ${label}`
                 : isKo
-                  ? `${label} 미설치. 터미널에서 설치: ${install}`
-                  : `${label} is not installed. Install it with: ${install}`;
+                  ? `${label} 설치하기`
+                  : `Install ${label}`;
               return (
                 <button
                   key={id}
                   type="button"
-                  aria-disabled={!installed}
                   aria-label={hint}
                   title={hint}
                   onClick={() => {
                     if (installed && cli) onLaunchQuickChat(label, cli.command);
+                    else onInstallCli(id);
                   }}
                   className={`reynr-icon-btn ${installed ? "" : "opacity-40"}`}
                 >

@@ -247,7 +247,7 @@ function CheckpointItem({
           ) : turn ? (
             <SessionKindIcon command={turn.command ?? undefined} title={turn.title} />
           ) : (
-            <LineIcon name="flag" className="w-3.5 h-3.5 text-blue-300" />
+            <LineIcon name="flag" className="w-3.5 h-3.5 text-zinc-400" />
           )}
           <span className="min-w-0">
             <span className="block text-xs text-zinc-200 truncate">{name}</span>
@@ -264,7 +264,7 @@ function CheckpointItem({
           onClick={onDelete}
           aria-label={isKo ? `${name} 삭제` : `Delete ${name}`}
           title={isKo ? "기록에서 삭제 (파일은 그대로)" : "Delete from history (files stay as they are)"}
-          className="reynr-icon-btn shrink-0"
+          className={`reynr-icon-btn shrink-0 focus-visible:opacity-100 group-hover:opacity-100 ${open ? "" : "opacity-0"}`}
         >
           <LineIcon name="trash" />
         </button>

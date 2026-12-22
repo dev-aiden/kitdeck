@@ -38,6 +38,12 @@ export const AGENT_CLIS: {
   },
 ];
 
+/** PowerShell may refuse npm's script but not its .cmd. */
+export function installCommand(id: CliId, windows: boolean): string {
+  const command = AGENT_CLIS.find((c) => c.id === id)!.install;
+  return windows ? command.replace(/^npm /, "npm.cmd ") : command;
+}
+
 /** The CLI's own way to continue a session from a phone or browser, or null without one. */
 export function remoteCommand(cli: string | null): { command: string; via: string } | null {
   if (cli === "claude") return { command: "/remote-control", via: "Anthropic" };

@@ -1,14 +1,19 @@
-import type { Terminal } from "@xterm/xterm";
+import type { IMarker, Terminal } from "@xterm/xterm";
 
 /** Lines from the end of the terminal, enough to recognise the conversation shown in it. */
 const LINES = 400;
 
 const terminals = new Map<string, Terminal>();
+/** Lines where something was entered, to move between them. */
+const entered = new Map<string, IMarker[]>();
+const MAX_MARKS = 500;
 
 export function registerTerminal(sessionId: string, term: Terminal): () => void {
   terminals.set(sessionId, term);
   return () => {
-    if (terminals.get(sessionId) === term) terminals.delete(sessionId);
+    if (terminals.get(sessionId) !== term) return;
+    terminals.delete(sessionId);
+    entered.delete(sessionId);
   };
 }
 
@@ -20,6 +25,40 @@ export function terminalText(sessionId: string): string {
     lines.push(buffer.getLine(y)?.translateToString(true) ?? "");
   }
   return lines.join("\n");
+}
+
+/** Whether a program has the whole screen, so nothing it showed before can be scrolled back to. */
+export function isFullScreen(sessionId: string): boolean {
+  return terminals.get(sessionId)?.buffer.active.type === "alternate";
+}
+
+/** Remember the cursor's line when the user presses Enter on it. */
+export function markEntered(sessionId: string): void {
+  const term = terminals.get(sessionId);
+  const buffer = term?.buffer.active;
+  if (!term || buffer?.type !== "normal") return;
+  const line = buffer.baseY + buffer.cursorY;
+  if (!buffer.getLine(line)?.translateToString(true).trim()) return;
+  const marks = (entered.get(sessionId) ?? []).filter((m) => !m.isDisposed && m.line !== line);
+  const mark = term.registerMarker(0);
+  if (mark) entered.set(sessionId, [...marks, mark].slice(-MAX_MARKS));
+}
+
+/** Line to scroll to from the one at the top of the screen, or null when there is none. */
+export function jumpTarget(lines: number[], top: number, direction: -1 | 1): number | null {
+  const found = lines.filter((l) => (direction < 0 ? l < top : l > top));
+  if (found.length === 0) return null;
+  return direction < 0 ? Math.max(...found) : Math.min(...found);
+}
+
+/** Scroll to the previous or next entered line. Full-screen programs keep no lines to go back to. */
+export function jumpToEntered(sessionId: string, direction: -1 | 1): void {
+  const term = terminals.get(sessionId);
+  if (!term || term.buffer.active.type !== "normal") return;
+  const lines = (entered.get(sessionId) ?? []).filter((m) => !m.isDisposed).map((m) => m.line);
+  const target = jumpTarget(lines, term.buffer.active.viewportY, direction);
+  if (target !== null) term.scrollToLine(target);
+  else if (direction > 0) term.scrollToBottom();
 }
 
 export type ReplyCli = "claude" | "codex" | "copilot";

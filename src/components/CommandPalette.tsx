@@ -63,11 +63,11 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-start justify-center pt-[14vh] px-4"
+      className="reynr-overlay fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4"
       onClick={onClose}
     >
       <div
-        className="reynr-dialog w-full max-w-lg rounded-2xl bg-zinc-900 border border-hairline text-zinc-100 shadow-2xl overflow-hidden"
+        className="reynr-dialog w-full max-w-lg"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-3.5 py-2.5 border-b border-hairline flex items-center gap-2">
@@ -103,9 +103,9 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
                 ? "프로젝트 전환, 세션 이동, 작업 실행 검색…"
                 : "Search projects, sessions, or actions…"
             }
-            className="flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            className="flex-1 bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
-          <kbd className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-950 text-[10px] font-mono text-zinc-400">
+          <kbd className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-950 text-[11px] font-mono text-zinc-300">
             ESC
           </kbd>
         </div>
@@ -123,7 +123,7 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
               return (
                 <div key={item.id}>
                   {showGroup && (
-                    <div className="px-3.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                    <div className="px-3.5 pt-2 pb-1 text-xs text-zinc-400">
                       {item.group}
                     </div>
                   )}
@@ -132,7 +132,7 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
                     data-idx={idx}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => execute(item)}
-                    className={`w-full px-3.5 py-2 text-left flex items-center justify-between gap-3 text-xs transition ${
+                    className={`w-full px-3.5 py-2 text-left flex items-center justify-between gap-3 text-[13px] transition ${
                       isSelected
                         ? "bg-blue-600/20 text-zinc-100"
                         : "text-zinc-300 hover:bg-zinc-800/60"
@@ -141,13 +141,13 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
                     <div className="min-w-0 flex-1">
                       <div className="font-medium truncate">{item.label}</div>
                       {item.detail && (
-                        <div className="text-[11px] text-zinc-500 font-mono truncate">
+                        <div className="text-xs text-zinc-400 font-mono truncate">
                           {item.detail}
                         </div>
                       )}
                     </div>
                     {item.shortcut && (
-                      <kbd className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-950 text-[10px] font-mono text-zinc-400 shrink-0">
+                      <kbd className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-950 text-[11px] font-mono text-zinc-300 shrink-0">
                         {item.shortcut}
                       </kbd>
                     )}
@@ -158,7 +158,7 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
           )}
         </div>
 
-        <div className="px-3.5 py-1.5 border-t border-hairline bg-zinc-950/60 flex items-center justify-between text-[10px] text-zinc-500">
+        <div className="px-3.5 py-1.5 border-t border-hairline bg-zinc-950/60 flex items-center justify-between text-[11px] text-zinc-500">
           <span>↑↓ {isKo ? "이동" : "Navigate"} · ↵ {isKo ? "실행" : "Select"}</span>
           <span>Reynr Command Palette</span>
         </div>

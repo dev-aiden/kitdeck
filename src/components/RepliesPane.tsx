@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { LineIcon, StatusMark } from "./Icons";
+import { useCallback, useEffect, useRef } from "react";
+import { WorkSummary } from "./Activity";
+import { LineIcon } from "./Icons";
 import { CopyButton, Markdown } from "./Markdown";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
-import { readReplies, type AgentStatus, type Replies } from "../lib/tauri";
-import { terminalText, type ReplyCli } from "../lib/terminalText";
+import type { AgentStatus } from "../lib/tauri";
+import type { ReplyCli } from "../lib/terminalText";
+import { useConversation } from "../lib/useConversation";
 
 const REFRESH_MS = 3000;
 
@@ -15,6 +17,8 @@ export interface RepliesPaneProps {
   cwd: string;
   status: AgentStatus;
   statusMessage?: string;
+  /** Go to the previous (-1) or next (1) instruction. Each request has its own number. */
+  jump: { direction: -1 | 1; seq: number } | null;
   onShowTerminal: () => void;
 }
 
@@ -26,46 +30,36 @@ export default function RepliesPane({
   cwd,
   status,
   statusMessage,
+  jump,
   onShowTerminal,
 }: RepliesPaneProps) {
-  const [replies, setReplies] = useState<Replies | null | undefined>(undefined);
-  const known = useRef<string | null>(null);
-  const busy = useRef(false);
-
-  const refresh = useCallback(
-    async (quick: boolean) => {
-      if (busy.current) return;
-      busy.current = true;
-      try {
-        const next = await readReplies(cli, cwd, terminalText(sessionId), known.current, quick);
-        known.current = next?.id ?? known.current;
-        setReplies((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-      } catch {
-        setReplies((prev) => prev ?? null);
-      } finally {
-        busy.current = false;
-      }
-    },
-    [cli, cwd, sessionId]
-  );
-
-  // The CLI writes its record a moment after the status changes, so look again shortly after.
-  useEffect(() => {
-    void refresh(false);
-    const again = setTimeout(() => void refresh(false), 1000);
-    const timer = setInterval(() => void refresh(known.current !== null), REFRESH_MS);
-    return () => {
-      clearTimeout(again);
-      clearInterval(timer);
-    };
-  }, [refresh, status]);
-
+  const replies = useConversation({ sessionId, cli, cwd, status }, true, REFRESH_MS);
   const turns = replies?.turns ?? [];
   const lastRef = useRef<HTMLElement | null>(null);
   const lastPrompt = turns.length > 0 ? `${replies?.id}:${turns[turns.length - 1].at}` : null;
   useEffect(() => {
     if (lastPrompt) lastRef.current?.scrollIntoView({ block: "start" });
   }, [lastPrompt]);
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const move = useCallback((direction: -1 | 1) => {
+    const page = scrollRef.current;
+    if (!page) return;
+    const top = page.getBoundingClientRect().top;
+    // The one being read is within a few pixels of the top; go past it.
+    const starts = [...page.querySelectorAll("article")].filter((a) => {
+      const y = a.getBoundingClientRect().top - top;
+      return direction < 0 ? y < -4 : y > 4;
+    });
+    (direction < 0 ? starts[starts.length - 1] : starts[0])?.scrollIntoView({ block: "start" });
+  }, []);
+  // A request made before the page was opened only opens it.
+  const handledRef = useRef(jump?.seq);
+  useEffect(() => {
+    if (!jump || handledRef.current === jump.seq) return;
+    handledRef.current = jump.seq;
+    move(jump.direction);
+  }, [jump, move]);
 
   return (
     <div
@@ -88,7 +82,30 @@ export default function RepliesPane({
         </button>
       )}
       {turns.length > 0 ? (
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="relative flex-1 min-h-0 flex flex-col">
+        {turns.length > 1 && (
+          <div className="absolute right-3 top-3 z-10 flex rounded-lg bg-zinc-900">
+            <button
+              type="button"
+              onClick={() => move(-1)}
+              className="reynr-icon-btn"
+              aria-label={tr(lang, "이전 지시", "Previous instruction")}
+              title={tr(lang, "이전 지시", "Previous instruction")}
+            >
+              <LineIcon name="arrowUp" />
+            </button>
+            <button
+              type="button"
+              onClick={() => move(1)}
+              className="reynr-icon-btn"
+              aria-label={tr(lang, "다음 지시", "Next instruction")}
+              title={tr(lang, "다음 지시", "Next instruction")}
+            >
+              <LineIcon name="arrowDown" />
+            </button>
+          </div>
+        )}
+        <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
           <div className="max-w-[760px] mx-auto px-7">
             {turns.map((turn, i) => {
               const last = i === turns.length - 1;
@@ -101,6 +118,13 @@ export default function RepliesPane({
                   <p className="mb-5 pl-3 border-l-2 border-blue-500 text-[13px] leading-relaxed text-zinc-400 whitespace-pre-wrap break-words line-clamp-4" title={turn.prompt}>
                     {turn.prompt}
                   </p>
+                  <WorkSummary
+                    lang={lang}
+                    cli={cli}
+                    cwd={cwd}
+                    turn={turn}
+                    working={last && (status === "working" || status === "blocked")}
+                  />
                   {turn.reply ? (
                     <>
                       <Markdown text={turn.reply} lang={lang} />
@@ -113,16 +137,11 @@ export default function RepliesPane({
                       <p className="text-xs text-zinc-500">{tr(lang, "답변 없이 끝났습니다", "Ended without an answer")}</p>
                     )
                   )}
-                  {last && status === "working" && (
-                    <div className="mt-4 flex items-center gap-2 text-xs text-zinc-400">
-                      <StatusMark status="working" lang={lang} />
-                      {tr(lang, "작업 중", "Working")}
-                    </div>
-                  )}
                 </article>
               );
             })}
           </div>
+        </div>
         </div>
       ) : (
         <div className="flex-1 flex items-center justify-center p-8 text-center">

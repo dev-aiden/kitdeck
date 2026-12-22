@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  nextWaitingSession,
   QUICK_CHAT_PROJECT_ID,
   sessionsFromMetas,
   withResumeArgs,
@@ -29,21 +28,6 @@ const meta = (id: string, extra: Partial<SessionMeta> = {}): SessionMeta => ({
   detected_url: null,
   status: null,
   ...extra,
-});
-
-describe("next waiting session", () => {
-  const list = [
-    session("new", { status: "blocked", blockedSince: 200 }),
-    session("busy", { status: "working" }),
-    session("old", { status: "blocked", blockedSince: 100 }),
-  ];
-
-  it("starts with the longest wait and then moves through the rest", () => {
-    expect(nextWaitingSession(list, "busy")?.id).toBe("old");
-    expect(nextWaitingSession(list, "old")?.id).toBe("new");
-    expect(nextWaitingSession(list, "new")?.id).toBe("old");
-    expect(nextWaitingSession([list[1]], "busy")).toBeNull();
-  });
 });
 
 describe("resuming interrupted sessions", () => {

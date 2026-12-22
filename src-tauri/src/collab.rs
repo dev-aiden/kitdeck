@@ -68,6 +68,14 @@ impl Mailbox {
         }
     }
 
+    /// For an agent that starts with a request typed in once it is ready.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn with_request(text: String, reply_to: Option<String>) -> Self {
+        let mut mailbox = Self::new(None);
+        mailbox.inbox.push_back(Mail { reply_to, text });
+        mailbox
+    }
+
     /// Follow what the user types. Returns true when they sent something.
     pub fn typed(&mut self, data: &str) -> bool {
         let text = match data.strip_prefix("\x1b[200~") {

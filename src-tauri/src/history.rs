@@ -31,6 +31,8 @@ pub struct TurnInfo {
     pub kind: String,
     pub title: String,
     pub command: Option<String>,
+    /// Reynr task (session) that did the work. Empty in records of older versions.
+    pub session: String,
     /// Top folder of the repository or worktree it ran in.
     pub root: String,
     pub started_ms: u64,
@@ -274,6 +276,7 @@ pub fn record_session(
                     kind: "turn".into(),
                     title: title.clone(),
                     command: command.clone(),
+                    session: id.clone(),
                     started_ms: now_ms(),
                     ..TurnInfo::default()
                 };

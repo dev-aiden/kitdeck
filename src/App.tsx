@@ -27,13 +27,15 @@ import {
   saveProjects,
   type Project,
 } from "./lib/projects";
-import { remoteCommand } from "./lib/clis";
+import { AGENT_CLIS, installCommand, remoteCommand, type CliId } from "./lib/clis";
+import { ActivityStrip } from "./components/Activity";
+import { InstallDialog } from "./components/InstallDialog";
+import { forgetConversation } from "./lib/useConversation";
 import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
 import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
 import {
-  nextWaitingSession,
   QUICK_CHAT_PROJECT_ID,
   sessionsFromMetas,
   STATUS_BADGE,
@@ -74,7 +76,12 @@ import {
   type StatusUpdate,
 } from "./lib/tauri";
 import { applyTheme } from "./lib/themes";
-import { replyCli } from "./lib/terminalText";
+import { isFullScreen, jumpToEntered, replyCli } from "./lib/terminalText";
+import { isStatusUnknown, loadCustomClis, saveCustomClis, type CustomCli } from "./lib/customClis";
+import { nextInQueue, nextUnreviewed, reviewQueue, sessionRoot } from "./lib/reviewQueue";
+import { useChecks } from "./lib/useChecks";
+import { useReviewedFiles } from "./lib/useReviewedFiles";
+import { useReviewQueue } from "./lib/useReviewQueue";
 import { useFileTabs } from "./lib/useFileTabs";
 import { useGitStatus } from "./lib/useGitStatus";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
@@ -116,6 +123,9 @@ function loadPanelWidth(key: string, fallback: number, min: number): number {
 
 export default function App() {
   const [clis, setClis] = useState<DetectedCli[]>([]);
+  const [installDialog, setInstallDialog] = useState<CliId | null>(null);
+  /** CLIs being installed, each with the terminal that does it. */
+  const [installing, setInstalling] = useState<{ cli: CliId; sessionId: string }[]>([]);
   const [projects, setProjects] = useState<Project[]>(() => loadSavedProjects());
   const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
     const saved = loadSavedProjects();
@@ -162,6 +172,10 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickPrompts, setQuickPrompts] = useState<QuickPrompt[]>(() => loadQuickPrompts());
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => loadCustomPresets());
+  const [customClis, setCustomClis] = useState<CustomCli[]>(loadCustomClis);
+  const [windowFocused, setWindowFocused] = useState(() => document.hasFocus());
+  /** Last request to move to another instruction in the answers. */
+  const [jump, setJump] = useState<{ sessionId: string; direction: -1 | 1; seq: number } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
 
@@ -180,6 +194,18 @@ export default function App() {
       // Ignore storage errors
     }
   }, [rightWidth]);
+
+  useEffect(() => {
+    const update = () => setWindowFocused(document.hasFocus());
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+    };
+  }, []);
+
+  useEffect(() => saveCustomClis(customClis), [customClis]);
 
   useEffect(() => {
     if (!resizingSide) return;
@@ -218,14 +244,23 @@ export default function App() {
 
   const refreshClis = useCallback(() => {
     void detectClis()
-      .then(setClis)
+      .then((next) => setClis((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next)))
       .catch(() => setClis([]));
   }, []);
 
-  // Detect installed CLIs once on startup
+  // Also look again when the user comes back, perhaps from installing one in another terminal.
   useEffect(() => {
     refreshClis();
+    window.addEventListener("focus", refreshClis);
+    return () => window.removeEventListener("focus", refreshClis);
   }, [refreshClis]);
+
+  const isInstalling = installing.length > 0;
+  useEffect(() => {
+    if (!isInstalling) return;
+    const timer = setInterval(refreshClis, 2000);
+    return () => clearInterval(timer);
+  }, [isInstalling, refreshClis]);
 
   // Refresh Git branch metadata for registered projects
   const refreshProjectGit = useCallback((projectId: string, dirPath: string) => {
@@ -311,13 +346,26 @@ export default function App() {
     };
   }, [addSessions]);
 
+  const checks = useChecks((command) =>
+    showNotice(tr(langRef.current, "검사 실패", "Check failed"), command)
+  );
+  const autoCheckRef = useRef<(sessionId: string) => void>(() => {});
+  autoCheckRef.current = (sessionId) => {
+    const session = sessions.find((s) => s.id === sessionId);
+    const config = session && checks.configs[session.projectId];
+    if (session && config?.auto) void checks.run(sessionRoot(session), config.command, true);
+  };
+
   // Agents can start other agents, and the daemon records what every agent changed.
   useEffect(() => {
     const stops = [
       onSessionSpawned((meta) => {
         addSessions([meta], (list) => list.map((s) => ({ ...s, reattached: true })));
       }),
-      onHistorySaved(() => setGitRefreshTick((n) => n + 1)),
+      onHistorySaved((sessionId) => {
+        setGitRefreshTick((n) => n + 1);
+        autoCheckRef.current(sessionId);
+      }),
     ];
     return () => stops.forEach((stop) => void stop.then((f) => f()).catch(() => {}));
   }, [addSessions]);
@@ -571,6 +619,7 @@ export default function App() {
 
   const closeSession = useCallback((sessionId: string) => {
     void killSession(sessionId);
+    forgetConversation(sessionId);
     setSessions((prev) => {
       const target = prev.find((s) => s.id === sessionId);
       const remaining = prev.filter((s) => s.id !== sessionId);
@@ -640,9 +689,19 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const isBusy = (status: string) => status === "working" || status === "blocked";
+  const finishedUnseen = (s: TerminalSession, update: StatusUpdate) =>
+    Boolean(s.command) &&
+    update.source === "osc" &&
+    isBusy(s.status) &&
+    !isBusy(update.status) &&
+    !(visibleIdsRef.current.has(s.id) && document.hasFocus());
+
   const handleStatusChange = useCallback((sessionId: string, update: StatusUpdate) => {
     setSessions((prev) => {
       const target = prev.find((s) => s.id === sessionId);
+      // Output alone doesn't tell what an unfamiliar CLI is doing.
+      if (target && update.source === "heuristic" && isStatusUnknown(target)) return prev;
       if (
         target &&
         target.status !== update.status &&
@@ -710,6 +769,8 @@ export default function App() {
               statusMessage: update.message,
               blockedSince:
                 update.status === "blocked" ? (s.blockedSince ?? Date.now()) : undefined,
+              statusKnown: s.statusKnown || update.source === "osc",
+              unseenSince: finishedUnseen(s, update) ? Date.now() : isBusy(update.status) ? undefined : s.unseenSince,
             }
           : s
       );
@@ -717,7 +778,7 @@ export default function App() {
   }, []);
 
   const launchQuickChat = useCallback(
-    async (title: string, command?: string) => {
+    async (title: string, command?: string, initialInput?: string) => {
       const homeCwd = await getDefaultCwd().catch(() => ".");
       const id = `sess-qc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const next: TerminalSession = {
@@ -726,6 +787,7 @@ export default function App() {
         title,
         cwd: homeCwd,
         command,
+        initialInput,
         status: "idle",
         statusMessage: null,
       };
@@ -738,9 +800,26 @@ export default function App() {
       } else {
         setActiveSessionByProject((prev) => ({ ...prev, [QUICK_CHAT_PROJECT_ID]: id }));
       }
+      return id;
     },
     [splitOpen, activeSessionByProject, secondarySessionByProject]
   );
+
+  // Say so once a CLI is ready, and stop looking when its terminal is closed.
+  useEffect(() => {
+    if (installing.length === 0) return;
+    const ready = installing.filter((i) => clis.some((c) => c.id === i.cli && c.installed));
+    const waiting = installing.filter((i) => !ready.includes(i) && sessions.some((s) => s.id === i.sessionId));
+    if (waiting.length === installing.length) return;
+    setInstalling(waiting);
+    for (const { cli } of ready) {
+      const name = AGENT_CLIS.find((a) => a.id === cli)!.name;
+      showNotice(
+        tr(langRef.current, `${name}를 쓸 수 있습니다`, `${name} is ready`),
+        tr(langRef.current, "처음 시작하면 로그인을 안내합니다.", "It asks you to sign in when you first start it.")
+      );
+    }
+  }, [installing, clis, sessions]);
 
   const isQuickChat = activeProjectId === QUICK_CHAT_PROJECT_ID;
   const activeProject = isQuickChat
@@ -837,7 +916,8 @@ export default function App() {
     });
     if (!on) setFocusTick((n) => n + 1);
   }, []);
-  const dialogOpen = settingsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
+  const dialogOpen =
+    installDialog !== null || settingsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -848,6 +928,47 @@ export default function App() {
     );
   });
   const changedCount = git.files.length;
+  const reviewed = useReviewedFiles(git);
+  const work = useReviewQueue(sessions, gitRefreshTick, windowFocused ? activeSessionId : null, reviewed);
+  const { check: checkReviewed } = work;
+  useEffect(() => void checkReviewed(), [checkReviewed, git.files]);
+  const queue = reviewQueue(sessions, work.pending);
+  const nextQueued = nextInQueue(queue, activeSessionId);
+  const { noteFiles } = checks;
+  useEffect(() => {
+    if (git.path) void noteFiles(git.path, git.files);
+  }, [git.path, git.files, gitRefreshTick, noteFiles]);
+
+  // An answer without changes is done with once it has been on screen.
+  const onScreen = [activeSessionId, effectiveSecondaryId].filter(Boolean).join("\n");
+  const unseenOnScreen =
+    windowFocused && sessions.some((s) => s.unseenSince && onScreen.split("\n").includes(s.id));
+  useEffect(() => {
+    if (!unseenOnScreen) return;
+    const ids = onScreen.split("\n");
+    setSessions((prev) => prev.map((s) => (ids.includes(s.id) && s.unseenSince ? { ...s, unseenSince: undefined } : s)));
+  }, [unseenOnScreen, onScreen]);
+
+  const taskFiles = work.seenFiles;
+  const inTask = (path: string) => (taskFiles?.includes(path) ? 0 : 1);
+  /** Mark a file from its comparison, then go on to the next one or to the commit form. */
+  const reviewFile = async (path: string, on: boolean) => {
+    try {
+      await reviewed.setReviewed([path], on);
+    } catch (err) {
+      showNotice(tr(langRef.current, "표시하지 못했습니다", "Could not mark the file"), String(err));
+      return;
+    }
+    if (!on) return;
+    const paths = git.files.map((f) => f.path).sort((a, b) => inTask(a) - inTask(b));
+    const next = nextUnreviewed(paths, path, (p) => Boolean(reviewed.marks[p]));
+    if (next) {
+      fileTabs.open(next, "diff");
+    } else {
+      setRightTab("git");
+      setRightOpen(true);
+    }
+  };
   const visibleTabs = fileTabs.tabs.filter((t) => t.root === inspectedPath);
 
   // 다른 작업을 고르면 파일 대신 그 작업의 터미널을 보여 준다.
@@ -925,14 +1046,33 @@ export default function App() {
     };
   }, []);
 
+  const openQueued = (s: TerminalSession) => {
+    if (s.status === "blocked") showAnswers(s.id, false); // questions are answered in the terminal
+    setActiveProjectId(s.projectId);
+    setActiveSessionByProject((prev) => ({ ...prev, [s.projectId]: s.id }));
+    showTerminal();
+    if (s.status !== "blocked" && work.pending[s.id]) {
+      setRightTab("git");
+      setRightOpen(true);
+    }
+  };
   const openNextWaitingRef = useRef<() => void>(() => {});
   openNextWaitingRef.current = () => {
-    const next = nextWaitingSession(sessions, activeSessionId);
-    if (!next) return;
-    showAnswers(next.id, false); // questions are answered in the terminal
-    setActiveProjectId(next.projectId);
-    setActiveSessionByProject((prev) => ({ ...prev, [next.projectId]: next.id }));
-    showTerminal();
+    if (nextQueued) openQueued(nextQueued);
+  };
+
+  /** Go to the previous or next instruction. Full-screen CLIs keep theirs only in the answers. */
+  const jumpInstructionRef = useRef<(direction: -1 | 1) => void>(() => {});
+  jumpInstructionRef.current = (direction) => {
+    if (!activeSession || fileTabs.active) return;
+    const { id, command } = activeSession;
+    if (replyCli(command) && answerViews.has(id)) {
+      setJump({ sessionId: id, direction, seq: Date.now() });
+    } else if (replyCli(command) && isFullScreen(id)) {
+      if (direction < 0) showAnswers(id, true);
+    } else {
+      jumpToEntered(id, direction);
+    }
   };
 
   // Global keyboard shortcuts (⌘K / Ctrl+K command palette, split, new task, preview, settings)
@@ -943,7 +1083,12 @@ export default function App() {
       if (!mod || e.altKey) return;
 
       const key = e.key.toLowerCase();
-      if (!mac && key === "w" && e.shiftKey) {
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && (mac ? !e.shiftKey : e.shiftKey)) {
+        const field = (e.target as HTMLElement).closest("input, textarea, .cm-editor");
+        if (field && !field.classList.contains("xterm-helper-textarea")) return;
+        e.preventDefault();
+        jumpInstructionRef.current(e.key === "ArrowUp" ? -1 : 1);
+      } else if (!mac && key === "w" && e.shiftKey) {
         // Windows/Linux: Ctrl+W 는 셸의 단어 지우기라 그대로 두고 Ctrl+Shift+W 로 탭을 닫는다.
         e.preventDefault();
         closeFocusedTabRef.current();
@@ -1093,15 +1238,31 @@ export default function App() {
       onSelect: () => setSettingsOpen(true),
     });
 
-    if (sessions.some((s) => s.status === "blocked")) {
+    if (nextQueued) {
       items.push({
         id: "act-next-waiting",
         group: isKo ? "빠른 실행" : "Quick Actions",
-        label: isKo ? "가장 오래 기다린 작업 열기" : "Open longest-waiting agent",
+        label: isKo ? "다음 확인할 작업 열기" : "Open the next task to review",
         shortcut: mac ? "⌘⇧U" : "Ctrl+Shift+U",
-        keywords: "next waiting blocked attention approve",
+        keywords: "next waiting blocked attention approve review 확인",
         onSelect: () => openNextWaitingRef.current(),
       });
+    }
+
+    if (activeSessionId) {
+      for (const [direction, label, key] of [
+        [-1, isKo ? "이전 지시로 이동" : "Go to the previous instruction", "↑"],
+        [1, isKo ? "다음 지시로 이동" : "Go to the next instruction", "↓"],
+      ] as const) {
+        items.push({
+          id: `act-jump-${direction}`,
+          group: isKo ? "빠른 실행" : "Quick Actions",
+          label,
+          shortcut: mac ? `⌘${key}` : `Ctrl+Shift+${key}`,
+          keywords: "jump previous next prompt instruction 지시",
+          onSelect: () => jumpInstructionRef.current(direction),
+        });
+      }
     }
 
     if (sessions.length > 0) {
@@ -1153,6 +1314,7 @@ export default function App() {
     rightTab,
     projects,
     sessions,
+    nextQueued,
     handleAddProject,
     handleShutdownDaemon,
   ]);
@@ -1307,7 +1469,15 @@ export default function App() {
           sessions={sessions}
           interrupted={interrupted}
           nextWaitingShortcut={mac ? "⌘⇧U" : "Ctrl+Shift+U"}
-          onNextWaiting={() => openNextWaitingRef.current()}
+          queue={queue.map((s) => {
+            const check = checks.results[sessionRoot(s)];
+            return {
+              session: s,
+              files: work.pending[s.id]?.files ?? 0,
+              checkFailed: Boolean(work.pending[s.id]) && check?.state === "failed" && !check.stale,
+            };
+          })}
+          onOpenQueued={openQueued}
           onResumeInterrupted={(ids) => void resumeInterrupted(ids)}
           onDismissInterrupted={dismissInterrupted}
           activeSessionId={activeSessionId}
@@ -1316,6 +1486,7 @@ export default function App() {
           newTaskShortcut={mac ? "⌘N" : "Ctrl+Shift+N"}
           notificationsEnabled={notificationsEnabled}
           onToggleNotifications={() => setNotificationsEnabled((v) => !v)}
+          onInstallCli={setInstallDialog}
           onOpenSettings={() => setSettingsOpen(true)}
           onAddProject={() => void handleAddProject()}
           onRemoveProject={handleRemoveProject}
@@ -1367,7 +1538,7 @@ export default function App() {
           )}
           <main className="flex-1 flex min-w-0 min-h-0 relative">
           {!activeWorkspaceId ? (
-            <div className="flex-1 flex items-center justify-center p-6 text-zinc-100">
+            <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-zinc-100">
               <div className="max-w-md w-full space-y-5">
                 <div className="text-center space-y-2">
                   <img src={logoUrl} alt="" className="w-24 h-24 mx-auto" />
@@ -1383,53 +1554,27 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* CLI Readiness Check */}
-                <div className="rounded-xl bg-zinc-950 border border-hairline p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-zinc-200">
-                      {settings.language === "ko" ? "1. AI 코딩 CLI 확인" : "1. Check installed CLIs"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={refreshClis}
-                      className="text-blue-400 hover:underline"
-                    >
-                      {settings.language === "ko" ? "다시 확인" : "Re-check"}
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {clis.map((cli) => (
-                      <div
-                        key={cli.id}
-                        className="p-2.5 rounded-lg bg-zinc-900 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              cli.installed ? "bg-emerald-400" : "bg-zinc-500"
-                            }`}
-                          />
-                          <span className="truncate font-medium">{cli.name}</span>
-                        </div>
-                        {!cli.installed && (
-                          <button
-                            type="button"
-                            onClick={() => setSettingsOpen(true)}
-                            className="text-[11px] text-blue-400 hover:underline shrink-0"
-                          >
-                            {settings.language === "ko" ? "설치" : "Install"}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <ul className="mx-auto max-w-72">
+                  {clis.map((cli) => (
+                    <li key={cli.id} className="h-10 flex items-center gap-3 text-[13px]">
+                      <SessionKindIcon command={cli.id} className="w-4 h-4" />
+                      <span className="flex-1 truncate text-zinc-200">{cli.name}</span>
+                      {cli.installed ? (
+                        <LineIcon name="check" className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <button type="button" onClick={() => setInstallDialog(cli.id as CliId)} className="reynr-btn-soft">
+                          {tr(settings.language, "설치", "Install")}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
 
                 <div className="flex items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleAddProject()}
-                    className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                    className="reynr-btn-primary"
                   >
                     {settings.language === "ko"
                       ? "+ 첫 프로젝트 폴더 선택"
@@ -1442,7 +1587,7 @@ export default function App() {
                         const firstCli = clis.find((c) => c.installed)!;
                         void launchQuickChat(firstCli.name, firstCli.command);
                       }}
-                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs text-zinc-200 transition"
+                      className="reynr-btn-soft"
                     >
                       {t(settings.language, "quickChat")}
                     </button>
@@ -1451,7 +1596,7 @@ export default function App() {
               </div>
             </div>
           ) : activeProjectSessions.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center p-6 text-center text-zinc-100">
+            <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-center text-zinc-100">
               <div className="max-w-sm space-y-3">
                 <h2 className="text-sm font-semibold text-zinc-100">
                   {isQuickChat ? t(settings.language, "quickChat") : activeProject?.name}
@@ -1473,7 +1618,7 @@ export default function App() {
                           key={cli.id}
                           type="button"
                           onClick={() => void launchQuickChat(cli.name, cli.command)}
-                          className="px-3.5 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                          className="reynr-btn-soft"
                         >
                           + {cli.name}
                         </button>
@@ -1481,7 +1626,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void launchQuickChat(t(settings.language, "plainShell"))}
-                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs text-zinc-200 transition"
+                      className="reynr-btn-soft"
                     >
                       + {t(settings.language, "plainShell")}
                     </button>
@@ -1491,7 +1636,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setModalProjectId(activeProject.id)}
-                      className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                      className="reynr-btn-primary"
                     >
                       {t(settings.language, "startNewTask")}
                     </button>
@@ -1523,7 +1668,7 @@ export default function App() {
                 }`}
               >
                 <div
-                  className="text-zinc-100 h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline flex items-center justify-between gap-2 text-xs"
+                  className="text-zinc-100 min-h-10 py-1.5 shrink-0 pl-3.5 pr-2 border-b border-hairline flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest("button, select")) return;
                     e.currentTarget.parentElement
@@ -1531,7 +1676,7 @@ export default function App() {
                       ?.focus();
                   }}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-28 max-w-full flex-1">
                     <SessionKindIcon
                       command={s.command}
                       title={s.title}
@@ -1560,13 +1705,13 @@ export default function App() {
                         {displaySessionTitle(settings.language, s.title)}
                       </span>
                     )}
-                    <StatusMark status={s.status} lang={settings.language} />
+                    <StatusMark status={s.status} lang={settings.language} unknown={isStatusUnknown(s)} />
                     {s.worktreeBranch && (
                       <span className="text-zinc-500 font-mono truncate">{s.worktreeBranch}</span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-1 ml-auto">
                     {cli && (
                       <div className="reynr-segment" role="group" aria-label={tr(settings.language, "보기", "View")}>
                         <button type="button" aria-pressed={!answers} onClick={() => showAnswers(s.id, false)}>
@@ -1645,7 +1790,7 @@ export default function App() {
                                 }, 6000);
                               });
                           }}
-                          className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-medium transition"
+                          className="reynr-btn-soft"
                           title={tr(settings.language, "병합 전 자동 백업 후 메인 브랜치에 병합하고 작업 공간을 정리합니다", "Back up, merge into the main branch, and clean up the workspace")}
                         >
                           {tr(settings.language, "병합하기", "Merge")}
@@ -1656,12 +1801,29 @@ export default function App() {
                             const wtPath = s.worktreePath!;
                             const wtBranch = s.worktreeBranch!;
                             closeSession(s.id);
+                            const toast = (title: string, body: string, kind: "done" | "blocked") => {
+                              const id = `toast-${Date.now()}`;
+                              setToasts((list) => [
+                                ...list.slice(-3),
+                                { id, projectId: activeProject.id, sessionId: "", title, body, kind },
+                              ]);
+                              setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), 6000);
+                            };
                             void removeGitWorktree(activeProject.path, wtPath, wtBranch).then(
-                              () => setGitRefreshTick((n) => n + 1)
+                              (backedUp) => {
+                                setGitRefreshTick((n) => n + 1);
+                                if (backedUp)
+                                  toast(
+                                    tr(langRef.current, "작업 공간을 지웠습니다", "Workspace deleted"),
+                                    tr(langRef.current, "병합하지 않은 내용은 기록에 백업했습니다.", "Unmerged changes are backed up in History."),
+                                    "done"
+                                  );
+                              },
+                              (err) => toast(tr(langRef.current, "작업 공간을 지우지 못했습니다", "Workspace not deleted"), String(err), "blocked")
                             );
                           }}
-                          className="px-1.5 py-0.5 rounded border border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 text-[11px] transition"
-                          title={tr(settings.language, "병합하지 않고 이 독립 작업 공간을 삭제합니다", "Delete this isolated workspace without merging")}
+                          className="reynr-icon-btn"
+                          title={tr(settings.language, "병합하지 않고 이 독립 작업 공간을 지웁니다. 바뀐 내용은 기록에 백업합니다", "Delete this isolated workspace without merging. Its changes are backed up in History")}
                         >
                           {tr(settings.language, "정리", "Discard")}
                         </button>
@@ -1683,18 +1845,10 @@ export default function App() {
                               [activeProject.id]: prevPrimary,
                             }));
                           }}
-                          className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                          className="reynr-icon-btn"
                           title={tr(settings.language, "좌우 패인 교체", "Swap panes")}
                         >
                           <LineIcon name="swap" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSplitOpen(false)}
-                          className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
-                          title={tr(settings.language, "2분할 닫기 (세션은 백그라운드 유지)", "Close split (session keeps running)")}
-                        >
-                          {tr(settings.language, "분할 닫기", "Close split")}
                         </button>
                       </>
                     )}
@@ -1746,11 +1900,24 @@ export default function App() {
                       cwd={s.cwd}
                       status={s.status}
                       statusMessage={s.statusMessage ?? undefined}
+                      jump={jump?.sessionId === s.id ? jump : null}
                       onShowTerminal={() => showAnswers(s.id, false)}
                     />
                   </Suspense>
                 )}
                 </div>
+                {cli && settings.showActivity && (
+                  <ActivityStrip
+                    lang={settings.language}
+                    sessionId={s.id}
+                    cli={cli}
+                    cwd={s.cwd}
+                    status={s.status}
+                    visible={isVisible}
+                    answers={answers}
+                    onDone={focusTerminal}
+                  />
+                )}
               </div>
             );
           })}
@@ -1768,7 +1935,7 @@ export default function App() {
                   {t(settings.language, "closeSplit")}
                 </button>
               </div>
-              <div className="flex-1 flex items-center justify-center p-6 text-center">
+              <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-center">
                 <div className="max-w-xs space-y-3">
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     {t(settings.language, "pickSecondaryHint")}
@@ -1843,6 +2010,14 @@ export default function App() {
                       visible={tab.id === fileTabs.active?.id}
                       confirmClose={tab.id === fileTabs.confirmCloseId}
                       hasActiveSession={Boolean(activeSessionId)}
+                      review={
+                        tab.root === git.path && git.files.some((f) => f.path === tab.path)
+                          ? {
+                              checked: Boolean(reviewed.marks[tab.path]),
+                              onReview: (on) => void reviewFile(tab.path, on),
+                            }
+                          : null
+                      }
                       onPatch={fileTabs.patch}
                       onCancelClose={() => fileTabs.setConfirmCloseId(null)}
                       onClose={fileTabs.forceClose}
@@ -1957,7 +2132,7 @@ export default function App() {
                     >
                       {t(settings.language, "changes")}
                       {changedCount > 0 && (
-                        <span className="ml-1 px-1.5 rounded-full bg-zinc-700 text-zinc-100 text-[10px] font-semibold">
+                        <span className="ml-1 px-1.5 rounded-full bg-zinc-700 text-zinc-100 text-[11px] font-semibold">
                           {changedCount}
                         </span>
                       )}
@@ -2049,6 +2224,15 @@ export default function App() {
                   lang={settings.language}
                   project={inspectedProject}
                   git={git}
+                  reviewed={reviewed}
+                  taskFiles={taskFiles}
+                  onNextTask={
+                    nextQueued && nextQueued.id !== activeSessionId ? () => openQueued(nextQueued) : null
+                  }
+                  checkConfig={(activeProject && checks.configs[activeProject.id]) ?? null}
+                  checkResult={(inspectedPath && checks.results[inspectedPath]) || null}
+                  onCheckConfig={(config) => activeProject && checks.setConfig(activeProject.id, config)}
+                  onRunCheck={(command) => inspectedPath && void checks.run(inspectedPath, command)}
                   hasActiveSession={Boolean(activeSessionId)}
                   crossReviewTargetLabel={reviewerCli?.name ?? null}
                   onSendFeedback={(prompt) =>
@@ -2093,9 +2277,14 @@ export default function App() {
         open={modalProject !== null}
         project={modalProject}
         clis={clis}
+        customClis={customClis}
         customPresets={
           modalProject ? customPresets.filter((cp) => cp.projectId === modalProject.id) : []
         }
+        onInstallCli={(id) => {
+          setModalProjectId(null);
+          setInstallDialog(id);
+        }}
         onClose={() => setModalProjectId(null)}
         onLaunch={(title, command, initialInput, options) => {
           if (modalProject) {
@@ -2140,6 +2329,25 @@ export default function App() {
         <RemoteDialog lang={settings.language} session={dialogSession} onClose={closeSessionDialog} />
       )}
 
+      {installDialog && (
+        <InstallDialog
+          lang={settings.language}
+          cli={installDialog}
+          command={installCommand(installDialog, navigator.userAgent.includes("Windows"))}
+          onInstall={(name, command) => {
+            const cli = installDialog;
+            setInstallDialog(null);
+            showTerminal();
+            void launchQuickChat(
+              tr(settings.language, `${name} 설치`, `Install ${name}`),
+              undefined,
+              `${command}\r`
+            ).then((sessionId) => setInstalling((prev) => [...prev.filter((i) => i.cli !== cli), { cli, sessionId }]));
+          }}
+          onClose={() => setInstallDialog(null)}
+        />
+      )}
+
       {/* Command Palette (⌘K / Ctrl+K) */}
       <CommandPalette
         open={paletteOpen}
@@ -2156,6 +2364,12 @@ export default function App() {
         daemonSessionCount={sessions.length}
         onChange={setSettings}
         onRefreshClis={refreshClis}
+        onInstallCli={(id) => {
+          setSettingsOpen(false);
+          setInstallDialog(id);
+        }}
+        customClis={customClis}
+        onCustomClis={setCustomClis}
         onShutdownDaemon={handleShutdownDaemon}
         onClose={() => setSettingsOpen(false)}
       />

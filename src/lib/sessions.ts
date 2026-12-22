@@ -24,6 +24,10 @@ export interface TerminalSession {
   statusMessage: string | null;
   /** When the session started waiting for the user (ms). */
   blockedSince?: number;
+  /** When it finished without the user looking (ms). */
+  unseenSince?: number;
+  /** The CLI has reported its own status, so it does not have to be guessed. */
+  statusKnown?: boolean;
 }
 
 export const STATUS_BADGE: Record<
@@ -68,6 +72,7 @@ export function sessionsFromMetas(
       detectedUrl: meta.detected_url ?? undefined,
       status,
       blockedSince: status === "blocked" ? Date.now() : undefined,
+      statusKnown: meta.status?.source === "osc",
     };
     if (meta.project_id === QUICK_CHAT_PROJECT_ID) {
       return {
@@ -136,21 +141,4 @@ export function withResumeArgs(
       all.some((o) => o.id !== s.id && o.command === s.command && o.cwd === s.cwd)
     ),
   }));
-}
-
-/** Sessions waiting for the user, longest wait first. */
-export function waitingSessions(sessions: TerminalSession[]): TerminalSession[] {
-  return sessions
-    .filter((s) => s.status === "blocked")
-    .sort((a, b) => (a.blockedSince ?? 0) - (b.blockedSince ?? 0));
-}
-
-/** The next waiting session to look at, moving on from the one already open. */
-export function nextWaitingSession(
-  sessions: TerminalSession[],
-  currentId: string | null
-): TerminalSession | null {
-  const waiting = waitingSessions(sessions);
-  const at = waiting.findIndex((s) => s.id === currentId);
-  return waiting[(at + 1) % waiting.length] ?? null;
 }

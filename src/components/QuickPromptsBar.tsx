@@ -30,6 +30,11 @@ const EN_LABELS: Record<string, { label: string; prompt: string }> = {
     label: "Commit msg",
     prompt: "Suggest a clean commit message based on the current git diff.",
   },
+  "qp-diagram": {
+    label: "Draw it",
+    prompt:
+      "Explain the flow and structure of what we just covered as a Mermaid diagram. Put it in a ```mermaid code block and group related parts with subgraph.",
+  },
   "qp-review": {
     label: "Check bugs",
     prompt: "Review the current changes for potential bugs or missed edge cases.",

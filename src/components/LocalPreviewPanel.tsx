@@ -70,6 +70,9 @@ export function LocalPreviewPanel({
 
   const safeActiveUrl = activeUrl ? sanitizeLocalPreviewUrl(activeUrl) : null;
 
+  // The open address is already in the box above.
+  const others = detectedUrls.filter((url) => sanitizeLocalPreviewUrl(url) !== safeActiveUrl);
+
   useEffect(() => {
     if (!safeActiveUrl) return;
     let cancelled = false;
@@ -105,11 +108,11 @@ export function LocalPreviewPanel({
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
             placeholder="http://localhost:5173"
-            className="flex-1 min-w-0 px-2 py-1 rounded border border-zinc-700 bg-zinc-950 font-mono text-[11px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+            className="reynr-input flex-1 min-w-0 font-mono"
           />
           <button
             type="submit"
-            className="px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:border-zinc-600 hover:bg-zinc-800/60 text-zinc-200 transition shrink-0"
+            className="reynr-icon-btn shrink-0"
             title={isKo ? "이동 및 새로고침" : "Go & Reload"}
           >
             <LineIcon name="refresh" />
@@ -117,11 +120,8 @@ export function LocalPreviewPanel({
           <button
             type="button"
             onClick={() => setViewport((v) => (v === "desktop" ? "mobile" : "desktop"))}
-            className={`px-2 py-1 rounded border transition shrink-0 ${
-              viewport === "mobile"
-                ? "border-blue-500 text-blue-300 bg-blue-950/40"
-                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
-            }`}
+            className="reynr-icon-btn shrink-0"
+            data-on={viewport === "mobile"}
             title={
               viewport === "mobile"
                 ? isKo
@@ -138,7 +138,7 @@ export function LocalPreviewPanel({
             <button
               type="button"
               onClick={() => void openExternalUrl(safeActiveUrl)}
-              className="px-2 py-1 rounded border border-zinc-700 text-zinc-300 hover:border-emerald-500 hover:text-emerald-300 transition shrink-0"
+              className="reynr-icon-btn shrink-0"
               title={isKo ? "외부 브라우저에서 열기" : "Open in external browser"}
             >
               <LineIcon name="external" />
@@ -146,11 +146,9 @@ export function LocalPreviewPanel({
           )}
         </div>
 
-        {detectedUrls.length > 0 && (
+        {others.length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
-            {detectedUrls.map((url) => {
-              const selected = safeActiveUrl === sanitizeLocalPreviewUrl(url);
-              return (
+            {others.map((url) => (
                 <button
                   key={url}
                   type="button"
@@ -158,20 +156,15 @@ export function LocalPreviewPanel({
                     onSelectUrl(url);
                     setErrorMsg(null);
                   }}
-                  className={`px-1.5 py-0.5 rounded font-mono text-[10px] border transition ${
-                    selected
-                      ? "border-emerald-500/70 bg-emerald-950/40 text-emerald-300"
-                      : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
-                  }`}
+                  className="reynr-btn-soft font-mono"
                 >
                   {url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
                 </button>
-              );
-            })}
+            ))}
           </div>
         )}
 
-        {errorMsg && <p className="text-[11px] text-amber-400">{errorMsg}</p>}
+        {errorMsg && <p className="text-xs text-amber-400">{errorMsg}</p>}
       </form>
 
       {/* Preview Viewport */}
@@ -195,12 +188,12 @@ export function LocalPreviewPanel({
               }}
             />
             {loadState !== "loaded" && (
-              <div className="absolute inset-0 flex items-center justify-center bg-white/90 p-4 text-center text-zinc-600">
+              <div className="absolute inset-0 flex items-center justify-center bg-zinc-900 p-4 text-center text-zinc-400">
                 {loadState === "loading" ? (
-                  <span className="text-[11px]">{isKo ? "불러오는 중…" : "Loading…"}</span>
+                  <span className="text-xs">{isKo ? "불러오는 중…" : "Loading…"}</span>
                 ) : (
                   <div className="space-y-2 max-w-[240px]">
-                    <p className="text-[11px] leading-relaxed">
+                    <p className="text-xs leading-relaxed">
                       {isKo
                         ? `${safeActiveUrl} 에서 응답이 없습니다. 개발 서버가 켜져 있는지 확인해 주세요.`
                         : `No response from ${safeActiveUrl}. Make sure the dev server is running.`}
@@ -209,14 +202,14 @@ export function LocalPreviewPanel({
                       <button
                         type="button"
                         onClick={() => setReloadNonce((n) => n + 1)}
-                        className="px-2 py-1 rounded border border-zinc-300 hover:border-zinc-600 hover:bg-zinc-800/60 text-[11px] text-zinc-700"
+                        className="reynr-btn-soft"
                       >
                         {isKo ? "다시 시도" : "Retry"}
                       </button>
                       <button
                         type="button"
                         onClick={() => void openExternalUrl(safeActiveUrl)}
-                        className="px-2 py-1 rounded border border-zinc-300 hover:border-zinc-600 hover:bg-zinc-800/60 text-[11px] text-zinc-700"
+                        className="reynr-btn-soft"
                       >
                         {isKo ? "브라우저로 열기" : "Open in browser"}
                       </button>
@@ -233,7 +226,7 @@ export function LocalPreviewPanel({
             <div className="text-zinc-300 font-medium">
               {isKo ? "로컬 미리보기 대기 중" : "Waiting for local server"}
             </div>
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
+            <p className="text-xs text-zinc-500 leading-relaxed">
               {isKo ? (
                 <>
                   터미널에서 Dev 서버를 실행하면 <span className="font-mono text-zinc-400">localhost</span>{" "}
@@ -256,7 +249,7 @@ export function LocalPreviewPanel({
                     setInputValue(sample);
                     onSelectUrl(sample);
                   }}
-                  className="px-2 py-1 rounded border border-zinc-800 bg-zinc-900 hover:border-zinc-600 hover:bg-zinc-800/60 font-mono text-[10px] text-zinc-400 hover:text-zinc-200 transition"
+                  className="reynr-btn-soft font-mono"
                 >
                   {sample.replace("http://", "")}
                 </button>

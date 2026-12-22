@@ -52,6 +52,8 @@ export interface TurnInfo {
   kind: "turn" | "undo";
   title: string;
   command: string | null;
+  /** Session that did the work; empty in records of older versions. */
+  session?: string;
   started_ms: number;
   ended_ms: number;
   files: number;
@@ -101,6 +103,10 @@ export function isMacOS(): boolean {
   return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 }
 
+export function isWindows(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+}
+
 export async function getDefaultCwd(): Promise<string> {
   if (!isTauriRuntime()) return "~/workspace/demo";
   return invoke<string>("get_default_cwd");
@@ -117,6 +123,11 @@ export async function pickProjectDirectory(): Promise<string | null> {
     title: "프로젝트 폴더 선택",
   });
   return typeof selected === "string" ? selected : null;
+}
+
+/** Whether the install commands in `clis.ts` can run on this computer. */
+export async function npmAvailable(): Promise<boolean> {
+  return isTauriRuntime() ? invoke<boolean>("npm_available") : true;
 }
 
 export async function detectClis(): Promise<DetectedCli[]> {
@@ -273,22 +284,52 @@ export async function mergeGitWorktree(
   return invoke<string>("git_merge_worktree", { projectDir, worktreePath, branchName });
 }
 
+/** True when changes that were not merged have been saved as a checkpoint first. */
 export async function removeGitWorktree(
   projectDir: string,
   worktreePath: string,
   branchName: string
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  return invoke("git_remove_worktree", { projectDir, worktreePath, branchName });
+): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("git_remove_worktree", { projectDir, worktreePath, branchName });
 }
 
 export async function commitAndPushGit(
   projectDir: string,
   message: string,
-  push: boolean
+  push: boolean,
+  /** Reviewed files with what they contained; without it every change is committed. */
+  files?: Record<string, string>
 ): Promise<string> {
   if (!isTauriRuntime()) return push ? "커밋 및 푸시 완료 (preview)" : "커밋 완료 (preview)";
-  return invoke<string>("git_commit_and_push", { projectDir, message, push });
+  return invoke<string>("git_commit_and_push", { projectDir, message, push, files: files ?? null });
+}
+
+/** What each file contains right now, as an id that changes with the contents. */
+export async function getFileIds(projectDir: string, paths: string[]): Promise<Record<string, string>> {
+  if (!isTauriRuntime() || paths.length === 0) return {};
+  return invoke<Record<string, string>>("git_file_ids", { projectDir, paths });
+}
+
+export async function pushGit(projectDir: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke("git_push", { projectDir });
+}
+
+export interface CheckResult {
+  ok: boolean;
+  code: number | null;
+  stopped: boolean;
+  output: string;
+  ms: number;
+}
+
+export async function runCheck(projectDir: string, command: string): Promise<CheckResult> {
+  return invoke<CheckResult>("run_check", { projectDir, command });
+}
+
+export async function stopCheck(projectDir: string): Promise<void> {
+  return invoke("stop_check", { projectDir });
 }
 
 export interface SessionMeta {
@@ -394,10 +435,43 @@ export async function probeLocalPort(port: number): Promise<boolean> {
   }
 }
 
+export type StepKind = "read" | "search" | "run" | "edit" | "web" | "agent" | "think" | "say" | "other";
+
+/** One thing an agent did or said on the way to its answer. */
+export interface Step {
+  kind: StepKind;
+  label: string;
+  detail: string | null;
+  at: string | null;
+  /** Null while it is still running. */
+  ended: string | null;
+  failed: boolean;
+}
+
+/** An agent started by the main one. */
+export interface Helper {
+  id: string;
+  name: string;
+  role: string | null;
+  model: string | null;
+  at: string | null;
+  /** When it last wrote something. */
+  ended: string | null;
+  done: boolean;
+  failed: boolean;
+  tools: number;
+  steps: Step[];
+}
+
 export interface ReplyTurn {
   prompt: string;
   reply: string;
   at: string | null;
+  ended: string | null;
+  tools: number;
+  steps: Step[];
+  /** Only filled in for the latest turn. */
+  helpers: Helper[];
 }
 
 export interface Replies {

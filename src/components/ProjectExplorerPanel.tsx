@@ -197,7 +197,7 @@ export function ProjectExplorerPanel({
     if (!items) {
       if (loadingDirs.has(dirKey)) {
         return (
-          <div style={{ paddingLeft: `${depth * 12 + 8}px` }} className="py-1 text-[11px] text-zinc-500">
+          <div style={{ paddingLeft: `${depth * 12 + 8}px` }} className="py-1 text-xs text-zinc-500">
             …
           </div>
         );
@@ -237,7 +237,7 @@ export function ProjectExplorerPanel({
             ) : (
               <FileTypeIcon filename={item.name} />
             )}
-            <span className="truncate font-mono text-[11px]">{item.name}</span>
+            <span className="truncate font-mono text-xs">{item.name}</span>
           </button>
           {item.is_dir && isOpen && renderTree(item.rel_path, depth + 1)}
         </div>
@@ -276,7 +276,7 @@ export function ProjectExplorerPanel({
       </div>
 
       {errorMsg && (
-        <div className="px-2.5 py-1.5 bg-rose-950/40 border-b border-rose-500/40 text-[11px] text-rose-300">
+        <div className="px-2.5 py-1.5 bg-rose-950/40 border-b border-rose-500/40 text-xs text-rose-300">
           {errorMsg}
         </div>
       )}
@@ -294,13 +294,13 @@ export function ProjectExplorerPanel({
                   if (e.key === "Escape") setNameQuery("");
                 }}
                 placeholder={isKo ? "파일명 검색" : "Search file names"}
-                className="w-full px-2 py-1 pr-6 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                className="reynr-input w-full pr-7"
               />
               {nameQuery && (
                 <button
                   type="button"
                   onClick={() => setNameQuery("")}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] text-zinc-500 hover:text-zinc-200"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-zinc-500 hover:text-zinc-200"
                   title={isKo ? "검색 지우기" : "Clear"}
                 >
                   <LineIcon name="close" />
@@ -328,9 +328,9 @@ export function ProjectExplorerPanel({
                         title={item.rel_path}
                       >
                         {item.is_dir ? <FolderIcon /> : <FileTypeIcon filename={item.name} />}
-                        <span className="font-mono text-[11px] shrink-0">{item.name}</span>
+                        <span className="font-mono text-xs shrink-0">{item.name}</span>
                         {parent && (
-                          <span className="font-mono text-[10px] text-zinc-500 truncate">{parent}</span>
+                          <span className="font-mono text-xs text-zinc-500 truncate">{parent}</span>
                         )}
                       </button>
                     );
@@ -349,12 +349,12 @@ export function ProjectExplorerPanel({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t(lang, "searchPlaceholder")}
-                className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                className="reynr-input flex-1 min-w-0"
               />
               <button
                 type="submit"
                 disabled={searching || !query.trim()}
-                className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-xs font-medium text-white shrink-0"
+                className="reynr-btn-primary"
               >
                 {searching ? "…" : t(lang, "searchBtn")}
               </button>
@@ -374,7 +374,7 @@ export function ProjectExplorerPanel({
                       <button
                         type="button"
                         onClick={() => onOpenFile(m.rel_path, m.line_number)}
-                        className="text-left font-mono text-[11px] text-blue-300 hover:underline truncate flex items-center gap-1.5 min-w-0"
+                        className="text-left font-mono text-xs text-blue-300 hover:underline truncate flex items-center gap-1.5 min-w-0"
                         title={`${m.rel_path}:${m.line_number}`}
                       >
                         <FileTypeIcon filename={m.rel_path.split("/").pop() ?? m.rel_path} />
@@ -392,7 +392,7 @@ export function ProjectExplorerPanel({
                                 : `Please inspect ${m.rel_path}:${m.line_number}.`
                             )
                           }
-                          className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-950 hover:border-zinc-600 hover:bg-zinc-800/60 text-[10px] text-zinc-300 shrink-0"
+                          className="reynr-btn-soft"
                         >
                           → AI
                         </button>
@@ -401,7 +401,7 @@ export function ProjectExplorerPanel({
                     <button
                       type="button"
                       onClick={() => onOpenFile(m.rel_path, m.line_number)}
-                      className="w-full text-left font-mono text-[11px] text-zinc-400 truncate block"
+                      className="w-full text-left font-mono text-xs text-zinc-400 truncate block"
                     >
                       {m.line_text}
                     </button>

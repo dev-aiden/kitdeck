@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useState, type ReactNode } from "react";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { classHighlighter, highlightCode } from "@lezer/highlight";
@@ -7,6 +7,8 @@ import { LineIcon, type LineIconName } from "./Icons";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { openExternalUrl } from "../lib/tauri";
+
+const Diagram = lazy(() => import("./Diagram"));
 
 export function CopyButton({ text, lang, label }: { text: string; lang: UiLanguage; label?: string }) {
   const [copied, setCopied] = useState(false);
@@ -64,6 +66,16 @@ function CodeBlock({ code, info, lang }: { code: string; info: string; lang: UiL
         <code>{colored ?? code}</code>
       </pre>
     </figure>
+  );
+}
+
+function Code(props: { code: string; info: string; lang: UiLanguage }) {
+  const block = <CodeBlock {...props} />;
+  if (props.info.toLowerCase() !== "mermaid") return block;
+  return (
+    <Suspense fallback={block}>
+      <Diagram code={props.code} lang={props.lang} fallback={block} />
+    </Suspense>
   );
 }
 
@@ -154,9 +166,7 @@ function Blocks({ tokens, lang }: { tokens: Token[]; lang: UiLanguage }) {
       case "paragraph":
         return <p key={i}>{inline(token.tokens, true)}</p>;
       case "code":
-        return (
-          <CodeBlock key={i} code={token.text} info={(token.lang ?? "").split(/\s/)[0]} lang={lang} />
-        );
+        return <Code key={i} code={token.text} info={(token.lang ?? "").split(/\s/)[0]} lang={lang} />;
       case "hr":
         return <hr key={i} />;
       case "list": {

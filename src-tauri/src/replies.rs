@@ -17,8 +17,43 @@ const MAX_CANDIDATES: usize = 12;
 /// Codex keeps every folder's conversations together, so more files have to be looked at.
 const MAX_CODEX_FILES: usize = 300;
 const MATCH_WORDS: usize = 40;
+/// Of the steps of a turn only the latest are kept; `tools` still counts all of them.
+const MAX_STEPS: usize = 80;
+const MAX_HELPERS: usize = 12;
+const MAX_LABEL: usize = 240;
 /// Share of those words that has to be on screen. Links and tables are drawn differently.
 const ON_SCREEN: f32 = 0.6;
+
+/// One thing the agent did or said on the way to its answer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Step {
+    /// read, search, run, edit, web, agent, think, say or other.
+    pub kind: &'static str,
+    pub label: String,
+    /// The command, when the label only describes it.
+    pub detail: Option<String>,
+    pub at: Option<String>,
+    pub ended: Option<String>,
+    pub failed: bool,
+    #[serde(skip)]
+    id: String,
+}
+
+/// An agent started by the main one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Helper {
+    pub id: String,
+    pub name: String,
+    pub role: Option<String>,
+    pub model: Option<String>,
+    pub at: Option<String>,
+    /// When it last wrote something.
+    pub ended: Option<String>,
+    pub done: bool,
+    pub failed: bool,
+    pub tools: usize,
+    pub steps: Vec<Step>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ReplyTurn {
@@ -26,6 +61,12 @@ pub struct ReplyTurn {
     /// What the agent wrote after its last tool call: the answer without the running commentary.
     pub reply: String,
     pub at: Option<String>,
+    /// When something was last written in this turn.
+    pub ended: Option<String>,
+    pub tools: usize,
+    pub steps: Vec<Step>,
+    /// Only looked up for the latest turn.
+    pub helpers: Vec<Helper>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -36,9 +77,15 @@ pub struct Replies {
 }
 
 enum Entry {
-    Prompt(String, Option<String>),
+    Prompt(String),
     Text(String),
-    Tool,
+    Think(String),
+    Tool(Step),
+    ToolEnd { id: String, failed: bool },
+    /// Tools were asked for but have not started, as while the user is asked to allow them.
+    Asked,
+    /// The agent finished what it was asked.
+    Done,
 }
 
 fn str_at<'a>(v: &'a Value, pointer: &str) -> &'a str {
@@ -51,97 +98,134 @@ fn typed_text(text: &str) -> Option<&str> {
     (!text.is_empty() && !text.starts_with('<')).then_some(text)
 }
 
+/// The first line of a text, short enough for one row.
+fn short(text: &str) -> String {
+    let line = text.trim().lines().next().unwrap_or("").trim_end();
+    match line.char_indices().nth(MAX_LABEL) {
+        Some((cut, _)) => format!("{}…", &line[..cut]),
+        None => line.to_string(),
+    }
+}
+
+/// Last two parts of a path: enough to recognise the file.
+fn short_path(path: &str) -> String {
+    let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    short(&parts[parts.len().saturating_sub(2)..].join("/"))
+}
+
+/// What a shell command is for, judged by the program it starts.
+fn command_kind(command: &str) -> &'static str {
+    let mut words = command.split_whitespace().skip_while(|w| w.contains('='));
+    match (words.next().unwrap_or(""), words.next().unwrap_or("")) {
+        ("cat" | "head" | "tail" | "less" | "bat" | "Get-Content", _) => "read",
+        ("rg" | "grep" | "find" | "fd" | "ls" | "tree", _) | ("git", "grep") => "search",
+        ("curl" | "wget", _) => "web",
+        _ => "run",
+    }
+}
+
+fn files_in_patch(patch: &str) -> String {
+    let files: Vec<String> = patch
+        .lines()
+        .filter_map(|l| l.strip_prefix("*** ")?.split_once(" File: "))
+        .map(|(_, path)| short_path(path))
+        .collect();
+    files.join(", ")
+}
+
+/// A tool call in words. The tools of the three CLIs differ in name but not in what they do.
+fn step(id: &str, name: &str, input: &Value) -> Step {
+    let arg = |keys: &[&str]| keys.iter().find_map(|k| input[k].as_str()).filter(|v| !v.is_empty());
+    let command = match &input["command"] {
+        Value::Array(words) => words.last().and_then(Value::as_str),
+        value => value.as_str(),
+    }
+    .or(input["cmd"].as_str());
+    let path = arg(&["file_path", "path", "notebook_path"]).map(short_path);
+    let mut detail = None;
+    let (kind, label) = match name.to_ascii_lowercase().as_str() {
+        "bash" | "powershell" | "exec_command" | "shell" | "shell_command" | "local_shell" => {
+            let command = command.unwrap_or("");
+            let label = match arg(&["description"]) {
+                Some(text) => {
+                    detail = Some(short(command));
+                    short(text)
+                }
+                None => short(command),
+            };
+            (command_kind(command), label)
+        }
+        "read" | "view" | "view_image" => ("read", path.unwrap_or_default()),
+        "grep" | "glob" | "toolsearch" => {
+            ("search", short(arg(&["pattern", "query"]).unwrap_or_default()))
+        }
+        "edit" | "write" | "create" | "multiedit" | "notebookedit" | "str_replace_editor" => {
+            ("edit", path.unwrap_or_default())
+        }
+        "apply_patch" => ("edit", files_in_patch(input.as_str().or(arg(&["input", "patch"])).unwrap_or(""))),
+        "webfetch" | "web_fetch" | "websearch" | "web_search" => {
+            ("web", short(arg(&["query", "url"]).unwrap_or_default()))
+        }
+        "agent" | "task" | "spawn_agent" => {
+            ("agent", short(arg(&["description", "message", "prompt"]).unwrap_or_default()))
+        }
+        _ => ("other", String::new()),
+    };
+    let label = if label.is_empty() { short(name) } else { label };
+    Step { kind, label, detail, id: id.to_string(), ..Step::default() }
+}
+
 fn claude_entries(line: &Value) -> Vec<Entry> {
+    // Subagents have files of their own; older versions wrote them into this one.
+    if line["isSidechain"] == true { Vec::new() } else { claude_agent_entries(line) }
+}
+
+fn claude_agent_entries(line: &Value) -> Vec<Entry> {
     let flag = |key: &str| line.get(key).and_then(Value::as_bool).unwrap_or(false);
-    if flag("isSidechain") || flag("isMeta") || flag("isCompactSummary") {
+    if flag("isMeta") || flag("isCompactSummary") {
         return Vec::new();
     }
     let content = &line["message"]["content"];
     match str_at(line, "/type") {
         "user" => {
+            let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+            let mut entries: Vec<Entry> = blocks
+                .iter()
+                .filter(|b| b["type"] == "tool_result")
+                .map(|b| Entry::ToolEnd {
+                    id: str_at(b, "/tool_use_id").to_string(),
+                    failed: b["is_error"] == true,
+                })
+                .collect();
             let texts: Vec<&str> = match content {
                 Value::String(s) => typed_text(s).into_iter().collect(),
-                Value::Array(blocks) => blocks
+                _ => blocks
                     .iter()
                     .filter(|b| b["type"] == "text")
                     .filter_map(|b| typed_text(str_at(b, "/text")))
                     .collect(),
-                _ => Vec::new(),
             };
-            if texts.is_empty() || texts[0].starts_with("[Request interrupted") {
-                return Vec::new();
+            if !texts.is_empty() && !texts[0].starts_with("[Request interrupted") {
+                entries.push(Entry::Prompt(texts.join("\n\n")));
             }
-            let at = line["timestamp"].as_str().map(str::to_string);
-            vec![Entry::Prompt(texts.join("\n\n"), at)]
+            entries
         }
-        "assistant" => content
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|b| match str_at(b, "/type") {
-                "text" => Some(Entry::Text(str_at(b, "/text").to_string())),
-                "tool_use" => Some(Entry::Tool),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn codex_entries(line: &Value) -> Vec<Entry> {
-    let payload = &line["payload"];
-    if str_at(line, "/type") != "response_item" {
-        return Vec::new();
-    }
-    let texts = |kind: &str| -> Vec<&str> {
-        payload["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|b| b["type"] == kind)
-            .map(|b| str_at(b, "/text"))
-            .collect()
-    };
-    match (str_at(payload, "/type"), str_at(payload, "/role")) {
-        ("message", "user") => {
-            let typed: Vec<&str> = texts("input_text")
+        "assistant" => {
+            let mut entries: Vec<Entry> = content
+                .as_array()
                 .into_iter()
-                .filter_map(typed_text)
-                .filter(|t| !t.starts_with("# AGENTS.md instructions"))
+                .flatten()
+                .filter_map(|b| match str_at(b, "/type") {
+                    "text" => Some(Entry::Text(str_at(b, "/text").to_string())),
+                    "thinking" => Some(Entry::Think(str_at(b, "/thinking").to_string())),
+                    "tool_use" => {
+                        Some(Entry::Tool(step(str_at(b, "/id"), str_at(b, "/name"), &b["input"])))
+                    }
+                    _ => None,
+                })
                 .collect();
-            if typed.is_empty() {
-                return Vec::new();
-            }
-            let at = line["timestamp"].as_str().map(str::to_string);
-            vec![Entry::Prompt(typed.join("\n\n"), at)]
-        }
-        ("message", "assistant") => {
-            texts("output_text").into_iter().map(|t| Entry::Text(t.to_string())).collect()
-        }
-        (kind, _) if kind.ends_with("_call") => vec![Entry::Tool],
-        _ => Vec::new(),
-    }
-}
-
-fn copilot_entries(line: &Value) -> Vec<Entry> {
-    let data = &line["data"];
-    // Subagents write to the same file.
-    if data["parentToolCallId"].is_string() || line["agentId"].is_string() {
-        return Vec::new();
-    }
-    match str_at(line, "/type") {
-        "user.message" => typed_text(str_at(data, "/content"))
-            .map(|t| Entry::Prompt(t.to_string(), line["timestamp"].as_str().map(str::to_string)))
-            .into_iter()
-            .collect(),
-        "assistant.message" => {
-            let mut entries = Vec::new();
-            let text = str_at(data, "/content");
-            if !text.trim().is_empty() {
-                entries.push(Entry::Text(text.to_string()));
-            }
-            if data["toolRequests"].as_array().is_some_and(|t| !t.is_empty()) {
-                entries.push(Entry::Tool);
+            if str_at(line, "/message/stop_reason") == "end_turn" {
+                entries.push(Entry::Done);
             }
             entries
         }
@@ -149,44 +233,343 @@ fn copilot_entries(line: &Value) -> Vec<Entry> {
     }
 }
 
-fn read_turns(path: &Path, parse: fn(&Value) -> Vec<Entry>) -> Vec<ReplyTurn> {
-    let mut turns: Vec<ReplyTurn> = Vec::new();
-    let mut tool_since_text = false;
-    let Ok(mut file) = File::open(path) else { return turns };
+fn codex_entries(line: &Value) -> Vec<Entry> {
+    let payload = &line["payload"];
+    if str_at(line, "/type") == "event_msg" {
+        return match str_at(payload, "/type") {
+            "task_complete" | "turn_aborted" => vec![Entry::Done],
+            _ => Vec::new(),
+        };
+    }
+    if str_at(line, "/type") != "response_item" {
+        return Vec::new();
+    }
+    let texts = |list: &str, kind: &str| -> Vec<&str> {
+        payload[list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == kind)
+            .map(|b| str_at(b, "/text"))
+            .collect()
+    };
+    let id = str_at(payload, "/call_id");
+    match (str_at(payload, "/type"), str_at(payload, "/role")) {
+        ("message", "user") => {
+            let typed: Vec<&str> = texts("content", "input_text")
+                .into_iter()
+                .filter_map(typed_text)
+                .filter(|t| !t.starts_with("# AGENTS.md instructions"))
+                .collect();
+            if typed.is_empty() { Vec::new() } else { vec![Entry::Prompt(typed.join("\n\n"))] }
+        }
+        ("message", "assistant") => {
+            texts("content", "output_text").into_iter().map(|t| Entry::Text(t.to_string())).collect()
+        }
+        ("reasoning", _) => {
+            texts("summary", "summary_text").into_iter().map(|t| Entry::Think(t.to_string())).collect()
+        }
+        ("web_search_call", _) => vec![Entry::Tool(step(id, "web_search", &payload["action"]))],
+        (kind, _) if kind.ends_with("_call") => {
+            let input = match (&payload["arguments"], &payload["input"], &payload["action"]) {
+                (Value::String(json), ..) => serde_json::from_str(json).unwrap_or(Value::Null),
+                (_, input, action) if input.is_null() => action.clone(),
+                (_, input, _) => input.clone(),
+            };
+            let name = payload["name"].as_str().unwrap_or(kind.trim_end_matches("_call"));
+            vec![Entry::Tool(step(id, name, &input))]
+        }
+        (kind, _) if kind.ends_with("_call_output") => {
+            let output = str_at(payload, "/output");
+            let code = output.split_once("Process exited with code ").map(|(_, rest)| rest);
+            let failed = code.is_some_and(|c| !c.starts_with("0\n") && c != "0");
+            vec![Entry::ToolEnd { id: id.to_string(), failed }]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn copilot_entries(line: &Value) -> Vec<Entry> {
+    // Subagents write to the same file.
+    if line["data"]["parentToolCallId"].is_string() || line["agentId"].is_string() {
+        return Vec::new();
+    }
+    copilot_agent_entries(line)
+}
+
+fn copilot_agent_entries(line: &Value) -> Vec<Entry> {
+    let data = &line["data"];
+    let id = str_at(data, "/toolCallId");
+    match str_at(line, "/type") {
+        "user.message" => typed_text(str_at(data, "/content"))
+            .map(|t| Entry::Prompt(t.to_string()))
+            .into_iter()
+            .collect(),
+        "assistant.message" => {
+            let mut entries = Vec::new();
+            let thought = str_at(data, "/reasoningText");
+            if !thought.trim().is_empty() {
+                entries.push(Entry::Think(thought.to_string()));
+            }
+            let text = str_at(data, "/content");
+            if !text.trim().is_empty() {
+                entries.push(Entry::Text(text.to_string()));
+            }
+            let asked = data["toolRequests"].as_array().is_some_and(|t| !t.is_empty());
+            entries.push(if asked { Entry::Asked } else { Entry::Done });
+            entries
+        }
+        "tool.execution_start" => {
+            vec![Entry::Tool(step(id, str_at(data, "/toolName"), &data["arguments"]))]
+        }
+        "tool.execution_complete" => {
+            vec![Entry::ToolEnd { id: id.to_string(), failed: data["success"] == false }]
+        }
+        "subagent.completed" | "subagent.failed" => vec![Entry::Done],
+        _ => Vec::new(),
+    }
+}
+
+/// The lines at the end of a file, and whether earlier ones were left out.
+fn read_lines(path: &Path) -> (Vec<Value>, bool) {
+    let Ok(mut file) = File::open(path) else { return (Vec::new(), false) };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let cut = len > MAX_TAIL_BYTES;
     if cut && file.seek(SeekFrom::Start(len - MAX_TAIL_BYTES)).is_err() {
-        return turns;
+        return (Vec::new(), cut);
     }
     let mut bytes = Vec::new();
     if file.take(MAX_TAIL_BYTES).read_to_end(&mut bytes).is_err() {
-        return turns;
+        return (Vec::new(), cut);
     }
     // The first line is incomplete after a cut, and the last one while it is being written.
-    for line in bytes.split(|&b| b == b'\n').skip(usize::from(cut)) {
-        let Ok(value) = serde_json::from_slice::<Value>(line) else { continue };
-        for entry in parse(&value) {
+    let lines = bytes
+        .split(|&b| b == b'\n')
+        .skip(usize::from(cut))
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect();
+    (lines, cut)
+}
+
+#[derive(Default)]
+struct Reader {
+    turns: Vec<ReplyTurn>,
+    tool_since_text: bool,
+    done: bool,
+}
+
+impl Reader {
+    fn add(&mut self, line: &Value, parse: fn(&Value) -> Vec<Entry>) {
+        let at = line["timestamp"].as_str().map(str::to_string);
+        for entry in parse(line) {
+            self.done = matches!(entry, Entry::Done);
+            if let Entry::Prompt(prompt) = entry {
+                self.tool_since_text = false;
+                self.turns.push(ReplyTurn {
+                    prompt,
+                    at: at.clone(),
+                    ended: at.clone(),
+                    ..ReplyTurn::default()
+                });
+                continue;
+            }
+            let Some(turn) = self.turns.last_mut() else { continue };
+            turn.ended = at.clone().or(turn.ended.take());
             match entry {
-                Entry::Prompt(prompt, at) => {
-                    tool_since_text = false;
-                    turns.push(ReplyTurn { prompt, reply: String::new(), at });
+                Entry::Asked => self.tool_since_text = true,
+                Entry::Tool(step) => {
+                    self.tool_since_text = true;
+                    turn.tools += 1;
+                    turn.steps.push(Step { at: at.clone(), ..step });
                 }
-                Entry::Tool => tool_since_text = true,
+                Entry::ToolEnd { id, failed } => {
+                    if let Some(step) = turn.steps.iter_mut().rev().find(|s| s.id == id && !id.is_empty()) {
+                        step.ended = at.clone();
+                        step.failed = failed;
+                    }
+                }
+                Entry::Think(text) if !text.trim().is_empty() => turn.steps.push(Step {
+                    kind: "think",
+                    label: short(text.trim().trim_matches('*')),
+                    at: at.clone(),
+                    ended: at.clone(),
+                    ..Step::default()
+                }),
                 Entry::Text(text) => {
-                    let Some(turn) = turns.last_mut() else { continue };
-                    if std::mem::take(&mut tool_since_text) {
+                    if std::mem::take(&mut self.tool_since_text) {
                         turn.reply.clear();
                     }
                     if !turn.reply.is_empty() {
                         turn.reply.push_str("\n\n");
                     }
                     turn.reply.push_str(text.trim());
+                    turn.steps.push(Step {
+                        kind: "say",
+                        label: short(&text),
+                        at: at.clone(),
+                        ended: at.clone(),
+                        ..Step::default()
+                    });
                 }
+                _ => {}
             }
         }
     }
-    turns.drain(..turns.len().saturating_sub(MAX_TURNS));
+
+    fn finish(mut self) -> Vec<ReplyTurn> {
+        self.turns.drain(..self.turns.len().saturating_sub(MAX_TURNS));
+        for turn in &mut self.turns {
+            // What it said after its last tool is the answer itself, not a step towards it.
+            let last_tool = turn.steps.iter().rposition(|s| s.kind != "say" && s.kind != "think");
+            let mut i = 0;
+            turn.steps.retain(|s| {
+                i += 1;
+                s.kind != "say" || last_tool.is_some_and(|last| i <= last)
+            });
+            turn.steps.drain(..turn.steps.len().saturating_sub(MAX_STEPS));
+        }
+        self.turns
+    }
+
+    /// Everything a subagent did, whatever it was asked on the way.
+    fn into_helper(self, helper: Helper) -> Helper {
+        let done = self.done;
+        let turns = self.finish();
+        let mut steps: Vec<Step> = Vec::new();
+        for turn in &turns {
+            steps.extend(turn.steps.iter().cloned());
+        }
+        steps.drain(..steps.len().saturating_sub(MAX_STEPS));
+        Helper {
+            at: helper.at.or(turns.first().and_then(|t| t.at.clone())),
+            ended: turns.last().and_then(|t| t.ended.clone()),
+            done: helper.done || done,
+            tools: turns.iter().map(|t| t.tools).sum(),
+            steps,
+            ..helper
+        }
+    }
+}
+
+fn read_turns(path: &Path, parse: fn(&Value) -> Vec<Entry>) -> Vec<ReplyTurn> {
+    let (lines, cut) = read_lines(path);
+    let mut reader = Reader::default();
+    if cut {
+        // A long turn may have started before the part that is read.
+        reader.turns.push(ReplyTurn::default());
+    }
+    for line in &lines {
+        reader.add(line, parse);
+    }
+    let mut turns = reader.finish();
+    if cut && turns.len() > 1 && turns[0].prompt.is_empty() {
+        turns.remove(0);
+    }
     turns
+}
+
+fn text_at(v: &Value, key: &str) -> Option<String> {
+    v[key].as_str().filter(|t| !t.is_empty()).map(str::to_string)
+}
+
+fn read_helper(path: &Path, parse: fn(&Value) -> Vec<Entry>, helper: Helper) -> Helper {
+    let (lines, _) = read_lines(path);
+    let mut reader = Reader { turns: vec![ReplyTurn::default()], ..Reader::default() };
+    let mut model = None;
+    for line in &lines {
+        model = model
+            .or_else(|| text_at(&line["message"], "model"))
+            .or_else(|| (line["type"] == "turn_context").then(|| text_at(&line["payload"], "model"))?);
+        reader.add(line, parse);
+    }
+    let at = lines.iter().find_map(|l| text_at(l, "timestamp"));
+    reader.into_helper(Helper { model: model.or(helper.model.clone()), at, ..helper })
+}
+
+/// Claude Code: `<conversation>/subagents/agent-*.jsonl`, each with a `.meta.json` beside it.
+fn claude_helpers(conversation: &Path, since: &str) -> Vec<Helper> {
+    let files = newest_first(jsonl_in(&conversation.with_extension("").join("subagents")));
+    files
+        .into_iter()
+        .take(MAX_HELPERS)
+        .filter_map(|path| {
+            let meta: Value = fs::read(path.with_extension("meta.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or(Value::Null);
+            // Forks and other internal helpers have no description to show.
+            let name = text_at(&meta, "description")?;
+            let helper = Helper {
+                id: path.file_stem()?.to_string_lossy().into_owned(),
+                name,
+                role: text_at(&meta, "agentType"),
+                model: text_at(&meta, "model"),
+                done: meta["finished"] == true,
+                ..Helper::default()
+            };
+            Some(read_helper(&path, claude_agent_entries, helper))
+        })
+        .filter(|h| h.ended.as_deref().is_some_and(|t| t >= since))
+        .collect()
+}
+
+/// Codex: a conversation of its own that names the one it came from.
+fn codex_helpers(root: &Path, parent: &str, since: &str) -> Vec<Helper> {
+    newest_first(codex_sessions(root))
+        .into_iter()
+        .take(MAX_CODEX_FILES)
+        .filter_map(|path| {
+            let meta = first_line(&path)?["payload"].take();
+            if meta["parent_thread_id"] != parent {
+                return None;
+            }
+            let helper = Helper {
+                id: text_at(&meta, "id")?,
+                name: text_at(&meta, "agent_nickname").unwrap_or_else(|| "Agent".into()),
+                role: str_at(&meta, "/source/subagent/thread_spawn/agent_role")
+                    .split_whitespace()
+                    .next()
+                    .map(str::to_string),
+                ..Helper::default()
+            };
+            Some(read_helper(&path, codex_entries, helper))
+        })
+        .filter(|h| h.ended.as_deref().is_some_and(|t| t >= since))
+        .take(MAX_HELPERS)
+        .collect()
+}
+
+/// Copilot: lines of the same file that carry the subagent's id.
+fn copilot_helpers(conversation: &Path, since: &str) -> Vec<Helper> {
+    let mut found: Vec<(Helper, Reader)> = Vec::new();
+    for line in &read_lines(conversation).0 {
+        let Some(id) = line["agentId"].as_str() else { continue };
+        let data = &line["data"];
+        if line["type"] == "subagent.started" {
+            let helper = Helper {
+                id: id.to_string(),
+                name: text_at(data, "agentDescription")
+                    .or(text_at(data, "agentDisplayName"))
+                    .unwrap_or_default(),
+                role: text_at(data, "agentName"),
+                model: text_at(data, "model"),
+                at: text_at(line, "timestamp"),
+                ..Helper::default()
+            };
+            let reader = Reader { turns: vec![ReplyTurn::default()], ..Reader::default() };
+            found.push((helper, reader));
+        } else if let Some((helper, reader)) = found.iter_mut().find(|(h, _)| h.id == id) {
+            helper.failed |= line["type"] == "subagent.failed";
+            reader.add(line, copilot_agent_entries);
+        }
+    }
+    let mut helpers: Vec<Helper> = found
+        .into_iter()
+        .map(|(helper, reader)| reader.into_helper(helper))
+        .filter(|h| h.ended.as_deref().or(h.at.as_deref()).is_some_and(|t| t >= since))
+        .collect();
+    helpers.drain(..helpers.len().saturating_sub(MAX_HELPERS));
+    helpers
 }
 
 fn letters(text: &str) -> String {
@@ -196,15 +579,22 @@ fn letters(text: &str) -> String {
 /// How much of the end of a conversation is visible in the terminal, from 0 to 1. Only letters
 /// are compared: the CLI wraps lines and draws Markdown in its own way.
 fn on_screen(turns: &[ReplyTurn], screen: &str) -> f32 {
-    let Some(last) = turns.last() else { return 0.0 };
-    let words: Vec<String> = last
-        .prompt
-        .split_whitespace()
-        .chain(last.reply.split_whitespace())
-        .map(letters)
-        .filter(|w| !w.is_empty())
-        .collect();
-    let tail = &words[words.len().saturating_sub(MATCH_WORDS)..];
+    // Short messages such as "yes" are the same in many conversations, so earlier turns count too.
+    let mut tail: Vec<String> = Vec::new();
+    for turn in turns.iter().rev() {
+        let words: Vec<String> = turn
+            .prompt
+            .split_whitespace()
+            .chain(turn.reply.split_whitespace())
+            .map(letters)
+            .filter(|w| !w.is_empty())
+            .collect();
+        let room = MATCH_WORDS - tail.len();
+        tail.extend(words.into_iter().rev().take(room));
+        if tail.len() >= MATCH_WORDS / 2 {
+            break;
+        }
+    }
     if tail.is_empty() {
         return 0.0;
     }
@@ -244,7 +634,7 @@ fn claude_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn codex_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
+fn codex_sessions(root: &Path) -> Vec<PathBuf> {
     // sessions/2026/12/22/rollout-….jsonl
     let mut dirs = vec![root.join("sessions")];
     let mut files = Vec::new();
@@ -259,11 +649,30 @@ fn codex_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
                 .map(|e| e.path()),
         );
     }
-    newest_first(files)
+    files
+}
+
+/// Windows writes the same folder with either slash, any letter case, and sometimes `\\\\?\\` in front.
+fn same_folder(recorded: &str, cwd: &Path) -> bool {
+    if !cfg!(windows) {
+        return Path::new(recorded) == cwd;
+    }
+    let plain = |p: &str| {
+        let p = p.replace('/', "\\").to_lowercase();
+        p.strip_prefix(r"\\?\").unwrap_or(&p).trim_end_matches('\\').to_string()
+    };
+    plain(recorded) == plain(&cwd.to_string_lossy())
+}
+
+fn codex_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
+    newest_first(codex_sessions(root))
         .into_iter()
         .take(MAX_CODEX_FILES)
         .filter(|path| {
-            first_line(path).is_some_and(|v| Path::new(str_at(&v, "/payload/cwd")) == cwd)
+            first_line(path).is_some_and(|v| {
+                same_folder(str_at(&v, "/payload/cwd"), cwd)
+                    && !v["payload"]["parent_thread_id"].is_string()
+            })
         })
         .take(MAX_CANDIDATES)
         .collect()
@@ -282,7 +691,7 @@ fn copilot_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
         .into_iter()
         .take(MAX_CODEX_FILES)
         .filter(|path| {
-            first_line(path).is_some_and(|v| Path::new(str_at(&v, "/data/context/cwd")) == cwd)
+            first_line(path).is_some_and(|v| same_folder(str_at(&v, "/data/context/cwd"), cwd))
         })
         .take(MAX_CANDIDATES)
         .collect()
@@ -355,14 +764,42 @@ pub fn find_replies(
     let given = PathBuf::from(cwd);
     #[cfg(not(windows))]
     let given = fs::canonicalize(&given).unwrap_or(given);
-    let home = |var, default| cli_home(var, default);
-    let (files, parse): (_, fn(&Value) -> Vec<Entry>) = match command {
-        "claude" => (claude_files(&home("CLAUDE_CONFIG_DIR", ".claude")?, &given), claude_entries),
-        "codex" => (codex_files(&home("CODEX_HOME", ".codex")?, &given), codex_entries),
-        "copilot" => (copilot_files(&home("COPILOT_HOME", ".copilot")?, &given), copilot_entries),
+    let (root, files, parse): (_, _, fn(&Value) -> Vec<Entry>) = match command {
+        "claude" => {
+            let root = cli_home("CLAUDE_CONFIG_DIR", ".claude")?;
+            let files = claude_files(&root, &given);
+            (root, files, claude_entries)
+        }
+        "codex" => {
+            let root = cli_home("CODEX_HOME", ".codex")?;
+            let files = codex_files(&root, &given);
+            (root, files, codex_entries)
+        }
+        "copilot" => {
+            let root = cli_home("COPILOT_HOME", ".copilot")?;
+            let files = copilot_files(&root, &given);
+            (root, files, copilot_entries)
+        }
         _ => return None,
     };
-    pick(files, parse, screen, known, quick)
+    let mut replies = pick(files.clone(), parse, screen, known, quick)?;
+    let path = files.iter().find(|p| conversation_id(p).as_deref() == Some(&replies.id))?;
+    add_helpers(command, &root, path, &mut replies);
+    Some(replies)
+}
+
+fn add_helpers(command: &str, root: &Path, path: &Path, replies: &mut Replies) {
+    let Some(turn) = replies.turns.last_mut() else { return };
+    let since = turn.at.clone().unwrap_or_default();
+    turn.helpers = match command {
+        "claude" => claude_helpers(path, &since),
+        "codex" => first_line(path)
+            .and_then(|v| text_at(&v["payload"], "id"))
+            .map(|id| codex_helpers(root, &id, &since))
+            .unwrap_or_default(),
+        _ => copilot_helpers(path, &since),
+    };
+    turn.helpers.sort_by(|a, b| (&a.at, &a.id).cmp(&(&b.at, &b.id)));
 }
 
 #[tauri::command]
@@ -493,5 +930,123 @@ mod tests {
         assert_eq!(found.turns.len(), 1);
         assert_eq!(found.turns[0].reply, "파일을 만들었습니다.");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn describes_steps_of_every_cli() {
+        let run = step("1", "Bash", &json!({"command":"npm test","description":"Run the tests"}));
+        assert_eq!((run.kind, run.label.as_str()), ("run", "Run the tests"));
+        assert_eq!(run.detail.as_deref(), Some("npm test"));
+        let read = step("1", "Read", &json!({"file_path":"/work/shop/src/cart.ts"}));
+        assert_eq!((read.kind, read.label.as_str()), ("read", "src/cart.ts"));
+        let codex = step("1", "exec_command", &json!({"cmd":"rg coupon src"}));
+        assert_eq!((codex.kind, codex.label.as_str()), ("search", "rg coupon src"));
+        let patch = step("1", "apply_patch", &json!("*** Begin Patch\n*** Update File: src/a.ts\n+x\n*** Add File: b.ts\n"));
+        assert_eq!((patch.kind, patch.label.as_str()), ("edit", "src/a.ts, b.ts"));
+        assert_eq!(step("1", "mcp__x__y", &json!({})).label, "mcp__x__y");
+        assert!(short(&"가".repeat(500)).chars().count() <= MAX_LABEL + 1);
+    }
+
+    #[test]
+    fn follows_claude_helpers() {
+        let root = std::env::temp_dir().join(format!("reynr-helpers-{}", uuid::Uuid::new_v4()));
+        let main = root.join("projects/-w/c1.jsonl");
+        let at = |sec: u32, mut v: Value| {
+            v["timestamp"] = json!(format!("2026-12-22T00:00:{sec:02}.000Z"));
+            v
+        };
+        write(
+            &main,
+            &[
+                at(1, claude_user(json!("둘로 나눠 봐줘"))),
+                at(2, claude_says(json!([{"type":"text","text":"나눠 보겠습니다."}]))),
+                at(3, claude_says(json!([{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"Look at the cart"}}]))),
+                at(4, claude_says(json!([{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"false"}}]))),
+                at(6, claude_user(json!([{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":""}]))),
+            ],
+        );
+        let helper = root.join("projects/-w/c1/subagents/agent-a1.jsonl");
+        let mut call = claude_says(json!([{"type":"tool_use","id":"h1","name":"Read","input":{"file_path":"cart.ts"}}]));
+        call["isSidechain"] = json!(true);
+        write(&helper, &[at(3, claude_user(json!("look"))), at(5, call.clone())]);
+        fs::write(helper.with_extension("meta.json"), r#"{"agentType":"Explore","description":"Look at the cart","model":"m"}"#).unwrap();
+
+        let read = || {
+            let mut replies = Replies { id: "c1".into(), turns: read_turns(&main, claude_entries) };
+            add_helpers("claude", &root, &main, &mut replies);
+            replies.turns.pop().unwrap()
+        };
+        let turn = read();
+        let kinds: Vec<_> = turn.steps.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds, ["say", "agent", "run"]);
+        assert_eq!((turn.tools, turn.steps[2].failed), (2, true));
+        assert_eq!(turn.steps[2].ended.as_deref(), Some("2026-12-22T00:00:06.000Z"));
+        assert!(turn.steps[1].ended.is_none());
+        let h = &turn.helpers[0];
+        assert_eq!((h.name.as_str(), h.role.as_deref(), h.done, h.tools), ("Look at the cart", Some("Explore"), false, 1));
+        assert_eq!((h.steps[0].kind, h.steps[0].label.as_str()), ("read", "cart.ts"));
+
+        let mut end = claude_says(json!([{"type":"text","text":"끝"}]));
+        end["message"]["stop_reason"] = json!("end_turn");
+        write(&helper, &[at(3, claude_user(json!("look"))), at(5, call), at(7, end)]);
+        assert!(read().helpers[0].done);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn follows_codex_and_copilot_helpers() {
+        let root = std::env::temp_dir().join(format!("reynr-helpers-{}", uuid::Uuid::new_v4()));
+        let day = root.join("sessions/2026/12/22");
+        let main = day.join("rollout-main.jsonl");
+        let t = "2026-12-22T00:00:01.000Z";
+        write(
+            &main,
+            &[
+                json!({"type":"session_meta","timestamp":t,"payload":{"id":"main","cwd":"/w"}}),
+                json!({"type":"response_item","timestamp":t,"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]}}),
+                json!({"type":"response_item","timestamp":t,"payload":{"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"cat a\"}"}}),
+                json!({"type":"response_item","timestamp":t,"payload":{"type":"function_call_output","call_id":"c1","output":"Process exited with code 1\n"}}),
+            ],
+        );
+        write(
+            &day.join("rollout-sub.jsonl"),
+            &[
+                json!({"type":"session_meta","timestamp":t,"payload":{"id":"sub","cwd":"/w","parent_thread_id":"main","agent_nickname":"Hubble"}}),
+                json!({"type":"response_item","timestamp":t,"payload":{"type":"function_call","call_id":"c2","name":"exec_command","arguments":"{\"cmd\":\"ls\"}"}}),
+                json!({"type":"event_msg","timestamp":t,"payload":{"type":"task_complete"}}),
+            ],
+        );
+        // A helper's conversation is never taken for the one in the terminal.
+        assert_eq!(codex_files(&root, Path::new("/w")), [main.clone()]);
+        let mut replies = Replies { id: "x".into(), turns: read_turns(&main, codex_entries) };
+        add_helpers("codex", &root, &main, &mut replies);
+        let turn = &replies.turns[0];
+        assert_eq!((turn.steps[0].kind, turn.steps[0].failed), ("read", true));
+        assert_eq!((turn.helpers[0].name.as_str(), turn.helpers[0].done, turn.helpers[0].tools), ("Hubble", true, 1));
+
+        let events = root.join("session-state/c/events.jsonl");
+        write(
+            &events,
+            &[
+                json!({"type":"user.message","timestamp":t,"data":{"content":"go"}}),
+                json!({"type":"subagent.started","agentId":"a1","timestamp":t,"data":{"agentName":"explore","agentDescription":"Look at part 1"}}),
+                json!({"type":"tool.execution_start","agentId":"a1","timestamp":t,"data":{"toolCallId":"t1","toolName":"view","arguments":{"path":"/w/a.ts"}}}),
+            ],
+        );
+        let mut replies = Replies { id: "c".into(), turns: read_turns(&events, copilot_entries) };
+        add_helpers("copilot", &root, &events, &mut replies);
+        let helper = &replies.turns[0].helpers[0];
+        assert!(replies.turns[0].steps.is_empty());
+        assert_eq!((helper.name.as_str(), helper.done, helper.steps[0].label.as_str()), ("Look at part 1", false, "w/a.ts"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn short_messages_do_not_pick_another_conversation() {
+        let turn = |p: &str, r: &str| ReplyTurn { prompt: p.into(), reply: r.into(), ..ReplyTurn::default() };
+        let earlier = "장바구니 합계를 고쳤습니다. 테스트도 모두 통과했습니다.";
+        let screen = letters("로그인 화면을 바꿨습니다. 색도 맞췄습니다. 해줘");
+        assert!(on_screen(&[turn("합계 확인", earlier), turn("해줘", "")], &screen) < ON_SCREEN);
+        assert!(on_screen(&[turn("", "로그인 화면을 바꿨습니다. 색도 맞췄습니다."), turn("해줘", "")], &screen) >= ON_SCREEN);
     }
 }

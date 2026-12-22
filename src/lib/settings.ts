@@ -54,6 +54,7 @@ export interface AppSettings {
   fontSize: number;
   fontFamily: TerminalFontId;
   checkUpdates: boolean;
+  showActivity: boolean;
 }
 
 const SETTINGS_KEY = "reynr.settings.v1";
@@ -66,6 +67,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 13,
   fontFamily: "system",
   checkUpdates: true,
+  showActivity: true,
 };
 
 export function loadSettings(): AppSettings {
@@ -96,6 +98,7 @@ export function loadSettings(): AppSettings {
         typeof parsed?.checkUpdates === "boolean"
           ? parsed.checkUpdates
           : DEFAULT_SETTINGS.checkUpdates,
+      showActivity: parsed?.showActivity !== false,
     };
   } catch {
     return DEFAULT_SETTINGS;

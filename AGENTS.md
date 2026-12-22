@@ -38,6 +38,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
   - `replies.rs`: CLI가 이 컴퓨터에 남긴 대화 기록에서 답변만 읽는다(아래 "답변 보기")
   - `history.rs`: 작업 기록(아래)
   - `collab.rs`: 작업끼리 맡기기와 `reynr task` 명령(아래)
+  - `checks.rs`: 사용자가 정한 검사 명령 실행·멈추기
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
 - **저장소**: `reynrhq/reynr`(2026-12에 `dev-aiden`에서 옮김). `dev-aiden/reynr`를 다시 만들면 예전 버전의 새 버전 확인과 Homebrew 연결이 끊기므로 만들지 않는다. 앱 식별자 `dev.aiden.reynr`는 저장된 데이터 위치라 바꾸지 않는다
@@ -67,11 +68,23 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 지시 내용은 저장하지 않는다. 제목은 바뀐 파일 이름. 자동 기록만 200개·30일로 정리하고 체크포인트는 지우지 않는다
 - 체크포인트를 저장하면 `기록` 탭을 열고 그 항목을 펼친다. 저장만 하고 어디 있는지 알려 주지 않는 화면을 만들지 않는다
 
+## 확인하고 커밋하기 (`lib/reviewQueue.ts`, `lib/useReviewQueue.ts`, `lib/useReviewedFiles.ts`, `GitSafetyPanel.tsx`)
+- 확인할 작업 = 대답을 기다리는 작업 + 확인하지 않은 자동 기록(`TurnInfo.session`)이 있는 작업 + 보지 않은 사이 끝난 작업. 기다리는 것이 먼저다
+- 확인함은 파일 내용의 id(`git_file_ids`)와 함께 localStorage에 둔다. 내용이 달라지면 풀린다. `git_commit_and_push`는 커밋 직전에 id를 다시 비교하고 다르면 거부한다. 이 비교를 빼지 않는다
+- 확인한 파일이 있으면 그것만, 없으면 모든 변경을 커밋한다. 어느 쪽인지 버튼 옆에 항상 쓴다
+- 검사(`CheckRow.tsx`, `lib/useChecks.ts`, `checks.rs`)는 사용자가 정한 명령만 실행한다. 자동 실행은 프로젝트마다 켠다. 검사 뒤 파일 내용이 바뀌면 오래된 결과로 표시한다
+
+## 다른 CLI (`lib/customClis.ts`)
+- 사용자가 적은 명령을 그대로 실행할 뿐이다. OSC로 상태를 보낸 적이 없으면 "상태 모름"이고, 화면 글자로 추측한 상태를 쓰지 않는다
+
+## 지시 이동
+- ⌘↑/⌘↓(Windows는 Ctrl+Shift+↑/↓). 세 CLI는 화면 전체를 다시 그려 스크롤할 줄이 없으므로 답변 보기에서 이동한다. 셸은 Enter를 누른 줄로 이동한다
+
 ## 작업끼리 맡기기 (`collab.rs`, `HandOffDialog.tsx`)
 - 받는 에이전트의 터미널에 사용자가 하듯 입력한다. CLI의 승인 질문과 샌드박스가 그대로 적용된다. 셸에는 절대 입력하지 않는다
 - 입력해도 되는 때만 보낸다: OSC 상태가 `done`·`idle`, 사용자가 쓰던 글이 없음, 폴더 신뢰 질문이 아님. 확인 질문 중에 Enter를 보내면 승인이 되어 버리므로 이 조건을 느슨하게 하지 않는다
 - 답변은 CLI가 남긴 대화 기록(`replies.rs`)에서 읽어 맡긴 작업에 전달한다
-- 에이전트가 스스로 맡기는 것(`~/.reynr/bin/reynr task`)은 프로젝트마다 사용자가 켜야 하고, 사용자 입력 없이 20번까지만 된다. 새 작업의 지시는 셸 명령줄이 아니라 `REYNR_PROMPT` 환경 변수로 넘긴다
+- 에이전트가 스스로 맡기는 것(`~/.reynr/bin/reynr task`)은 프로젝트마다 사용자가 켜야 하고, 사용자 입력 없이 20번까지만 된다. 새 작업의 지시는 셸 명령줄이 아니라 `REYNR_PROMPT` 환경 변수로 넘긴다(Windows는 아래)
 
 ## 다른 기기에서 이어 하기 (`RemoteDialog.tsx`)
 - 공식 CLI의 원격 기능(Claude `/remote-control`, Copilot `/remote`)을 켜 줄 뿐이다. Reynr는 서버를 두거나 포트를 열지 않는다. 대화가 각 회사 서버를 거친다는 것을 켜기 전에 알린다. Codex는 실행 중인 터미널에서 켤 방법이 없어 버튼을 두지 않는다
@@ -82,17 +95,39 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - `writeSession`은 세션마다 부른 순서대로 보낸다
 - 터미널이 앞에 나오면 커서를 돌려준다(`focusRequest`)
 
+## 팝업 키보드 (`lib/useDialog.ts`)
+- 모든 팝업은 `useDialog`를 쓴다. 열릴 때 커서를 가져와 입력이 뒤의 터미널로 가지 않게 하고, Esc로 닫고, 닫으면 커서를 돌려준다
+
+## Windows
+- 콘솔(ConPTY)은 프로그램이 끝나도 출력을 닫지 않는다. 종료는 `child.wait()`로 알고 콘솔을 닫는다. 세션을 닫을 때 상태 잠금을 잡고 있으면 멈출 수 있으므로 `LiveSession::end`는 잠금 밖에서 부른다
+- 새 작업의 지시는 인자로 넘기지 않는다(npm `.cmd`가 `cmd.exe`를 거쳐 명령으로 실행될 수 있음). 준비된 터미널에 입력한다
+- OSC 답은 콘솔이 삼키므로 키 입력 형식(win32-input-mode)으로 보낸다
+- 실제 콘솔 동작은 `windows_console_runs_a_cli_from_start_to_end`가 CI의 Windows에서 확인한다. 이 테스트를 빼지 않는다
+- 터미널에서 Ctrl+V는 붙여넣기, 글자를 고른 Ctrl+C는 복사, 고르지 않은 Ctrl+C는 중단
+
 ## 답변 보기 (`RepliesPane.tsx`, `Markdown.tsx`, `replies.rs`)
 - 터미널 위의 `터미널 | 답변` 전환. 답변을 문서처럼 **읽기만** 한다. 입력칸을 넣지 않는다(질문과 확인은 터미널에서). 자체 채팅 화면이 아니다
-- `~/.claude/projects`, `~/.codex/sessions`, `~/.copilot/session-state`의 대화 기록만, 사용자가 답변 보기를 열었거나 일을 맡겼을 때만 읽는다. 저장·전송하지 않고 인증 파일은 읽지 않는다
+- `~/.claude/projects`, `~/.codex/sessions`, `~/.copilot/session-state`의 대화 기록만 읽는다. 읽는 때는 답변 보기나 진행 표시줄이 화면에 보일 때(진행 표시줄은 설정에서 끈다)와 일을 맡겼을 때뿐이다. 저장·전송하지 않고 인증 파일은 읽지 않는다
 - 기록 형식은 공개된 것이 아니다. 모르는 줄은 건너뛰고, 어느 대화인지 확실하지 않으면(터미널에 보이는 글과 60% 미만 일치) 추측하지 않고 터미널을 안내한다
+- 턴마다 거쳐 온 단계(읽기·찾기·실행·수정·생각)를 접어 둔 한 줄로 보여 준다. 바뀐 줄 수는 같은 턴의 작업 기록에서만 가져오고, 같은 폴더에서 다른 작업이 함께 돌았으면 보여 주지 않는다
+- 보조 에이전트: Claude는 `<대화>/subagents/agent-*.jsonl`, Codex는 부모 id가 적힌 별도 대화, Copilot은 같은 파일의 `agentId`
+- ` ```mermaid ` 블록은 그림으로 그린다(`Diagram.tsx`, 필요할 때만 불러옴). `securityLevel: "strict"`이고 링크는 동작하지 않는다. 못 그리면 글자로 남긴다
 - 답변 속 HTML은 글자로만, 그림은 링크로만 보여 준다(외부 서버에 접속하지 않게)
+
+## 진행 표시줄 (`Activity.tsx`, `lib/activity.ts`, `lib/useConversation.ts`)
+- 터미널 아래 한 줄에 지금 하는 일과 시간을, 보조 에이전트가 일할 때는 카드를 보여 준다. 누르면 한 일이 모두 펼쳐진다. 읽기 전용이다
+- 줄은 항상 같은 높이로 둔다. 나타났다 사라지면 터미널 크기가 바뀌어 화면이 흔들린다
+- 새 지시가 기록에 적히기 전에는 이전 지시의 단계를 보여 주지 않는다(`isCurrent`)
+
+## CLI 설치 (`InstallDialog.tsx`)
+- 설치 안 된 CLI를 누르면 공식 npm 명령을 보여 주고, 사용자가 누르면 보이는 터미널에서 실행한다. npm이 없으면 Node.js 안내. 관리자 권한을 요구하거나 숨어서 실행하지 않는다
 
 ## 테마 (`lib/themes.ts`)
 - 기본 `mint`는 `src/index.css`의 값, 나머지는 색상 두 개로 밝기 단계를 계산한다. 새 테마는 `PALETTES`에 한 줄 추가하고, 테스트가 글자 대비(4.5:1)를 확인한다. 터미널 배경·커서도 테마를 따른다
 
 ## 화면 디자인
 - 기준은 `docs/ko/design.md`. 색은 `src/index.css`의 토큰만 쓰고 컴포넌트에 `#색상값`을 넣지 않는다 (예외: `lib/themes.ts`). 이모지 대신 `LineIcon`
+- 팝업은 `reynr-overlay`+`reynr-dialog`, 버튼은 `reynr-btn`·`reynr-btn-soft`·`reynr-btn-primary`를 쓴다. 팝업에 배경 흐림(`backdrop-blur`)이나 `transform` 움직임을 넣지 않는다(macOS에서 글자가 번진다). 본문 13px, 보조 글 12px 이상
 - 화면 버전 표시는 `package.json`에서 읽는다
 
 ## 작업 방식

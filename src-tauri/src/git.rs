@@ -2,8 +2,9 @@ use crate::history::{self, TurnInfo, TURN_REF_PREFIX};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CHECKPOINT_REF_PREFIX: &str = "refs/reynr/checkpoints/";
@@ -975,20 +976,63 @@ fn git_merge_worktree_sync(
     Ok(format!("{branch_name} 병합 완료"))
 }
 
+/// Whether the workspace holds anything the project folder does not have yet.
+fn has_unmerged_work(dir: &Path, wt_dir: &Path) -> bool {
+    let clean = run_git(wt_dir, &["status", "--porcelain"])
+        .is_ok_and(|o| o.status.success() && o.stdout.iter().all(u8::is_ascii_whitespace));
+    let merged = run_git(wt_dir, &["rev-parse", "HEAD"])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .and_then(|head| run_git(dir, &["merge-base", "--is-ancestor", &head, "HEAD"]).ok())
+        .is_some_and(|o| o.status.success());
+    !clean || !merged
+}
+
+/// Returns whether unmerged work was backed up as a checkpoint before deleting.
 fn git_remove_worktree_sync(
     project_dir: String,
     worktree_path: String,
     branch_name: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let dir = Path::new(&project_dir);
+    let wt_dir = Path::new(&worktree_path);
     if !dir.is_dir() {
         return Err("프로젝트 폴더를 찾을 수 없습니다.".to_string());
     }
-    let _ = run_git(dir, &["worktree", "remove", "--force", &worktree_path]);
-    if is_app_branch(&branch_name) {
-        let _ = run_git(dir, &["branch", "-D", &branch_name]);
+    if !is_app_branch(&branch_name) {
+        return Err("Reynr가 만든 작업 공간만 지울 수 있습니다.".to_string());
     }
-    Ok(())
+    let mut backed_up = false;
+    if wt_dir.is_dir() {
+        // The folder may be left over from an earlier try; it is no workspace of its own then.
+        let is_workspace = wt_dir.join(".git").exists();
+        if is_workspace && has_unmerged_work(dir, wt_dir) {
+            create_checkpoint_internal(wt_dir, &format!("작업 공간 정리 전 자동 백업 ({branch_name})"))
+                .map_err(|e| format!("백업하지 못해 지우지 않았습니다: {e}"))?;
+            backed_up = true;
+        }
+        // Windows keeps a folder locked until the programs that were running in it are gone.
+        for attempt in 0..10 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+            let out = run_git(dir, &["worktree", "remove", "--force", &worktree_path])?;
+            // Git forgets the workspace even when some files could not be deleted.
+            if !out.status.success() && !wt_dir.join(".git").exists() {
+                let _ = fs::remove_dir_all(wt_dir);
+            }
+            if !wt_dir.exists() {
+                break;
+            }
+        }
+        if wt_dir.exists() {
+            return Err(format!("다른 프로그램이 사용 중이라 폴더를 지우지 못했습니다: {worktree_path}"));
+        }
+    }
+    let _ = run_git(dir, &["worktree", "prune"]);
+    let _ = run_git(dir, &["branch", "-D", &branch_name]);
+    Ok(backed_up)
 }
 
 #[tauri::command]
@@ -1023,7 +1067,7 @@ pub async fn git_remove_worktree(
     project_dir: String,
     worktree_path: String,
     branch_name: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         git_remove_worktree_sync(project_dir, worktree_path, branch_name)
     })
@@ -1031,10 +1075,137 @@ pub async fn git_remove_worktree(
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+/// Run git with `input` on its standard input, for lists too long for a command line.
+fn run_git_with_input(dir: &Path, args: &[&str], input: &str) -> Result<std::process::Output, String> {
+    let mut child = git_command(dir)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to run git: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // Git may stop reading early; its own error says more than a broken pipe.
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    child.wait_with_output().map_err(|e| format!("Failed to run git: {e}"))
+}
+
+/// A deleted file has contents to review too: that it is gone.
+const DELETED_FILE_ID: &str = "deleted";
+
+/// Identifies what each file contains right now. Folders and submodules are left out.
+fn git_file_ids_sync(project_dir: &str, paths: &[String]) -> Result<HashMap<String, String>, String> {
+    let dir = Path::new(project_dir);
+    let mut ids = HashMap::new();
+    let mut files = Vec::new();
+    for path in paths {
+        check_rel_path(path)?;
+        match fs::symlink_metadata(dir.join(path)) {
+            Ok(m) if m.is_file() && !path.contains('\n') => files.push(path.as_str()),
+            Ok(m) if m.file_type().is_symlink() => {
+                if let Ok(target) = fs::read_link(dir.join(path)) {
+                    ids.insert(path.clone(), format!("link:{}", target.to_string_lossy()));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                ids.insert(path.clone(), DELETED_FILE_ID.to_string());
+            }
+            _ => {}
+        }
+    }
+    if !files.is_empty() {
+        let out = run_git_with_input(dir, &["hash-object", "--stdin-paths"], &(files.join("\n") + "\n"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        let hashes = String::from_utf8_lossy(&out.stdout).into_owned();
+        ids.extend(files.iter().map(|p| p.to_string()).zip(hashes.lines().map(str::to_string)));
+    }
+    Ok(ids)
+}
+
+#[tauri::command]
+pub async fn git_file_ids(
+    project_dir: String,
+    paths: Vec<String>,
+) -> Result<HashMap<String, String>, String> {
+    tauri::async_runtime::spawn_blocking(move || git_file_ids_sync(&project_dir, &paths))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+fn git_error(out: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if stderr.is_empty() { String::from_utf8_lossy(&out.stdout).trim().to_string() } else { stderr }
+}
+
+/// Commit only these files, as they were when the user looked at them. Anything else, staged or
+/// not, stays as it is.
+fn commit_reviewed(dir: &Path, message: &str, files: &HashMap<String, String>) -> Result<(), String> {
+    let mut paths: Vec<String> = files.keys().cloned().collect();
+    paths.sort();
+    let now = git_file_ids_sync(&dir.to_string_lossy(), &paths)?;
+    let changed: Vec<&str> =
+        paths.iter().filter(|p| now.get(*p) != files.get(*p)).map(String::as_str).collect();
+    if !changed.is_empty() {
+        return Err(format!(
+            "확인한 뒤에 다시 바뀐 파일이 있어 커밋하지 않았습니다. 다시 확인해 주세요: {}",
+            changed.join(", ")
+        ));
+    }
+
+    const FROM_INPUT: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+    // Git commits a path only once it knows it.
+    let listed = run_git(dir, &["ls-files", "-z"])?;
+    let known: std::collections::HashSet<String> = nul_fields(&listed.stdout).into_iter().collect();
+    let new: Vec<&str> = paths
+        .iter()
+        .filter(|p| !known.contains(*p) && files[*p] != DELETED_FILE_ID)
+        .map(String::as_str)
+        .collect();
+    let new_input = new.join("\0");
+    if !new.is_empty() {
+        let args = ["--literal-pathspecs", "add", "-N", FROM_INPUT[0], FROM_INPUT[1]];
+        let out = run_git_with_input(dir, &args, &new_input)?;
+        if !out.status.success() {
+            return Err(git_error(&out));
+        }
+    }
+    let args =
+        ["--literal-pathspecs", "commit", "-m", message, "--only", FROM_INPUT[0], FROM_INPUT[1]];
+    let out = run_git_with_input(dir, &args, &paths.join("\0"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    if !new.is_empty() {
+        let args = ["--literal-pathspecs", "rm", "--cached", "-q", "-f", FROM_INPUT[0], FROM_INPUT[1]];
+        let _ = run_git_with_input(dir, &args, &new_input);
+    }
+    Err(git_error(&out))
+}
+
+/// Push the current branch, setting its upstream the first time.
+fn push_branch(dir: &Path) -> Result<(), String> {
+    if run_git(dir, &["push"])?.status.success() {
+        return Ok(());
+    }
+    let out = run_git(dir, &["push", "-u", "origin", "HEAD"])?;
+    if out.status.success() { Ok(()) } else { Err(git_error(&out)) }
+}
+
+#[tauri::command]
+pub async fn git_push(project_dir: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || push_branch(Path::new(&project_dir)))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
 fn git_commit_and_push_sync(
     project_dir: String,
     message: String,
     push: bool,
+    files: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
     let dir = Path::new(&project_dir);
     if !dir.is_dir() || !is_git_repo(dir) {
@@ -1045,16 +1216,17 @@ fn git_commit_and_push_sync(
         return Err("커밋 메시지를 입력해 주세요.".to_string());
     }
 
-    let add_out = run_git(dir, &["add", "-A"])?;
-    if !add_out.status.success() {
-        return Err(String::from_utf8_lossy(&add_out.stderr).trim().to_string());
-    }
-
-    let commit_out = run_git(dir, &["commit", "-m", trimmed])?;
-    if !commit_out.status.success() {
-        let stderr = String::from_utf8_lossy(&commit_out.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&commit_out.stdout).trim().to_string();
-        return Err(if !stderr.is_empty() { stderr } else { stdout });
+    match files.filter(|f| !f.is_empty()) {
+        Some(files) => commit_reviewed(dir, trimmed, &files)?,
+        None => {
+            // Only what the list shows: the project may be a folder inside a larger repository.
+            for args in [&["add", "-A", "--", "."][..], &["commit", "-m", trimmed]] {
+                let out = run_git(dir, args)?;
+                if !out.status.success() {
+                    return Err(git_error(&out));
+                }
+            }
+        }
     }
 
     let short_sha = run_git(dir, &["rev-parse", "--short", "HEAD"])
@@ -1064,29 +1236,24 @@ fn git_commit_and_push_sync(
         .unwrap_or_default();
 
     if push {
-        let push_out = run_git(dir, &["push"])?;
-        if !push_out.status.success() {
-            // Retry with -u origin HEAD for newly created branches without upstream.
-            let retry_out = run_git(dir, &["push", "-u", "origin", "HEAD"])?;
-            if !retry_out.status.success() {
-                let err = String::from_utf8_lossy(&retry_out.stderr).trim().to_string();
-                return Err(format!("커밋({short_sha})은 완료되었으나 푸시에 실패했습니다: {err}"));
-            }
-        }
+        push_branch(dir)
+            .map_err(|e| format!("커밋({short_sha})은 완료되었으나 푸시에 실패했습니다: {e}"))?;
         return Ok(format!("커밋 및 푸시 완료 ({short_sha})"));
     }
 
     Ok(format!("커밋 완료 ({short_sha})"))
 }
 
+/// `files` maps each reviewed file to what it contained then; without it everything is committed.
 #[tauri::command]
 pub async fn git_commit_and_push(
     project_dir: String,
     message: String,
     push: bool,
+    files: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        git_commit_and_push_sync(project_dir, message, push)
+        git_commit_and_push_sync(project_dir, message, push, files)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -1095,6 +1262,78 @@ pub async fn git_commit_and_push(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn commit_repo() -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("reynr-commit-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("한글 폴더")).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.name", "t"],
+            &["config", "user.email", "t@t"],
+            &["config", "core.autocrlf", "false"],
+        ] {
+            assert!(run_git(&dir, args).unwrap().status.success());
+        }
+        for name in ["a.txt", "b.txt", "gone.txt"] {
+            fs::write(dir.join(name), "1\n").unwrap();
+        }
+        assert!(run_git(&dir, &["add", "-A"]).unwrap().status.success());
+        assert!(run_git(&dir, &["commit", "-qm", "i"]).unwrap().status.success());
+        let path = dir.to_string_lossy().into_owned();
+        (dir, path)
+    }
+
+    fn committed(dir: &Path) -> Vec<String> {
+        let out = run_git(dir, &["show", "--name-only", "--format=", "-z", "HEAD"]).unwrap();
+        nul_fields(&out.stdout)
+    }
+
+    #[test]
+    fn commits_only_reviewed_files_and_keeps_the_rest() {
+        let (dir, path) = commit_repo();
+        let new = "한글 폴더/새 파일.txt".to_string();
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        fs::write(dir.join("b.txt"), "2\n").unwrap();
+        fs::write(dir.join(&new), "new\n").unwrap();
+        fs::write(dir.join("other.txt"), "other\n").unwrap();
+        fs::remove_file(dir.join("gone.txt")).unwrap();
+        assert!(run_git(&dir, &["add", "b.txt"]).unwrap().status.success());
+
+        let files =
+            git_file_ids_sync(&path, &["a.txt".into(), "gone.txt".into(), new.clone()]).unwrap();
+        assert_eq!(files["gone.txt"], DELETED_FILE_ID);
+        git_commit_and_push_sync(path.clone(), "m".into(), false, Some(files)).unwrap();
+        let mut names = committed(&dir);
+        names.sort();
+        assert_eq!(names, ["a.txt", "gone.txt", new.as_str()]);
+        let left: Vec<String> =
+            git_status_sync(path).unwrap().files.into_iter().map(|f| f.path).collect();
+        assert_eq!(left, ["b.txt", "other.txt"]);
+        let staged = run_git(&dir, &["diff", "--cached", "--name-only"]).unwrap();
+        assert_eq!(String::from_utf8_lossy(&staged.stdout).trim(), "b.txt");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refuses_files_changed_after_review_and_undoes_a_failed_commit() {
+        let (dir, path) = commit_repo();
+        fs::write(dir.join("a.txt"), "2\n").unwrap();
+        fs::write(dir.join("n.txt"), "n\n").unwrap();
+        let files = git_file_ids_sync(&path, &["a.txt".into(), "n.txt".into()]).unwrap();
+        fs::write(dir.join("a.txt"), "3\n").unwrap();
+        let commit = |files| git_commit_and_push_sync(path.clone(), "m".into(), false, Some(files));
+        assert!(commit(files).unwrap_err().contains("a.txt"));
+
+        // An unfinished merge makes Git refuse to commit only some files.
+        let head = run_git(&dir, &["rev-parse", "HEAD"]).unwrap().stdout;
+        fs::write(dir.join(".git/MERGE_HEAD"), head).unwrap();
+        let files = git_file_ids_sync(&path, &["n.txt".into()]).unwrap();
+        assert!(commit(files).is_err());
+        let known = run_git(&dir, &["ls-files", "n.txt"]).unwrap();
+        assert!(known.stdout.is_empty(), "a new file must go back to being unknown to git");
+        assert_eq!(fs::read_to_string(dir.join("n.txt")).unwrap(), "n\n");
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn creates_and_restores_checkpoint_without_touching_head() {
@@ -1419,8 +1658,20 @@ mod tests {
             "done"
         );
 
-        git_remove_worktree_sync(repo_str, wt.path.clone(), wt.branch).expect("remove worktree");
+        let backed_up = git_remove_worktree_sync(repo_str.clone(), wt.path.clone(), wt.branch).expect("remove worktree");
+        assert!(!backed_up, "everything was merged");
         assert!(!Path::new(&wt.path).exists());
+
+        // Work that was never merged stays available as a checkpoint of the project.
+        let wt = git_create_worktree_sync(repo_str.clone(), Some("drop".into()), false).unwrap();
+        fs::write(Path::new(&wt.path).join("draft.txt"), "unmerged\n").unwrap();
+        assert!(git_remove_worktree_sync(repo_str.clone(), wt.path.clone(), wt.branch).unwrap());
+        assert!(!Path::new(&wt.path).exists());
+        let saved = run_git(&repo, &["for-each-ref", "--format=%(refname)", CHECKPOINT_REF_PREFIX]).unwrap();
+        let kept = String::from_utf8_lossy(&saved.stdout).lines().any(|r| {
+            run_git(&repo, &["show", &format!("{r}:draft.txt")]).is_ok_and(|o| o.stdout == b"unmerged\n")
+        });
+        assert!(kept);
 
         let _ = fs::remove_dir_all(&root);
     }

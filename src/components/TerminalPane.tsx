@@ -7,12 +7,13 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
-import { registerTerminal } from "../lib/terminalText";
+import { markEntered, registerTerminal } from "../lib/terminalText";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import {
   attachSession,
   isMacOS,
+  isWindows,
   isTauriRuntime,
   onPtyExit,
   onPtyOutput,
@@ -155,6 +156,7 @@ export function TerminalPane({
     searchRef.current = searchAddon;
 
     const mac = isMacOS();
+    const windows = isWindows();
     const hangul = mac ? attachHangulInput(term, container) : null;
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
@@ -174,7 +176,7 @@ export function TerminalPane({
         : ev.ctrlKey && !ev.altKey && key === "c" && (ev.shiftKey || term.hasSelection());
       const isPaste = mac
         ? ev.metaKey && !ev.ctrlKey && !ev.altKey && key === "v"
-        : ev.ctrlKey && ev.shiftKey && !ev.altKey && key === "v";
+        : ev.ctrlKey && !ev.altKey && key === "v" && (ev.shiftKey || windows);
       const isFind = mac
         ? ev.metaKey && !ev.ctrlKey && !ev.altKey && key === "f"
         : ev.ctrlKey && ev.shiftKey && !ev.altKey && key === "f";
@@ -184,6 +186,9 @@ export function TerminalPane({
         if (selection) {
           void navigator.clipboard.writeText(selection);
         }
+        ev.preventDefault();
+        // Ctrl+C is also "stop": with the selection gone, the next press reaches the program.
+        if (!mac) term.clearSelection();
         return false;
       }
 
@@ -216,6 +221,21 @@ export function TerminalPane({
           ev.code === "Numpad0");
 
       if (isZoom) {
+        return false;
+      }
+
+      // Search, split and settings belong to the app window. xterm.js would send Ctrl+K and Ctrl+\\
+      // to the program and keep them from getting there.
+      if (!mac && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && (key === "k" || key === "\\" || key === ",")) {
+        return false;
+      }
+
+      // Moving between instructions is handled by the app window.
+      if (
+        (ev.key === "ArrowUp" || ev.key === "ArrowDown") &&
+        !ev.altKey &&
+        (mac ? ev.metaKey && !ev.ctrlKey && !ev.shiftKey : ev.ctrlKey && ev.shiftKey && !ev.metaKey)
+      ) {
         return false;
       }
 
@@ -252,6 +272,7 @@ export function TerminalPane({
     };
 
     const dataDisposable = term.onData((data) => {
+      if (data === "\r") markEntered(sessionId);
       // When user answers a heuristic blocked prompt, clear blocked state back to working.
       if (!oscSupported && heuristicState === "blocked" && (data.includes("\r") || data.length > 0)) {
         heuristicState = "working";
@@ -382,7 +403,6 @@ export function TerminalPane({
             if (attached.data) {
               term.write(attached.data);
             }
-            term.writeln(`\r\n\x1b[90m[${tr(langRef.current, "백그라운드 세션에 다시 연결되었습니다", "Reconnected to background session")}]\x1b[0m`);
             void resizeSession(sessionId, term.cols || 80, term.rows || 24);
           }
         } else {
@@ -572,7 +592,7 @@ export function TerminalPane({
 
       {/* Keep padding on outer wrapper so FitAddon measures containerRef's exact inner height without clipping the bottom row */}
       <div
-        className="flex-1 min-h-0 min-w-0 pl-4 pr-2 pt-3 pb-2 flex flex-col"
+        className="flex-1 min-h-0 min-w-0 pl-5 pr-3 pt-4 pb-2 flex flex-col"
         onClick={() => termRef.current?.focus()}
       >
         <div ref={containerRef} className="flex-1 min-h-0 min-w-0 overflow-hidden" />
