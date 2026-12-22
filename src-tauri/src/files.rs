@@ -22,8 +22,7 @@ const IGNORED_DIRS: &[&str] = &[
     ".vscode",
 ];
 
-const MAX_READ_BYTES: usize = 128 * 1024;
-const MAX_READ_LINES: usize = 800;
+const MAX_READ_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SEARCH_MATCHES: usize = 100;
 const MAX_SEARCH_FILE_BYTES: u64 = 512 * 1024;
 
@@ -40,7 +39,6 @@ pub struct FilePreview {
     pub rel_path: String,
     pub content: String,
     pub truncated: bool,
-    pub total_lines: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,28 +126,30 @@ fn read_project_file_sync(project_dir: String, rel_path: String) -> Result<FileP
         return Err("바이너리 파일은 미리보기할 수 없습니다.".to_string());
     }
 
-    let mut truncated = bytes.len() > MAX_READ_BYTES;
-    let slice = if truncated {
-        &bytes[..MAX_READ_BYTES]
-    } else {
-        &bytes[..]
-    };
-    let text = String::from_utf8_lossy(slice);
-    let all_lines: Vec<&str> = text.lines().collect();
-    let total_lines = all_lines.len();
-    let content = if total_lines > MAX_READ_LINES {
-        truncated = true;
-        all_lines[..MAX_READ_LINES].join("\n")
-    } else {
-        text.into_owned()
-    };
+    let truncated = bytes.len() > MAX_READ_BYTES;
+    let content = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_READ_BYTES)]).into_owned();
 
     Ok(FilePreview {
         rel_path: normalize_rel(&root, &target),
         content,
         truncated,
-        total_lines,
     })
+}
+
+/// Changes whenever the file is written; None when it does not exist.
+fn project_file_stamp_sync(project_dir: String, rel_path: String) -> Result<Option<String>, String> {
+    let (root, _) = resolve_safe_path(&project_dir, None)?;
+    if fs::symlink_metadata(root.join(&rel_path)).is_err() {
+        return Ok(None);
+    }
+    let (_, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
+    let meta = fs::metadata(&target).map_err(|e| format!("파일 읽기 실패: {e}"))?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    Ok(Some(format!("{modified}-{}", meta.len())))
 }
 
 fn try_rg_search(root: &Path, query: &str) -> Option<Vec<SearchMatch>> {
@@ -289,6 +289,8 @@ fn search_project_text_sync(
 
 const MAX_NAME_MATCHES: usize = 200;
 const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
+/// The frontend matches this text to offer reload/overwrite.
+const WRITE_CONFLICT: &str = "FILE_CHANGED_ON_DISK";
 
 fn walk_name_search(root: &Path, dir: &Path, query_lower: &str, out: &mut Vec<FileEntry>) {
     if out.len() >= MAX_NAME_MATCHES {
@@ -355,6 +357,7 @@ fn write_project_file_sync(
     project_dir: String,
     rel_path: String,
     content: String,
+    expected: String,
 ) -> Result<(), String> {
     if content.len() > MAX_WRITE_BYTES {
         return Err("파일이 너무 커서 저장할 수 없습니다.".to_string());
@@ -363,6 +366,11 @@ fn write_project_file_sync(
     let (_, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
     if !target.is_file() {
         return Err("파일이 아닙니다.".to_string());
+    }
+    // An agent may have edited the file since the editor loaded it; never overwrite that silently.
+    let current = fs::read(&target).map_err(|e| format!("파일 읽기 실패: {e}"))?;
+    if current != expected.as_bytes() {
+        return Err(WRITE_CONFLICT.to_string());
     }
     fs::write(&target, content).map_err(|e| format!("파일 저장 실패: {e}"))
 }
@@ -382,9 +390,10 @@ pub async fn write_project_file(
     project_dir: String,
     rel_path: String,
     content: String,
+    expected: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        write_project_file_sync(project_dir, rel_path, content)
+        write_project_file_sync(project_dir, rel_path, content, expected)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -406,6 +415,16 @@ pub async fn read_project_file(
     rel_path: String,
 ) -> Result<FilePreview, String> {
     tauri::async_runtime::spawn_blocking(move || read_project_file_sync(project_dir, rel_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn project_file_stamp(
+    project_dir: String,
+    rel_path: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || project_file_stamp_sync(project_dir, rel_path))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
 }
@@ -468,11 +487,24 @@ mod tests {
         assert!(ignored.is_empty());
 
         // Editing an existing file writes it; new files and traversal are refused
-        write_project_file_sync(root_str.clone(), "src/hello.ts".into(), "edited\n".into())
+        write_project_file_sync(root_str.clone(), "src/hello.ts".into(), "edited\n".into(), preview.content.clone())
             .expect("write");
         assert_eq!(fs::read_to_string(root.join("src/hello.ts")).unwrap(), "edited\n");
-        assert!(write_project_file_sync(root_str.clone(), "src/new.ts".into(), "x".into()).is_err());
-        assert!(write_project_file_sync(root_str, "../evil.txt".into(), "x".into()).is_err());
+
+        // Saving from an outdated copy must not overwrite what is on disk now.
+        let stale = write_project_file_sync(root_str.clone(), "src/hello.ts".into(), "mine\n".into(), preview.content);
+        assert_eq!(stale.unwrap_err(), WRITE_CONFLICT);
+        assert_eq!(fs::read_to_string(root.join("src/hello.ts")).unwrap(), "edited\n");
+
+        // Long files load whole, so they can be edited.
+        fs::write(root.join("src/long.ts"), "line\n".repeat(20_000)).unwrap();
+        let long = read_project_file_sync(root_str.clone(), "src/long.ts".into()).unwrap();
+        assert!(!long.truncated && long.content.len() == 100_000);
+
+        assert!(project_file_stamp_sync(root_str.clone(), "src/long.ts".into()).unwrap().is_some());
+        assert!(project_file_stamp_sync(root_str.clone(), "src/gone.ts".into()).unwrap().is_none());
+        assert!(write_project_file_sync(root_str.clone(), "src/new.ts".into(), "x".into(), String::new()).is_err());
+        assert!(write_project_file_sync(root_str, "../evil.txt".into(), "x".into(), String::new()).is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

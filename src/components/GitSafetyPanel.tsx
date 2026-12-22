@@ -1,13 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
 import type { Project } from "../lib/projects";
 import {
-  diffLineNumbers,
   formatCrossReviewPrompt,
   formatReviewNotesPrompt,
-  loadReviewNotes,
-  saveReviewNotes,
-  type ReviewNote,
 } from "../lib/review";
 import {
   commitAndPushGit,
@@ -15,18 +11,19 @@ import {
   createGitCheckpoint,
   fetchGhPrComments,
   getGhPrStatus,
-  getGitFileDiff,
   getGitStatus,
   initGitRepo,
   listGitCheckpoints,
   openExternalUrl,
   restoreGitCheckpoint,
+  revertGitFile,
   type ChangedFile,
   type GhPrStatus,
   type GitCheckpoint,
 } from "../lib/tauri";
 
 import type { UiLanguage } from "../lib/settings";
+import { useReviewNotes } from "../lib/useReviewNotes";
 
 export interface GitSafetyPanelProps {
   lang?: UiLanguage;
@@ -39,9 +36,10 @@ export interface GitSafetyPanelProps {
   onBranchDetected?: (projectId: string, isGitRepo: boolean, branch: string | null) => void;
   onChangedCount?: (count: number) => void;
   onNotice?: (title: string, body: string) => void;
+  /** File shown in the centre, highlighted in the list. */
+  activePath: string | null;
+  onOpenDiff: (path: string, line?: number) => void;
 }
-
-const MAX_DIFF_LINES = 400;
 
 function formatRelativeTime(unixSeconds: number, isKo: boolean): string {
   if (!unixSeconds) return "";
@@ -70,19 +68,14 @@ export function GitSafetyPanel({
   onBranchDetected,
   onChangedCount,
   onNotice,
+  activePath,
+  onOpenDiff,
 }: GitSafetyPanelProps) {
   const isKo = lang === "ko";
   const [tab, setTab] = useState<"changes" | "checkpoints">("changes");
   const [isRepo, setIsRepo] = useState<boolean>(true);
   const [files, setFiles] = useState<ChangedFile[]>([]);
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [diffText, setDiffText] = useState<string>("");
-  const [diffLoading, setDiffLoading] = useState<boolean>(false);
-
-  const [selectedDiffIndex, setSelectedDiffIndex] = useState<number | null>(null);
-  const [feedbackOpen, setFeedbackOpen] = useState<boolean>(false);
-  const [feedbackText, setFeedbackText] = useState<string>("");
-  const [notesByPath, setNotesByPath] = useState<Record<string, ReviewNote[]>>({});
+  const [confirmRevertPath, setConfirmRevertPath] = useState<string | null>(null);
 
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [cpLabel, setCpLabel] = useState<string>("");
@@ -106,20 +99,7 @@ export function GitSafetyPanel({
   const projectPath = project?.path ?? null;
   const projectBranch = project?.branch ?? null;
   const projectName = project?.name ?? "";
-  const notes = useMemo(
-    () => (projectPath ? (notesByPath[projectPath] ?? loadReviewNotes(projectPath)) : []),
-    [notesByPath, projectPath]
-  );
-  const updateNotes = (next: ReviewNote[]) => {
-    if (!projectPath) return;
-    saveReviewNotes(projectPath, next);
-    setNotesByPath((prev) => ({ ...prev, [projectPath]: next }));
-  };
-
-  // A line picked in one diff means nothing in another.
-  useEffect(() => {
-    setSelectedDiffIndex(null);
-  }, [projectPath, selectedPath, diffText]);
+  const [notes, updateNotes] = useReviewNotes(projectPath);
 
   useEffect(() => {
     if (!projectPath || !isRepo) {
@@ -141,7 +121,6 @@ export function GitSafetyPanel({
 
   const inFlightRef = useRef(false);
   const lastFilesSigRef = useRef("");
-  const [filesVersion, setFilesVersion] = useState(0);
 
   const refreshAll = useCallback(async () => {
     if (!projectId || !projectPath || inFlightRef.current) return;
@@ -157,20 +136,13 @@ export function GitSafetyPanel({
       if (nextSig !== lastFilesSigRef.current) {
         lastFilesSigRef.current = nextSig;
         setFiles(summary.files);
-        setFilesVersion((v) => v + 1);
       }
 
       if (summary.is_repo) {
         const cps = await listGitCheckpoints(projectPath);
         setCheckpoints(cps);
-        setSelectedPath((prev) => {
-          if (prev && summary.files.some((f) => f.path === prev)) return prev;
-          return summary.files[0]?.path ?? null;
-        });
       } else {
         setCheckpoints([]);
-        setSelectedPath(null);
-        setDiffText("");
       }
     } catch (err) {
       setErrorMsg(String(err));
@@ -182,11 +154,10 @@ export function GitSafetyPanel({
   // Initial load + gentle 5s polling (paused when window is unfocused)
   useEffect(() => {
     lastFilesSigRef.current = "";
+    setConfirmRevertPath(null);
     if (!projectId || !projectPath) {
       setFiles([]);
       setCheckpoints([]);
-      setSelectedPath(null);
-      setDiffText("");
       onCountRef.current?.(0);
       return;
     }
@@ -197,29 +168,6 @@ export function GitSafetyPanel({
     }, 5000);
     return () => clearInterval(timer);
   }, [projectId, projectPath, refreshTrigger, refreshAll]);
-
-  // Fetch diff only when selected file or filesVersion actually changes
-  useEffect(() => {
-    if (!projectPath || !isRepo || !selectedPath) {
-      setDiffText("");
-      return;
-    }
-    let cancelled = false;
-    setDiffLoading(true);
-    void getGitFileDiff(projectPath, selectedPath)
-      .then((text) => {
-        if (!cancelled) setDiffText(text);
-      })
-      .catch((err) => {
-        if (!cancelled) setDiffText(isKo ? `Diff를 불러오지 못했습니다: ${String(err)}` : `Failed to load diff: ${String(err)}`);
-      })
-      .finally(() => {
-        if (!cancelled) setDiffLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectPath, isRepo, selectedPath, filesVersion]);
 
   const handleInitGit = async () => {
     if (!projectPath) return;
@@ -257,6 +205,26 @@ export function GitSafetyPanel({
     }
   };
 
+  const handleRevertFile = async (path: string) => {
+    if (!projectPath) return;
+    setBusy(true);
+    try {
+      await revertGitFile(projectPath, path);
+      setConfirmRevertPath(null);
+      onNoticeRef.current?.(
+        isKo ? "마지막 커밋 상태로 되돌림" : "Reverted to the last commit",
+        isKo
+          ? `${path} · 직전 상태는 체크포인트에 백업했습니다.`
+          : `${path} · The previous state was saved as a checkpoint.`
+      );
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleRestore = async (cp: GitCheckpoint) => {
     if (!projectPath) return;
     setBusy(true);
@@ -282,39 +250,12 @@ export function GitSafetyPanel({
       <div className="flex-1 p-4 flex items-center justify-center text-center">
         <p className="text-xs text-zinc-500 leading-relaxed">
           {isKo
-            ? "프로젝트를 선택하면 실시간 변경 파일, 간단 Diff, Git 체크포인트가 여기에 표시됩니다."
-            : "Select a project to inspect live changed files, inline diffs, and Git checkpoints."}
+            ? "프로젝트를 선택하면 실시간 변경 파일과 Git 체크포인트가 여기에 표시됩니다."
+            : "Select a project to inspect live changed files and Git checkpoints."}
         </p>
       </div>
     );
   }
-
-  const allDiffLines = diffText ? diffText.split("\n") : [];
-  const visibleDiffLines = allDiffLines.slice(0, MAX_DIFF_LINES);
-  const lineNumbers = diffLineNumbers(visibleDiffLines);
-  const notedLines = new Set(
-    notes.filter((n) => n.filePath === selectedPath).map((n) => `${n.line}|${n.lineText}`)
-  );
-  const selectedLineText = selectedDiffIndex === null ? null : visibleDiffLines[selectedDiffIndex];
-  const selectedLineNumber = selectedDiffIndex === null ? null : lineNumbers[selectedDiffIndex];
-
-  const closeFeedback = () => {
-    setFeedbackText("");
-    setSelectedDiffIndex(null);
-    setFeedbackOpen(false);
-  };
-  const draftNote = (): ReviewNote | null => {
-    const comment = feedbackText.trim();
-    if (!comment || !selectedPath) return null;
-    return {
-      id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      filePath: selectedPath,
-      line: selectedLineNumber,
-      lineText: selectedLineText,
-      comment,
-    };
-  };
-  const truncatedLines = Math.max(0, allDiffLines.length - MAX_DIFF_LINES);
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -344,14 +285,6 @@ export function GitSafetyPanel({
             {isKo ? `체크포인트 (${checkpoints.length})` : `Checkpoints (${checkpoints.length})`}
           </button>
         </div>
-        <button
-          type="button"
-          onClick={() => void refreshAll()}
-          className="px-1.5 py-0.5 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
-          title={isKo ? "새로고침" : "Refresh"}
-        >
-          <LineIcon name="refresh" />
-        </button>
       </div>
 
       {errorMsg && (
@@ -382,213 +315,103 @@ export function GitSafetyPanel({
       ) : tab === "changes" ? (
         <div className="flex-1 flex flex-col min-h-0">
           {/* Changed files list */}
-          <div className="p-2 border-b border-hairline max-h-48 overflow-y-auto space-y-1">
+          <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
             {files.length === 0 ? (
               <div className="py-4 text-center text-xs text-zinc-500">
                 {isKo ? "변경된 파일이 없습니다." : "No changed files."}
               </div>
             ) : (
               files.map((f) => {
-                const selected = f.path === selectedPath;
                 const statusColor =
                   f.status === "A"
                     ? "text-emerald-400"
                     : f.status === "D"
                       ? "text-rose-400"
                       : "text-amber-400";
+                const isFolder = f.path.endsWith("/");
+                const slash = f.path.lastIndexOf("/", f.path.length - 2) + 1;
                 return (
-                  <button
-                    key={f.path}
-                    type="button"
-                    onClick={() => setSelectedPath(f.path)}
-                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-xs text-left transition ${
-                      selected
-                        ? "bg-zinc-800"
-                        : "hover:bg-zinc-800/50"
-                    }`}
-                    title={f.path}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className={`font-mono font-bold shrink-0 ${statusColor}`}>
-                        {f.status}
-                      </span>
-                      <span className="font-mono text-zinc-200 truncate">{f.path}</span>
+                  <div key={f.path}>
+                    <div
+                      className={`group flex items-center rounded-lg text-xs transition ${
+                        f.path === activePath ? "bg-zinc-800" : "hover:bg-zinc-800/50"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        disabled={isFolder}
+                        onClick={() => onOpenDiff(f.path)}
+                        className="flex-1 min-w-0 flex items-center gap-2 pl-2 py-1.5 text-left"
+                        title={
+                          isFolder
+                            ? isKo
+                              ? `${f.path} (파일이 많은 새 폴더)`
+                              : `${f.path} (new folder with many files)`
+                            : isKo
+                              ? `${f.path}\n이전 내용과 나란히 비교`
+                              : `${f.path}\nCompare with the last commit`
+                        }
+                      >
+                        <span className={`font-mono font-bold shrink-0 ${statusColor}`}>{f.status}</span>
+                        <span className="min-w-0 truncate">
+                          <span className="text-zinc-200">{f.path.slice(slash)}</span>
+                          <span className="ml-1.5 text-[11px] text-zinc-500">{f.path.slice(0, slash)}</span>
+                        </span>
+                        <span className="ml-auto pr-1 font-mono text-[11px] shrink-0 flex items-center gap-1">
+                          {f.additions > 0 && <span className="text-emerald-400">+{f.additions}</span>}
+                          {f.deletions > 0 && <span className="text-rose-400">-{f.deletions}</span>}
+                        </span>
+                      </button>
+                      {!isFolder && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            setConfirmRevertPath((prev) => (prev === f.path ? null : f.path))
+                          }
+                          aria-label={isKo ? `${f.path} 되돌리기` : `Revert ${f.path}`}
+                          title={isKo ? "마지막 커밋 상태로 되돌리기" : "Revert to the last commit"}
+                          className="reynr-icon-btn shrink-0"
+                        >
+                          <LineIcon name="restore" />
+                        </button>
+                      )}
                     </div>
-                    <div className="font-mono text-[11px] shrink-0 flex items-center gap-1">
-                      {f.additions > 0 && <span className="text-emerald-400">+{f.additions}</span>}
-                      {f.deletions > 0 && <span className="text-rose-400">-{f.deletions}</span>}
-                    </div>
-                  </button>
+                    {confirmRevertPath === f.path && (
+                      <div className="mt-1 mb-1.5 p-2 rounded-lg bg-amber-950/50 text-[11px] text-amber-200 space-y-1.5">
+                        <p>
+                          {f.status === "A"
+                            ? isKo
+                              ? "마지막 커밋에 없는 새 파일이라 삭제됩니다. 지금 상태는 체크포인트에 백업합니다."
+                              : "The last commit doesn't have this file, so it will be deleted. A checkpoint is saved first."
+                            : isKo
+                              ? "이 파일만 마지막 커밋 상태로 되돌립니다. 지금 상태는 체크포인트에 백업합니다."
+                              : "Only this file goes back to the last commit. A checkpoint is saved first."}
+                        </p>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRevertPath(null)}
+                            className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition"
+                          >
+                            {isKo ? "취소" : "Cancel"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRevertFile(f.path)}
+                            className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition"
+                          >
+                            {f.status === "A" ? (isKo ? "삭제" : "Delete") : isKo ? "되돌리기" : "Revert"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 );
               })
             )}
           </div>
-
-          {/* Simple Diff Viewer */}
-          <div className="flex-1 flex flex-col min-h-0">
-            <div className="px-3 py-1.5 border-b border-hairline flex items-center justify-between gap-2 text-xs">
-              <span className="font-mono text-zinc-300 truncate">
-                {selectedPath ?? (isKo ? "파일을 선택하세요" : "Select a file")}
-              </span>
-              {selectedPath && hasActiveSession && onSendFeedback ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedDiffIndex(null);
-                    setFeedbackOpen((v) => !v);
-                  }}
-                  className="text-[11px] text-blue-400 hover:underline shrink-0"
-                  title={
-                    isKo
-                      ? "현재 파일에 대한 수정 피드백을 활성 에이전트에게 전송"
-                      : "Send feedback on this file to active agent"
-                  }
-                >
-                  {isKo ? "피드백" : "Feedback"}
-                </button>
-              ) : (
-                <span className="text-zinc-500 shrink-0">Diff</span>
-              )}
-            </div>
-            <div className="flex-1 overflow-auto p-2.5 font-mono text-[11px] leading-relaxed bg-zinc-950 space-y-0.5">
-              {diffLoading ? (
-                <div className="text-zinc-500">{isKo ? "불러오는 중…" : "Loading…"}</div>
-              ) : visibleDiffLines.length === 0 ? (
-                <div className="text-zinc-500">
-                  {isKo ? "표시할 변경 내용이 없습니다." : "No diff to display."}
-                </div>
-              ) : (
-                <>
-                  {visibleDiffLines.map((line, i) => {
-                    const isSelectedLine = feedbackOpen && selectedDiffIndex === i;
-                    const selectable = Boolean(selectedPath && hasActiveSession && onSendFeedback);
-                    const baseCls = selectable ? "cursor-pointer hover:ring-1 hover:ring-blue-500/60" : "";
-                    const hasNote = notedLines.has(`${lineNumbers[i]}|${line}`);
-                    const selCls = isSelectedLine
-                      ? "ring-1 ring-blue-400"
-                      : hasNote
-                        ? "border-l-2 border-blue-400"
-                        : "";
-                    const onClickLine = selectable
-                      ? () => {
-                          setSelectedDiffIndex(i);
-                          setFeedbackOpen(true);
-                        }
-                      : undefined;
-
-                    if (line.startsWith("+") && !line.startsWith("+++")) {
-                      return (
-                        <div
-                          key={i}
-                          onClick={onClickLine}
-                          className={`px-1 rounded bg-emerald-950/60 text-emerald-300 whitespace-pre ${baseCls} ${selCls}`}
-                          title={selectable ? (isKo ? "클릭해 이 줄에 의견 달기" : "Click to comment on this line") : undefined}
-                        >
-                          {line}
-                        </div>
-                      );
-                    }
-                    if (line.startsWith("-") && !line.startsWith("---")) {
-                      return (
-                        <div
-                          key={i}
-                          onClick={onClickLine}
-                          className={`px-1 rounded bg-rose-950/60 text-rose-300 whitespace-pre ${baseCls} ${selCls}`}
-                          title={selectable ? (isKo ? "클릭해 이 줄에 의견 달기" : "Click to comment on this line") : undefined}
-                        >
-                          {line}
-                        </div>
-                      );
-                    }
-                    if (line.startsWith("@@")) {
-                      return (
-                        <div key={i} className="px-1 text-blue-400 whitespace-pre">
-                          {line}
-                        </div>
-                      );
-                    }
-                    return (
-                      <div
-                        key={i}
-                        onClick={onClickLine}
-                        className={`px-1 text-zinc-400 whitespace-pre ${baseCls} ${selCls}`}
-                      >
-                        {line}
-                      </div>
-                    );
-                  })}
-                  {truncatedLines > 0 && (
-                    <div className="pt-2 text-zinc-500">
-                      {isKo
-                        ? `… ${truncatedLines}줄 생략됨 (성능을 위해 상위 ${MAX_DIFF_LINES}줄만 표시)`
-                        : `… ${truncatedLines} lines hidden (showing the first ${MAX_DIFF_LINES} for performance)`}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Comment composer: collect several notes, or send one right away */}
-            {feedbackOpen && selectedPath && hasActiveSession && onSendFeedback && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const note = draftNote();
-                  if (!note) return;
-                  updateNotes([...notes, note]);
-                  closeFeedback();
-                }}
-                className="p-2.5 border-t border-blue-500/50 bg-zinc-900 space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-blue-300 truncate font-mono">
-                    {selectedLineText
-                      ? `${selectedLineNumber ?? ""} ${selectedLineText.trim()}`
-                      : selectedPath}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={closeFeedback}
-                    aria-label={isKo ? "의견 입력 닫기" : "Close comment box"}
-                    className="text-zinc-500 hover:text-zinc-200 shrink-0"
-                  >
-                    <LineIcon name="close" />
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  autoFocus
-                  value={feedbackText}
-                  onChange={(e) => setFeedbackText(e.target.value)}
-                  placeholder={
-                    isKo ? "수정할 내용 입력… (Enter로 모으기)" : "What should change? (Enter to add)"
-                  }
-                  className="w-full px-2 py-1 rounded bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
-                />
-                <div className="flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!feedbackText.trim()}
-                    onClick={() => {
-                      const note = draftNote();
-                      if (!note) return;
-                      onSendFeedback(formatReviewNotesPrompt([note]));
-                      closeFeedback();
-                    }}
-                    className="px-2.5 py-1 rounded border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 disabled:opacity-45 text-xs text-zinc-200 transition"
-                  >
-                    {isKo ? "이것만 바로 전송" : "Send just this"}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!feedbackText.trim()}
-                    className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-xs font-medium text-white transition"
-                  >
-                    {isKo ? "의견 모으기" : "Add comment"}
-                  </button>
-                </div>
-              </form>
-            )}
 
             {/* Collected review notes */}
             {notes.length > 0 && onSendFeedback && (
@@ -598,8 +421,7 @@ export function GitSafetyPanel({
                     <li key={n.id} className="flex items-start gap-1.5 text-xs">
                       <button
                         type="button"
-                        onClick={() => setSelectedPath(n.filePath)}
-                        disabled={!files.some((f) => f.path === n.filePath)}
+                        onClick={() => onOpenDiff(n.filePath, n.lineText?.startsWith("- ") ? undefined : (n.line ?? undefined))}
                         className="flex-1 min-w-0 text-left"
                         title={n.lineText ?? n.filePath}
                       >
@@ -611,7 +433,7 @@ export function GitSafetyPanel({
                       </button>
                       <button
                         type="button"
-                        onClick={() => updateNotes(notes.filter((o) => o.id !== n.id))}
+                        onClick={() => updateNotes((prev) => prev.filter((o) => o.id !== n.id))}
                         aria-label={isKo ? "의견 삭제" : "Delete comment"}
                         className="text-zinc-500 hover:text-rose-400 shrink-0"
                       >
@@ -625,7 +447,7 @@ export function GitSafetyPanel({
                   disabled={!hasActiveSession}
                   onClick={() => {
                     onSendFeedback(formatReviewNotesPrompt(notes));
-                    updateNotes([]);
+                    updateNotes(() => []);
                   }}
                   className="w-full px-2.5 py-1.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-xs font-medium text-white transition"
                 >
@@ -639,7 +461,6 @@ export function GitSafetyPanel({
                 </button>
               </section>
             )}
-          </div>
 
           {/* Footer Quick Actions: Commit & Push + GitHub PR + Cross-review + Checkpoint */}
           <div className="p-2.5 border-t border-hairline space-y-1.5">

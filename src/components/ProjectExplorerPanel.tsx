@@ -1,16 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-import { FileViewerModal } from "./FileViewerModal";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronIcon, FileTypeIcon, FolderIcon, LineIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import type { UiLanguage } from "../lib/settings";
 import {
   listProjectFiles,
-  readProjectFile,
   searchProjectFiles,
   searchProjectText,
   type FileEntry,
-  type FilePreview,
   type SearchMatch,
 } from "../lib/tauri";
 
@@ -19,6 +16,9 @@ export interface ProjectExplorerPanelProps {
   project: Project | null;
   hasActiveSession?: boolean;
   onSendToAgent?: (prompt: string) => void;
+  /** File shown in the centre, highlighted in the tree. */
+  activePath: string | null;
+  onOpenFile: (path: string, line?: number) => void;
 }
 
 export function ProjectExplorerPanel({
@@ -26,6 +26,8 @@ export function ProjectExplorerPanel({
   project,
   hasActiveSession = false,
   onSendToAgent,
+  activePath,
+  onOpenFile,
 }: ProjectExplorerPanelProps) {
   const [mode, setMode] = useState<"tree" | "search">("tree");
   const [childrenByDir, setChildrenByDir] = useState<Record<string, FileEntry[]>>({});
@@ -37,8 +39,6 @@ export function ProjectExplorerPanel({
   const [matches, setMatches] = useState<SearchMatch[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
 
-  const [preview, setPreview] = useState<FilePreview | null>(null);
-  const [highlightLine, setHighlightLine] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // 파일 트리 위 파일명 검색 (하위 폴더까지)
@@ -99,8 +99,6 @@ export function ProjectExplorerPanel({
   useEffect(() => {
     setChildrenByDir({});
     setExpandedDirs(new Set());
-    setPreview(null);
-    setHighlightLine(null);
     setMatches([]);
     setHasSearched(false);
     setErrorMsg(null);
@@ -109,6 +107,31 @@ export function ProjectExplorerPanel({
       void loadDir("");
     }
   }, [projectPath, loadDir]);
+
+  // Follow files added or removed outside the tree, e.g. by an agent.
+  const loadedDirsRef = useRef<string[]>([]);
+  loadedDirsRef.current = Object.keys(childrenByDir).filter((d) => d === "" || expandedDirs.has(d));
+  useEffect(() => {
+    if (!projectPath) return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      if (!document.hasFocus()) return;
+      for (const dir of loadedDirsRef.current) {
+        void listProjectFiles(projectPath, dir || undefined)
+          .then((list) => {
+            if (cancelled) return;
+            setChildrenByDir((prev) =>
+              JSON.stringify(prev[dir]) === JSON.stringify(list) ? prev : { ...prev, [dir]: list }
+            );
+          })
+          .catch(() => {});
+      }
+    }, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [projectPath]);
 
   const toggleDir = (relPath: string) => {
     setExpandedDirs((prev) => {
@@ -138,18 +161,6 @@ export function ProjectExplorerPanel({
       if (!childrenByDir[d]) void loadDir(d);
     });
     setNameQuery("");
-  };
-
-  const openFile = async (relPath: string, line?: number) => {
-    if (!projectPath) return;
-    setErrorMsg(null);
-    try {
-      const data = await readProjectFile(projectPath, relPath);
-      setPreview(data);
-      setHighlightLine(line ?? null);
-    } catch (err) {
-      setErrorMsg(String(err));
-    }
   };
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -198,7 +209,7 @@ export function ProjectExplorerPanel({
     }
     return items.map((item) => {
       const isOpen = expandedDirs.has(item.rel_path);
-      const isSelected = preview?.rel_path === item.rel_path;
+      const isSelected = activePath === item.rel_path;
       return (
         <div key={item.rel_path}>
           <button
@@ -207,7 +218,7 @@ export function ProjectExplorerPanel({
               if (item.is_dir) {
                 toggleDir(item.rel_path);
               } else {
-                void openFile(item.rel_path);
+                onOpenFile(item.rel_path);
               }
             }}
             style={{ paddingLeft: `${depth * 12 + 8}px` }}
@@ -262,20 +273,6 @@ export function ProjectExplorerPanel({
             {t(lang, "textSearch")}
           </button>
         </div>
-        {mode === "tree" && (
-          <button
-            type="button"
-            onClick={() => {
-              setChildrenByDir({});
-              setExpandedDirs(new Set());
-              void loadDir("");
-            }}
-            className="px-1.5 py-0.5 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
-            title={isKo ? "새로고침" : "Refresh"}
-          >
-            <LineIcon name="refresh" />
-          </button>
-        )}
       </div>
 
       {errorMsg && (
@@ -284,7 +281,7 @@ export function ProjectExplorerPanel({
         </div>
       )}
 
-      {/* Main list area (Tree or Search Results) — always full height since preview opens as modal */}
+      {/* Main list area (Tree or Search Results) */}
       <div className="flex-1 flex flex-col min-h-0">
         {mode === "tree" ? (
           <div className="flex-1 flex flex-col min-h-0">
@@ -325,7 +322,7 @@ export function ProjectExplorerPanel({
                         key={item.rel_path}
                         type="button"
                         onClick={() =>
-                          item.is_dir ? revealDir(item.rel_path) : void openFile(item.rel_path)
+                          item.is_dir ? revealDir(item.rel_path) : onOpenFile(item.rel_path)
                         }
                         className="w-full px-2 py-1 text-left flex items-center gap-1.5 text-xs text-zinc-300 hover:bg-zinc-800/60 transition"
                         title={item.rel_path}
@@ -376,7 +373,7 @@ export function ProjectExplorerPanel({
                     <div className="flex items-center justify-between gap-1.5">
                       <button
                         type="button"
-                        onClick={() => void openFile(m.rel_path, m.line_number)}
+                        onClick={() => onOpenFile(m.rel_path, m.line_number)}
                         className="text-left font-mono text-[11px] text-blue-300 hover:underline truncate flex items-center gap-1.5 min-w-0"
                         title={`${m.rel_path}:${m.line_number}`}
                       >
@@ -403,7 +400,7 @@ export function ProjectExplorerPanel({
                     </div>
                     <button
                       type="button"
-                      onClick={() => void openFile(m.rel_path, m.line_number)}
+                      onClick={() => onOpenFile(m.rel_path, m.line_number)}
                       className="w-full text-left font-mono text-[11px] text-zinc-400 truncate block"
                     >
                       {m.line_text}
@@ -415,23 +412,6 @@ export function ProjectExplorerPanel({
           </div>
         )}
       </div>
-
-      {preview && projectPath && (
-        <FileViewerModal
-          key={preview.rel_path}
-          lang={lang}
-          projectPath={projectPath}
-          preview={preview}
-          highlightLine={highlightLine}
-          hasActiveSession={hasActiveSession}
-          onSendToAgent={onSendToAgent}
-          onClose={() => {
-            setPreview(null);
-            setHighlightLine(null);
-          }}
-          onSaved={(next) => setPreview(next)}
-        />
-      )}
     </div>
   );
 }

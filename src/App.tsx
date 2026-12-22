@@ -1,6 +1,7 @@
 import logoUrl from "./assets/reynr-logo.png";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
+import { FileTabStrip } from "./components/FileTabStrip";
 import { LineIcon, SessionKindIcon } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
@@ -54,7 +55,6 @@ import {
   mergeGitWorktree,
   onMenuCloseTab,
   openExternalUrl,
-  openInKitroom,
   openProjectWindow,
   pickProjectDirectory,
   removeGitWorktree,
@@ -66,7 +66,11 @@ import {
   type SessionMeta,
   type StatusUpdate,
 } from "./lib/tauri";
+import { useFileTabs } from "./lib/useFileTabs";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
+
+// The editor is only downloaded into the window when a file is first opened.
+const FileTabPane = lazy(() => import("./components/FileTabPane"));
 
 interface InAppToast {
   id: string;
@@ -770,10 +774,53 @@ export default function App() {
   const mac = isMacOS();
   const modSymbol = mac ? "⌘" : "Ctrl+";
 
-  // ⌘W (macOS 메뉴) / Ctrl+Shift+W: 앱을 끄지 않고 포커스된 터미널 탭(세션)만 닫는다.
+  // 독립 작업 공간에서 도는 세션이면 그 폴더의 파일과 변경 내용을 본다.
+  const activeSession = activeProjectSessions.find((s) => s.id === activeSessionId) ?? null;
+  const inspectedProject =
+    activeProject && activeSession?.worktreePath
+      ? {
+          ...activeProject,
+          path: activeSession.worktreePath,
+          branch: activeSession.worktreeBranch ?? activeProject.branch,
+        }
+      : activeProject;
+  const inspectedPath = inspectedProject?.path ?? null;
+  const fileTabs = useFileTabs(inspectedPath);
+  const { showTerminal } = fileTabs;
+  const visibleTabs = fileTabs.tabs.filter((t) => t.root === inspectedPath);
+
+  // 다른 작업을 고르면 파일 대신 그 작업의 터미널을 보여 준다.
+  useEffect(() => showTerminal(), [activeSessionId, showTerminal]);
+
+  const sendToActiveAgent = (prompt: string, title: string) => {
+    if (!activeSessionId || !activeWorkspaceId) return;
+    void submitPrompt(activeSessionId, prompt);
+    showNotice(title, prompt);
+  };
+  const showNotice = (title: string, body: string) => {
+    const toastId = `toast-${Date.now()}`;
+    setToasts((list) => [
+      ...list.slice(-3),
+      {
+        id: toastId,
+        projectId: activeWorkspaceId ?? "",
+        sessionId: activeSessionId ?? "",
+        title,
+        body,
+        kind: "done",
+      },
+    ]);
+    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== toastId)), 4000);
+  };
+
+  // ⌘W (macOS 메뉴) / Ctrl+Shift+W: 앱을 끄지 않고 보고 있는 파일 탭이나 포커스된 터미널 탭(세션)만 닫는다.
   // 2분할이면 키보드 포커스가 있는 쪽 패인을 닫고, 없으면 주 패인을 닫는다.
   const closeFocusedTabRef = useRef<() => void>(() => {});
   closeFocusedTabRef.current = () => {
+    if (fileTabs.active) {
+      fileTabs.close(fileTabs.active.id);
+      return;
+    }
     const pane = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(
       "[data-session-pane]"
     );
@@ -804,6 +851,7 @@ export default function App() {
     if (!next) return;
     setActiveProjectId(next.projectId);
     setActiveSessionByProject((prev) => ({ ...prev, [next.projectId]: next.id }));
+    showTerminal();
   };
 
   // Global keyboard shortcuts (⌘K / Ctrl+K command palette, split, new task, preview, settings)
@@ -1013,6 +1061,7 @@ export default function App() {
         onSelect: () => {
           setActiveProjectId(sess.projectId);
           setActiveSessionByProject((prev) => ({ ...prev, [sess.projectId]: sess.id }));
+          showTerminal();
         },
       });
     }
@@ -1241,34 +1290,13 @@ export default function App() {
           onSelectSession={(projectId, sessionId) => {
             setActiveProjectId(projectId);
             setActiveSessionByProject((prev) => ({ ...prev, [projectId]: sessionId }));
+            showTerminal();
           }}
           onCloseSession={closeSession}
           onOpenNewSession={(projectId) => setModalProjectId(projectId)}
           onLaunchQuickChat={(title, command) => void launchQuickChat(title, command)}
           onOpenProjectWindow={(projectId, projectName) => {
             void openProjectWindow(projectId, projectName);
-          }}
-          onOpenKitroom={() => {
-            void openInKitroom(activeProject?.path).then((status) => {
-              if (status === "not_installed") {
-                void openExternalUrl("https://github.com/dev-aiden/kitroom/releases/latest");
-                const toastId = `toast-${Date.now()}`;
-                setToasts((list) => [
-                  ...list.slice(-3),
-                  {
-                    id: toastId,
-                    projectId: activeProject?.id ?? "",
-                    sessionId: "",
-                    title: tr(langRef.current, "Kitroom이 설치되어 있지 않습니다", "Kitroom is not installed"),
-                    body: tr(langRef.current, "Kitroom 다운로드 페이지를 브라우저에서 열었습니다.", "Opened the Kitroom download page in your browser."),
-                    kind: "done",
-                  },
-                ]);
-                setTimeout(() => {
-                  setToasts((list) => list.filter((t) => t.id !== toastId));
-                }, 5000);
-              }
-            });
           }}
         />
 
@@ -1292,6 +1320,18 @@ export default function App() {
 
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
         <div className="reynr-card flex-1 flex flex-col min-w-0 min-h-0">
+          {visibleTabs.length > 0 && (
+            <FileTabStrip
+              lang={settings.language}
+              tabs={visibleTabs}
+              activeId={fileTabs.active?.id ?? null}
+              terminalDot={activeSession ? STATUS_BADGE[activeSession.status].dot : null}
+              onShowTerminal={showTerminal}
+              onActivate={fileTabs.activate}
+              onKeep={(id) => fileTabs.patch(id, { preview: false })}
+              onClose={fileTabs.close}
+            />
+          )}
           <main className="flex-1 flex min-w-0 min-h-0 relative">
           {!activeWorkspaceId ? (
             <div className="flex-1 flex items-center justify-center p-6 text-zinc-100">
@@ -1681,6 +1721,39 @@ export default function App() {
               </div>
             </div>
           )}
+            {/* Open files cover the terminals, which keep running and keep their size underneath. */}
+            {fileTabs.tabs.length > 0 && (
+              <div
+                className={`absolute inset-0 z-10 ${fileTabs.active ? "" : "invisible pointer-events-none"}`}
+                style={
+                  {
+                    "--editor-font": terminalFontCss,
+                    "--editor-size": `${fontSize}px`,
+                  } as React.CSSProperties
+                }
+              >
+                <Suspense fallback={null}>
+                  {fileTabs.tabs.map((tab) => (
+                    <FileTabPane
+                      key={tab.id}
+                      lang={settings.language}
+                      tab={tab}
+                      visible={tab.id === fileTabs.active?.id}
+                      confirmClose={tab.id === fileTabs.confirmCloseId}
+                      hasActiveSession={Boolean(activeSessionId)}
+                      onPatch={fileTabs.patch}
+                      onCancelClose={() => fileTabs.setConfirmCloseId(null)}
+                      onClose={fileTabs.forceClose}
+                      onFileChanged={() => setGitRefreshTick((n) => n + 1)}
+                      onNotice={showNotice}
+                      onSendToAgent={(prompt) =>
+                        sendToActiveAgent(prompt, tr(settings.language, "의견 전송됨", "Comment sent"))
+                      }
+                    />
+                  ))}
+                </Suspense>
+              </div>
+            )}
           </main>
           {activeSessionId && activeWorkspaceId && (
             <QuickPromptsBar
@@ -1724,15 +1797,6 @@ export default function App() {
 
         {/* Right Panel: Git Safety, Project File Explorer & Search, Localhost Mini Preview */}
         {rightOpen && (() => {
-          const activeSession = activeProjectSessions.find((s) => s.id === activeSessionId) ?? null;
-          const inspectedProject =
-            activeProject && activeSession?.worktreePath
-              ? {
-                  ...activeProject,
-                  path: activeSession.worktreePath,
-                  branch: activeSession.worktreeBranch ?? activeProject.branch,
-                }
-              : activeProject;
           const installedClis = clis.filter((c) => c.installed);
           const reviewerCli =
             installedClis.find((c) => c.command !== activeSession?.command) ??
@@ -1838,26 +1902,11 @@ export default function App() {
                   lang={settings.language}
                   project={inspectedProject}
                   hasActiveSession={Boolean(activeSessionId)}
-                  onSendToAgent={(prompt) => {
-                    if (!activeSessionId || !activeWorkspaceId) return;
-                    void submitPrompt(activeSessionId, prompt);
-                    const toastId = `toast-exp-${Date.now()}`;
-                    setToasts((list) => [
-                      ...list.slice(-3),
-                      {
-                        id: toastId,
-                        projectId: activeWorkspaceId,
-                        sessionId: activeSessionId,
-                        title:
-                          settings.language === "ko" ? "에이전트에 전달됨" : "Sent to agent",
-                        body: prompt,
-                        kind: "done",
-                      },
-                    ]);
-                    setTimeout(() => {
-                      setToasts((list) => list.filter((t) => t.id !== toastId));
-                    }, 3500);
-                  }}
+                  onSendToAgent={(prompt) =>
+                    sendToActiveAgent(prompt, tr(settings.language, "에이전트에 전달됨", "Sent to agent"))
+                  }
+                  activePath={fileTabs.active?.path ?? null}
+                  onOpenFile={(path, line) => fileTabs.open(path, "edit", line)}
                 />
               ) : (
                 <GitSafetyPanel
@@ -1866,25 +1915,11 @@ export default function App() {
                   refreshTrigger={gitRefreshTick}
                   hasActiveSession={Boolean(activeSessionId)}
                   crossReviewTargetLabel={reviewerCli?.name ?? null}
-                  onSendFeedback={(prompt) => {
-                    if (!activeSessionId || !activeProject) return;
-                    void submitPrompt(activeSessionId, prompt);
-                    const toastId = `toast-${Date.now()}`;
-                    setToasts((list) => [
-                      ...list.slice(-3),
-                      {
-                        id: toastId,
-                        projectId: activeProject.id,
-                        sessionId: activeSessionId,
-                        title: tr(langRef.current, "Diff 피드백 전송됨", "Diff feedback sent"),
-                        body: prompt,
-                        kind: "done",
-                      },
-                    ]);
-                    setTimeout(() => {
-                      setToasts((list) => list.filter((t) => t.id !== toastId));
-                    }, 4000);
-                  }}
+                  onSendFeedback={(prompt) =>
+                    sendToActiveAgent(prompt, tr(settings.language, "의견 전송됨", "Comments sent"))
+                  }
+                  activePath={fileTabs.active?.path ?? null}
+                  onOpenDiff={(path, line) => fileTabs.open(path, "diff", line)}
                   onCrossReview={(prompt) => {
                     if (!activeProject || !reviewerCli) return;
                     const existingReviewer = activeProjectSessions.find(
@@ -1917,24 +1952,7 @@ export default function App() {
                     );
                   }}
                   onChangedCount={setChangedCount}
-                  onNotice={(title, body) => {
-                    if (!activeProject) return;
-                    const toastId = `toast-${Date.now()}`;
-                    setToasts((list) => [
-                      ...list.slice(-3),
-                      {
-                        id: toastId,
-                        projectId: activeProject.id,
-                        sessionId: activeSessionId ?? "",
-                        title,
-                        body,
-                        kind: "done",
-                      },
-                    ]);
-                    setTimeout(() => {
-                      setToasts((list) => list.filter((t) => t.id !== toastId));
-                    }, 4500);
-                  }}
+                  onNotice={showNotice}
                 />
               )}
             </aside>
@@ -2006,6 +2024,7 @@ export default function App() {
                   ...prev,
                   [toast.projectId]: toast.sessionId,
                 }));
+                showTerminal();
                 dismissToast(toast.id);
               }}
               className={`pointer-events-auto cursor-pointer reynr-dialog p-3 rounded-xl bg-zinc-900 border shadow-2xl flex items-start justify-between gap-2 transition hover:border-zinc-600 hover:bg-zinc-800/60 ${
