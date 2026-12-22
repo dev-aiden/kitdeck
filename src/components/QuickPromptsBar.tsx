@@ -61,7 +61,7 @@ export function QuickPromptsBar({
   };
 
   return (
-    <div className="kitdeck-chrome text-zinc-100 shrink-0 border-t border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-xs">
+    <div className="reynr-chrome text-zinc-100 shrink-0 border-t border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-xs">
       <div className="flex items-center gap-1.5 overflow-x-auto">
         <button
           type="button"

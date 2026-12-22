@@ -15,6 +15,7 @@ const IGNORED_DIRS: &[&str] = &[
     ".venv",
     "venv",
     "__pycache__",
+    ".reynr-worktrees",
     ".kitdeck-worktrees",
     ".cache",
     ".idea",
@@ -427,7 +428,7 @@ mod tests {
     #[test]
     fn lists_reads_searches_and_blocks_path_traversal() {
         let root = std::env::temp_dir().join(format!(
-            "kitdeck-files-test-{}",
+            "reynr-files-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -435,8 +436,8 @@ mod tests {
         ));
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
-        fs::write(root.join("src/hello.ts"), "export const greet = 'Kitdeck';\n").unwrap();
-        fs::write(root.join("node_modules/pkg/index.js"), "Kitdeck ignored\n").unwrap();
+        fs::write(root.join("src/hello.ts"), "export const greet = 'Reynr';\n").unwrap();
+        fs::write(root.join("node_modules/pkg/index.js"), "Reynr ignored\n").unwrap();
 
         let root_str = root.to_string_lossy().into_owned();
 
@@ -446,14 +447,14 @@ mod tests {
         assert!(entries[0].is_dir);
 
         let preview = read_project_file_sync(root_str.clone(), "src/hello.ts".into()).expect("read");
-        assert!(preview.content.contains("Kitdeck"));
+        assert!(preview.content.contains("Reynr"));
         assert!(!preview.truncated);
 
         // Path traversal must be blocked
         let traversal = read_project_file_sync(root_str.clone(), "../etc/passwd".into());
         assert!(traversal.is_err());
 
-        let matches = search_project_text_sync(root_str.clone(), "kitdeck".into()).expect("search");
+        let matches = search_project_text_sync(root_str.clone(), "reynr".into()).expect("search");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].rel_path, "src/hello.ts");
         assert_eq!(matches[0].line_number, 1);

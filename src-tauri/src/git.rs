@@ -5,7 +5,22 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CHECKPOINT_REF_PREFIX: &str = "refs/kitdeck/checkpoints/";
+const CHECKPOINT_REF_PREFIX: &str = "refs/reynr/checkpoints/";
+/// Checkpoints made while the app was still called Kitdeck. Listed and restorable, never created.
+const LEGACY_CHECKPOINT_REF_PREFIX: &str = "refs/kitdeck/checkpoints/";
+const WORKTREE_BRANCH_PREFIX: &str = "reynr/";
+/// Worktree branches made while the app was still called Kitdeck. Mergeable and removable, never created.
+const LEGACY_WORKTREE_BRANCH_PREFIX: &str = "kitdeck/";
+
+fn checkpoint_id(ref_name: &str) -> Option<&str> {
+    ref_name
+        .strip_prefix(CHECKPOINT_REF_PREFIX)
+        .or_else(|| ref_name.strip_prefix(LEGACY_CHECKPOINT_REF_PREFIX))
+}
+
+fn is_app_branch(branch: &str) -> bool {
+    branch.starts_with(WORKTREE_BRANCH_PREFIX) || branch.starts_with(LEGACY_WORKTREE_BRANCH_PREFIX)
+}
 const MAX_DIFF_BYTES: usize = 120_000;
 const MAX_UNTRACKED_COUNT_BYTES: u64 = 256_000;
 const MAX_STATUS_FILES: usize = 300;
@@ -226,7 +241,7 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
     let ref_name = format!("{CHECKPOINT_REF_PREFIX}{id}");
 
     let tmp_index = std::env::temp_dir().join(format!(
-        "kitdeck-index-{}-{ts}",
+        "reynr-index-{}-{ts}",
         std::process::id()
     ));
 
@@ -274,10 +289,10 @@ fn create_checkpoint_internal(dir: &Path, label: &str) -> Result<GitCheckpoint, 
         commit_cmd.args(["-p", parent]);
     }
     commit_cmd.args(["-m", clean_label]);
-    commit_cmd.env("GIT_AUTHOR_NAME", "Kitdeck Checkpoint");
-    commit_cmd.env("GIT_AUTHOR_EMAIL", "checkpoint@kitdeck.local");
-    commit_cmd.env("GIT_COMMITTER_NAME", "Kitdeck Checkpoint");
-    commit_cmd.env("GIT_COMMITTER_EMAIL", "checkpoint@kitdeck.local");
+    commit_cmd.env("GIT_AUTHOR_NAME", "Reynr Checkpoint");
+    commit_cmd.env("GIT_AUTHOR_EMAIL", "checkpoint@reynr.local");
+    commit_cmd.env("GIT_COMMITTER_NAME", "Reynr Checkpoint");
+    commit_cmd.env("GIT_COMMITTER_EMAIL", "checkpoint@reynr.local");
 
     let commit_out = commit_cmd
         .output()
@@ -317,6 +332,7 @@ fn git_list_checkpoints_sync(project_dir: String) -> Result<Vec<GitCheckpoint>, 
             "--sort=-committerdate",
             "--format=%(refname)\t%(objectname:short)\t%(committerdate:unix)\t%(subject)",
             CHECKPOINT_REF_PREFIX,
+            LEGACY_CHECKPOINT_REF_PREFIX,
         ],
     )?;
 
@@ -331,10 +347,7 @@ fn git_list_checkpoints_sync(project_dir: String) -> Result<Vec<GitCheckpoint>, 
             continue;
         }
         let ref_name = parts[0].to_string();
-        let id = ref_name
-            .strip_prefix(CHECKPOINT_REF_PREFIX)
-            .unwrap_or(&ref_name)
-            .to_string();
+        let id = checkpoint_id(&ref_name).unwrap_or(&ref_name).to_string();
         let commit = parts[1].to_string();
         let created_at = parts[2].parse::<i64>().unwrap_or(0);
         let label = parts[3].to_string();
@@ -358,7 +371,7 @@ fn git_restore_checkpoint_sync(
     if !dir.is_dir() {
         return Err(format!("Project directory does not exist: {project_dir}"));
     }
-    if !ref_name.starts_with(CHECKPOINT_REF_PREFIX) || ref_name.contains("..") {
+    if checkpoint_id(&ref_name).is_none() || ref_name.contains("..") {
         return Err("Invalid checkpoint reference".to_string());
     }
 
@@ -535,14 +548,14 @@ fn git_create_worktree_sync(
         .map(|d| d.as_millis() % 10_000)
         .unwrap_or(0);
     let slug = format!("{base_slug}-{suffix}");
-    let branch = format!("kitdeck/{slug}");
+    let branch = format!("{WORKTREE_BRANCH_PREFIX}{slug}");
 
     let repo_name = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "repo".to_string());
     let parent = dir.parent().unwrap_or(dir);
-    let wt_root = parent.join(".kitdeck-worktrees").join(&repo_name);
+    let wt_root = parent.join(".reynr-worktrees").join(&repo_name);
     fs::create_dir_all(&wt_root).map_err(|e| format!("Failed to create worktree dir: {e}"))?;
     let wt_path = wt_root.join(&slug);
     let wt_path_str = wt_path.to_string_lossy().into_owned();
@@ -576,8 +589,8 @@ fn git_merge_worktree_sync(
     if !dir.is_dir() || !wt_dir.is_dir() {
         return Err("작업 공간 폴더를 찾을 수 없습니다.".to_string());
     }
-    if !branch_name.starts_with("kitdeck/") {
-        return Err("Kitdeck이 만든 브랜치만 병합할 수 있습니다.".to_string());
+    if !is_app_branch(&branch_name) {
+        return Err("Reynr가 만든 브랜치만 병합할 수 있습니다.".to_string());
     }
 
     // 1. Auto-backup the main repository before merging.
@@ -591,12 +604,12 @@ fn git_merge_worktree_sync(
             return Err(String::from_utf8_lossy(&add_out.stderr).trim().to_string());
         }
         let commit_out = Command::new("git")
-            .args(["commit", "-m", &format!("Kitdeck worktree: {branch_name}")])
+            .args(["commit", "-m", &format!("Reynr worktree: {branch_name}")])
             .current_dir(wt_dir)
-            .env("GIT_AUTHOR_NAME", "Kitdeck")
-            .env("GIT_AUTHOR_EMAIL", "worktree@kitdeck.local")
-            .env("GIT_COMMITTER_NAME", "Kitdeck")
-            .env("GIT_COMMITTER_EMAIL", "worktree@kitdeck.local")
+            .env("GIT_AUTHOR_NAME", "Reynr")
+            .env("GIT_AUTHOR_EMAIL", "worktree@reynr.local")
+            .env("GIT_COMMITTER_NAME", "Reynr")
+            .env("GIT_COMMITTER_EMAIL", "worktree@reynr.local")
             .output()
             .map_err(|e| format!("Failed to commit worktree changes: {e}"))?;
         if !commit_out.status.success() {
@@ -614,10 +627,10 @@ fn git_merge_worktree_sync(
             &format!("Merge {branch_name}"),
         ])
         .current_dir(dir)
-        .env("GIT_AUTHOR_NAME", "Kitdeck")
-        .env("GIT_AUTHOR_EMAIL", "worktree@kitdeck.local")
-        .env("GIT_COMMITTER_NAME", "Kitdeck")
-        .env("GIT_COMMITTER_EMAIL", "worktree@kitdeck.local")
+        .env("GIT_AUTHOR_NAME", "Reynr")
+        .env("GIT_AUTHOR_EMAIL", "worktree@reynr.local")
+        .env("GIT_COMMITTER_NAME", "Reynr")
+        .env("GIT_COMMITTER_EMAIL", "worktree@reynr.local")
         .output()
         .map_err(|e| format!("Failed to run git merge: {e}"))?;
 
@@ -642,7 +655,7 @@ fn git_remove_worktree_sync(
         return Err("프로젝트 폴더를 찾을 수 없습니다.".to_string());
     }
     let _ = run_git(dir, &["worktree", "remove", "--force", &worktree_path]);
-    if branch_name.starts_with("kitdeck/") {
+    if is_app_branch(&branch_name) {
         let _ = run_git(dir, &["branch", "-D", &branch_name]);
     }
     Ok(())
@@ -756,7 +769,7 @@ mod tests {
     #[test]
     fn creates_and_restores_checkpoint_without_touching_head() {
         let tmp = std::env::temp_dir().join(format!(
-            "kitdeck-git-test-{}",
+            "reynr-git-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -795,9 +808,46 @@ mod tests {
     }
 
     #[test]
+    fn keeps_checkpoints_and_branches_made_by_kitdeck_usable() {
+        let tmp = std::env::temp_dir().join(format!(
+            "reynr-legacy-git-test-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let dir_str = tmp.to_string_lossy().into_owned();
+        git_init_repo_sync(dir_str.clone()).expect("git init");
+        fs::write(tmp.join("app.txt"), "old\n").unwrap();
+
+        let cp = create_checkpoint_internal(&tmp, "예전 체크포인트").expect("create checkpoint");
+        assert!(cp.ref_name.starts_with("refs/reynr/checkpoints/"));
+        let legacy_ref = format!("refs/kitdeck/checkpoints/{}", cp.id);
+        run_git(&tmp, &["update-ref", &legacy_ref, &cp.ref_name]).unwrap();
+        run_git(&tmp, &["update-ref", "-d", &cp.ref_name]).unwrap();
+
+        let list = git_list_checkpoints_sync(dir_str.clone()).expect("list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].ref_name, legacy_ref);
+        assert_eq!(list[0].id, cp.id);
+
+        fs::write(tmp.join("app.txt"), "new\n").unwrap();
+        git_restore_checkpoint_sync(dir_str.clone(), legacy_ref).expect("restore legacy");
+        assert_eq!(fs::read_to_string(tmp.join("app.txt")).unwrap().trim(), "old");
+        assert!(git_restore_checkpoint_sync(dir_str, "refs/heads/main".into()).is_err());
+
+        assert!(is_app_branch("kitdeck/login-ui-1"));
+        assert!(is_app_branch("reynr/login-ui-1"));
+        assert!(!is_app_branch("main"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn creates_merges_and_removes_worktree_safely() {
         let root = std::env::temp_dir().join(format!(
-            "kitdeck-wt-test-{}",
+            "reynr-wt-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -815,9 +865,9 @@ mod tests {
             .args(["commit", "-m", "initial"])
             .current_dir(&repo)
             .env("GIT_AUTHOR_NAME", "Test")
-            .env("GIT_AUTHOR_EMAIL", "test@kitdeck.local")
+            .env("GIT_AUTHOR_EMAIL", "test@reynr.local")
             .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@kitdeck.local")
+            .env("GIT_COMMITTER_EMAIL", "test@reynr.local")
             .output()
             .unwrap();
 
@@ -826,7 +876,7 @@ mod tests {
 
         let wt = git_create_worktree_sync(repo_str.clone(), Some("login ui".into()), true)
             .expect("create worktree");
-        assert!(wt.branch.starts_with("kitdeck/login-ui-"));
+        assert!(wt.branch.starts_with("reynr/login-ui-"));
         assert!(Path::new(&wt.path).is_dir());
         assert_eq!(wt.copied_env_files, vec![".env.local".to_string()]);
         assert_eq!(

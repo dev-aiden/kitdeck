@@ -96,7 +96,7 @@ export function LocalPreviewPanel({
       {/* Address bar & Controls */}
       <form
         onSubmit={handleSubmit}
-        className="kitdeck-chrome shrink-0 p-2 border-b border-zinc-800 bg-zinc-900 space-y-1.5"
+        className="reynr-chrome shrink-0 p-2 border-b border-zinc-800 bg-zinc-900 space-y-1.5"
       >
         <div className="flex items-center gap-1.5">
           <input
@@ -175,7 +175,7 @@ export function LocalPreviewPanel({
 
       {/* Preview Viewport */}
       {safeActiveUrl ? (
-        <div className="kitdeck-preview-viewport flex-1 min-h-0 flex items-stretch justify-center overflow-auto p-1.5">
+        <div className="reynr-preview-viewport flex-1 min-h-0 flex items-stretch justify-center overflow-auto p-1.5">
           <div
             className={`relative bg-white rounded-md overflow-hidden border border-zinc-300 shadow-inner flex flex-col ${
               viewport === "mobile" ? "w-[375px] max-w-full" : "w-full"
@@ -184,7 +184,7 @@ export function LocalPreviewPanel({
             <iframe
               key={`${safeActiveUrl}-${reloadNonce}`}
               src={safeActiveUrl}
-              title="Kitdeck Localhost Preview"
+              title="Reynr Localhost Preview"
               className="w-full flex-1 border-0 bg-white"
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
               onLoad={() => {
@@ -227,7 +227,7 @@ export function LocalPreviewPanel({
           </div>
         </div>
       ) : (
-        <div className="kitdeck-chrome flex-1 flex items-center justify-center p-6 text-center bg-zinc-950">
+        <div className="reynr-chrome flex-1 flex items-center justify-center p-6 text-center bg-zinc-950">
           <div className="max-w-[240px] space-y-2.5">
             <div className="text-zinc-300 font-medium">
               {isKo ? "로컬 미리보기 대기 중" : "Waiting for local server"}

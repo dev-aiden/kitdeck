@@ -6,8 +6,8 @@ export interface Project {
   isGitRepo: boolean;
 }
 
-const STORAGE_KEY = "kitdeck.projects.v1";
-const ACTIVE_PROJECT_KEY = "kitdeck.activeProject.v1";
+const STORAGE_KEY = "reynr.projects.v1";
+const ACTIVE_PROJECT_KEY = "reynr.activeProject.v1";
 
 /** Extract a display folder name from either POSIX (`/a/b`) or Windows (`C:\a\b`) paths. */
 export function folderNameFromPath(dirPath: string): string {

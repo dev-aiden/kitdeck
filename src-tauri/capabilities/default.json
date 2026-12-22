@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Kitdeck main window",
+  "description": "Default capabilities for Reynr main window",
   "windows": ["*"],
   "permissions": [
     "core:default",

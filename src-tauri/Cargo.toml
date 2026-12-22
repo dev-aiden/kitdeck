@@ -1,5 +1,5 @@
 [package]
-name = "kitdeck"
+name = "reynr"
 version = "0.5.8"
 description = "A lightweight, friendly terminal workspace for running AI coding CLIs side by side without an IDE."
 authors = ["dev-aiden"]
@@ -7,7 +7,7 @@ license = "MIT"
 edition = "2021"
 
 [lib]
-name = "kitdeck_lib"
+name = "reynr_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

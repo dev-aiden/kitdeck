@@ -29,6 +29,7 @@ export function isNewerVersion(latestTag: string, currentVersion = CURRENT_VERSI
  */
 export async function checkForReleaseUpdate(): Promise<UpdateInfo | null> {
   try {
+    // Repository not renamed yet; GitHub redirects this address once it is.
     const res = await fetch("https://api.github.com/repos/dev-aiden/kitdeck/releases/latest", {
       headers: { Accept: "application/vnd.github+json" },
     });

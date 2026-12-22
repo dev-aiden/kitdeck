@@ -54,11 +54,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: "Kitdeck ${{ inputs.tag || github.ref_name }}"
+          releaseName: "Reynr ${{ inputs.tag || github.ref_name }}"
           releaseBody: |
             See [README.md](https://github.com/dev-aiden/kitdeck#install) for installation notes.
 
-            > Note: Beta builds are not code-signed yet. On macOS, run `xattr -cr /Applications/Kitdeck.app` once after installing (via Homebrew or `.dmg`); on Windows choose **More info → Run anyway**.
+            > Note: Beta builds are not code-signed yet. On macOS, run `xattr -cr /Applications/Reynr.app` once after installing (via Homebrew or `.dmg`); on Windows choose **More info → Run anyway**.
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

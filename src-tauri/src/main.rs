@@ -3,8 +3,8 @@
 
 fn main() {
     if std::env::args().any(|arg| arg == "--daemon") {
-        kitdeck_lib::run_daemon();
+        reynr_lib::run_daemon();
         return;
     }
-    kitdeck_lib::run();
+    reynr_lib::run();
 }

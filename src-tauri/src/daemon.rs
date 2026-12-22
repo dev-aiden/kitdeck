@@ -175,7 +175,7 @@ impl DaemonState {
     }
 }
 
-pub fn endpoint_file_path() -> PathBuf {
+fn endpoint_file_in(dir_name: &str) -> PathBuf {
     #[cfg(target_os = "windows")]
     let base = std::env::var("USERPROFILE").ok();
     #[cfg(not(target_os = "windows"))]
@@ -184,7 +184,11 @@ pub fn endpoint_file_path() -> PathBuf {
     let home = base
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir());
-    home.join(".kitdeck").join("daemon.json")
+    home.join(dir_name).join("daemon.json")
+}
+
+pub fn endpoint_file_path() -> PathBuf {
+    endpoint_file_in(".reynr")
 }
 
 pub fn read_endpoint() -> Option<DaemonEndpoint> {
@@ -192,10 +196,16 @@ pub fn read_endpoint() -> Option<DaemonEndpoint> {
     serde_json::from_str(&raw).ok()
 }
 
+/// Endpoint of a daemon started by Kitdeck, this app's former name. It may still hold running agents.
+pub fn read_legacy_endpoint() -> Option<DaemonEndpoint> {
+    let raw = fs::read_to_string(endpoint_file_in(".kitdeck")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
 fn write_endpoint(ep: &DaemonEndpoint) -> Result<(), String> {
     let path = endpoint_file_path();
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create ~/.kitdeck: {e}"))?;
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create ~/.reynr: {e}"))?;
     }
     let body = serde_json::to_string_pretty(ep).map_err(|e| e.to_string())?;
     fs::write(&path, body).map_err(|e| format!("Failed to write daemon.json: {e}"))?;
@@ -649,19 +659,19 @@ fn handle_client(
     }
 }
 
-/// Start the headless local Kitdeck daemon bound to `127.0.0.1:0` and record `~/.kitdeck/daemon.json`.
+/// Start the headless local Reynr daemon bound to `127.0.0.1:0` and record `~/.reynr/daemon.json`.
 pub fn run_daemon() {
     let listener = match TcpListener::bind("127.0.0.1:0") {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("kitdeck-daemon bind failed: {e}");
+            eprintln!("reynr-daemon bind failed: {e}");
             return;
         }
     };
     let port = match listener.local_addr() {
         Ok(addr) => addr.port(),
         Err(e) => {
-            eprintln!("kitdeck-daemon local_addr failed: {e}");
+            eprintln!("reynr-daemon local_addr failed: {e}");
             return;
         }
     };
@@ -673,7 +683,7 @@ pub fn run_daemon() {
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
     };
     if let Err(e) = write_endpoint(&endpoint) {
-        eprintln!("kitdeck-daemon write_endpoint failed: {e}");
+        eprintln!("reynr-daemon write_endpoint failed: {e}");
         return;
     }
 

@@ -9,15 +9,16 @@ mod daemon_client;
 mod files;
 mod gh;
 mod git;
+mod migrate;
 mod osc;
 mod pty;
 
-/// Entry point for the headless local daemon (`kitdeck --daemon`).
+/// Entry point for the headless local daemon (`reynr --daemon`).
 pub fn run_daemon() {
     daemon::run_daemon();
 }
 
-/// Open a new Kitdeck window focused on a specific project (for dual-monitor workflows).
+/// Open a new Reynr window focused on a specific project (for dual-monitor workflows).
 #[tauri::command]
 async fn open_project_window(
     app: AppHandle,
@@ -32,7 +33,7 @@ async fn open_project_window(
     let url = WebviewUrl::App(PathBuf::from(format!("index.html?project={project_id}")));
 
     WebviewWindowBuilder::new(&app, label, url)
-        .title(format!("Kitdeck — {project_name}"))
+        .title(format!("Reynr — {project_name}"))
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 580.0)
         .resizable(true)
@@ -127,7 +128,7 @@ async fn probe_local_port(port: u16) -> bool {
     .unwrap_or(false)
 }
 
-/// macOS 기본 메뉴의 "Close Window"(⌘W)는 창 하나뿐인 Kitdeck 에서는 앱을 끄는 것과 같다.
+/// macOS 기본 메뉴의 "Close Window"(⌘W)는 창 하나뿐인 Reynr 에서는 앱을 끄는 것과 같다.
 /// 터미널 앱처럼 ⌘W 는 현재 탭(세션)만 닫고, 창 닫기는 ⇧⌘W 로 옮긴 메뉴를 직접 만든다.
 #[cfg(target_os = "macos")]
 fn build_macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
@@ -135,7 +136,7 @@ fn build_macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::W
 
     let app_menu = Submenu::with_items(
         app,
-        "Kitdeck",
+        "Reynr",
         true,
         &[
             &PredefinedMenuItem::about(app, None, None)?,
@@ -228,6 +229,9 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Must run before the webview opens its storage.
+    migrate::migrate_webview_storage();
+
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -272,5 +276,5 @@ pub fn run() {
             daemon_client::shutdown_daemon,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Kitdeck");
+        .expect("error while running Reynr");
 }

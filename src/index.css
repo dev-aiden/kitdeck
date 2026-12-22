@@ -21,20 +21,25 @@ html[data-theme="light"] body {
   color: #18181b;
 }
 
-html[data-theme="light"] .kitdeck-chrome {
+html[data-theme="light"] .reynr-chrome {
   filter: invert(0.93) hue-rotate(180deg);
 }
 
+/* 패널의 색 반전 필터를 미리 뒤집어 로고가 원래 색으로 보이게 한다. */
+html[data-theme="light"] .reynr-logo {
+  filter: hue-rotate(180deg) invert(1);
+}
+
 /* 미리보기 탭: 패널에는 필터를 걸지 않아 웹 페이지가 실제 색으로 보이게 하고, 바탕만 밝게 맞춘다. */
-html[data-theme="light"] .kitdeck-preview-host {
+html[data-theme="light"] .reynr-preview-host {
   background-color: #f4f4f5;
   border-color: #e4e4e7;
 }
 
-.kitdeck-preview-viewport {
+.reynr-preview-viewport {
   background-color: #09090b;
 }
 
-html[data-theme="light"] .kitdeck-preview-viewport {
+html[data-theme="light"] .reynr-preview-viewport {
   background-color: #e4e4e7;
 }

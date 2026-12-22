@@ -8,7 +8,7 @@ export interface CustomPreset {
   secondary?: PresetLaunchSpec["secondary"];
 }
 
-const STORAGE_KEY = "kitdeck.customPresets.v1";
+const STORAGE_KEY = "reynr.customPresets.v1";
 
 export function loadCustomPresets(): CustomPreset[] {
   try {
