@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
+import { CheckpointList } from "./CheckpointList";
+import type { CheckpointCompare } from "../lib/fileTabs";
 import type { Project } from "../lib/projects";
 import {
   formatCrossReviewPrompt,
@@ -37,18 +39,9 @@ export interface GitSafetyPanelProps {
   /** File shown in the centre, highlighted in the list. */
   activePath: string | null;
   onOpenDiff: (path: string, line?: number) => void;
-}
-
-function formatRelativeTime(unixSeconds: number, isKo: boolean): string {
-  if (!unixSeconds) return "";
-  const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - unixSeconds);
-  if (diffSec < 60) return isKo ? "방금 전" : "just now";
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return isKo ? `${mins}분 전` : `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return isKo ? `${hours}시간 전` : `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return isKo ? `${days}일 전` : `${days}d ago`;
+  /** Checkpoint comparison shown in the centre. */
+  activeCheckpoint: (CheckpointCompare & { path: string }) | null;
+  onOpenCheckpointDiff: (path: string, checkpoint: CheckpointCompare) => void;
 }
 
 export function GitSafetyPanel({
@@ -63,6 +56,8 @@ export function GitSafetyPanel({
   onNotice,
   activePath,
   onOpenDiff,
+  activeCheckpoint,
+  onOpenCheckpointDiff,
 }: GitSafetyPanelProps) {
   const isKo = lang === "ko";
   const [tab, setTab] = useState<"changes" | "checkpoints">("changes");
@@ -72,7 +67,6 @@ export function GitSafetyPanel({
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [cpLabel, setCpLabel] = useState<string>("");
   const [busy, setBusy] = useState<boolean>(false);
-  const [confirmRestoreRef, setConfirmRestoreRef] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [ghStatus, setGhStatus] = useState<GhPrStatus | null>(null);
   const [ghBusy, setGhBusy] = useState<boolean>(false);
@@ -173,14 +167,20 @@ export function GitSafetyPanel({
     }
   };
 
-  const handleRevertFile = async (path: string) => {
+  const handleRevertFile = async (path: string, cp?: GitCheckpoint) => {
     if (!projectPath) return;
     setBusy(true);
     try {
-      await revertGitFile(projectPath, path);
+      await revertGitFile(projectPath, path, cp?.ref_name);
       setConfirmRevertPath(null);
       onNoticeRef.current?.(
-        isKo ? "마지막 커밋 상태로 되돌림" : "Reverted to the last commit",
+        cp
+          ? isKo
+            ? `"${cp.label}" 시점으로 되돌림`
+            : `Restored from "${cp.label}"`
+          : isKo
+            ? "마지막 커밋 상태로 되돌림"
+            : "Reverted to the last commit",
         isKo
           ? `${path} · 직전 상태는 체크포인트에 백업했습니다.`
           : `${path} · The previous state was saved as a checkpoint.`
@@ -198,7 +198,6 @@ export function GitSafetyPanel({
     setBusy(true);
     try {
       await restoreGitCheckpoint(projectPath, cp.ref_name);
-      setConfirmRestoreRef(null);
       onNoticeRef.current?.(
         isKo ? "체크포인트 복구 완료" : "Checkpoint restored",
         isKo
@@ -623,67 +622,20 @@ export function GitSafetyPanel({
             </div>
           </form>
 
-          {/* Checkpoints List */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-2">
-            {checkpoints.length === 0 ? (
-              <div className="py-6 text-center text-xs text-zinc-500">
-                {isKo ? "저장된 체크포인트가 없습니다." : "No checkpoints saved yet."}
-              </div>
-            ) : (
-              checkpoints.map((cp) => {
-                const confirming = confirmRestoreRef === cp.ref_name;
-                return (
-                  <div
-                    key={cp.ref_name}
-                    className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 space-y-2"
-                  >
-                    <div>
-                      <div className="text-xs font-semibold text-zinc-100">{cp.label}</div>
-                      <div className="text-[11px] text-zinc-500 font-mono mt-0.5">
-                        {formatRelativeTime(cp.created_at, isKo)} · {cp.commit}
-                      </div>
-                    </div>
-
-                    {confirming ? (
-                      <div className="space-y-1.5 pt-1 border-t border-zinc-800">
-                        <p className="text-[11px] text-amber-300">
-                          {isKo
-                            ? "현재 상태는 자동 백업된 뒤 이 시점으로 되돌립니다. 진행할까요?"
-                            : "Current state will be backed up automatically before restoring. Continue?"}
-                        </p>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleRestore(cp)}
-                            className="flex-1 py-1 rounded bg-amber-600 hover:bg-amber-500 text-xs font-medium text-white transition"
-                          >
-                            {isKo ? "복구 실행" : "Restore"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmRestoreRef(null)}
-                            className="flex-1 py-1 rounded border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800 transition"
-                          >
-                            {isKo ? "취소" : "Cancel"}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setConfirmRestoreRef(cp.ref_name)}
-                        className="w-full py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 transition"
-                      >
-                        {isKo ? "이 시점으로 되돌리기" : "Restore this checkpoint"}
-                      </button>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
+          <CheckpointList
+            key={project.path}
+            lang={lang}
+            root={project.path}
+            checkpoints={checkpoints}
+            files={files}
+            busy={busy}
+            active={activeCheckpoint}
+            onOpen={onOpenCheckpointDiff}
+            onRestore={handleRestore}
+            onRestoreFile={handleRevertFile}
+            onChanged={refreshAll}
+            onError={setErrorMsg}
+          />
         </div>
       )}
     </div>

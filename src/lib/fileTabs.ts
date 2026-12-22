@@ -1,5 +1,12 @@
 export type FileView = "edit" | "diff";
 
+/** Read-only comparison with a checkpoint: what it had changed, or what changed since. */
+export interface CheckpointCompare {
+  refName: string;
+  label: string;
+  since: boolean;
+}
+
 export interface FileTab {
   id: string;
   /** Project (or isolated workspace) folder the file belongs to. */
@@ -13,12 +20,14 @@ export interface FileTab {
   usedAt: number;
   /** Line to jump to; `seq` makes a repeated jump to the same line count. */
   jump: { line: number; seq: number } | null;
+  checkpoint?: CheckpointCompare;
 }
 
 export const MAX_FILE_TABS = 10;
 
-export function fileTabId(root: string, path: string): string {
-  return `${root}\n${path}`;
+export function fileTabId(root: string, path: string, checkpoint?: CheckpointCompare): string {
+  const of = checkpoint ? `\n${checkpoint.refName}\n${checkpoint.since}` : "";
+  return `${root}\n${path}${of}`;
 }
 
 /** Close the least recently viewed tabs over the limit. Unsaved, pinned and active tabs stay. */
@@ -37,10 +46,10 @@ export function pruneTabs(tabs: FileTab[], activeId: string, limit = MAX_FILE_TA
 
 export function openTab(
   tabs: FileTab[],
-  file: { root: string; path: string; view: FileView; line?: number },
+  file: { root: string; path: string; view: FileView; line?: number; checkpoint?: CheckpointCompare },
   now: number
 ): FileTab[] {
-  const id = fileTabId(file.root, file.path);
+  const id = fileTabId(file.root, file.path, file.checkpoint);
   const jump = file.line ? { line: file.line, seq: now } : null;
   const existing = tabs.find((t) => t.id === id);
   if (existing) {
@@ -56,6 +65,7 @@ export function openTab(
     blocked: false,
     usedAt: now,
     jump,
+    checkpoint: file.checkpoint,
   };
   return pruneTabs([...tabs, tab], id);
 }

@@ -98,7 +98,7 @@ export function ProjectSidebar({
     });
   };
 
-  const allExpanded = projects.length > 0 && projects.every((p) => expandedIds.has(p.id));
+  const anyExpanded = projects.some((p) => expandedIds.has(p.id));
 
   const claude = clis.find((c) => c.id === "claude");
   const codex = clis.find((c) => c.id === "codex");
@@ -173,7 +173,7 @@ export function ProjectSidebar({
   return (
     <aside
       style={{ width }}
-      className="reynr-card text-zinc-100 shrink-0 flex flex-col justify-between min-h-0"
+      className="reynr-card text-zinc-100 min-w-[190px] flex flex-col justify-between min-h-0"
     >
       <div className="p-3 space-y-3 overflow-y-auto flex-1 min-h-0">
         {/* Global Attention Banner across all projects */}
@@ -326,35 +326,27 @@ export function ProjectSidebar({
         </div>
 
         {/* Projects Header */}
-        <div className="flex items-center justify-between px-1 gap-1">
-          <span className="text-xs font-medium text-zinc-500 truncate">
-            {t(lang, "projects")}
-          </span>
-          <div className="flex items-center gap-2 shrink-0">
-            {projects.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (allExpanded) {
-                    setExpandedIds(new Set());
-                  } else {
-                    setExpandedIds(new Set(projects.map((p) => p.id)));
-                  }
-                }}
-                className="text-[11px] text-zinc-500 hover:text-zinc-200 transition"
-                title={allExpanded ? t(lang, "collapseAll") : t(lang, "expandAll")}
-              >
-                <LineIcon name={allExpanded ? "collapse" : "expand"} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onAddProject}
-              className="text-xs text-zinc-400 hover:text-zinc-100 transition"
-            >
-              {t(lang, "addFolder")}
-            </button>
-          </div>
+        <div className="flex items-center justify-between gap-1">
+          <button
+            type="button"
+            disabled={projects.length === 0}
+            aria-expanded={anyExpanded}
+            onClick={() => setExpandedIds(new Set(anyExpanded ? [] : projects.map((p) => p.id)))}
+            title={anyExpanded ? t(lang, "collapseAll") : t(lang, "expandAll")}
+            className="min-w-0 h-7 px-2.5 -ml-0.5 rounded-lg flex items-center gap-1.5 text-xs font-medium text-zinc-500 enabled:hover:text-zinc-200 enabled:hover:bg-zinc-800/50 transition"
+          >
+            {projects.length > 0 && <ChevronIcon open={anyExpanded} />}
+            <span className="truncate">{t(lang, "projects")}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onAddProject}
+            title={t(lang, "addFolder")}
+            aria-label={t(lang, "addFolder")}
+            className="reynr-icon-btn shrink-0"
+          >
+            <LineIcon name="folderPlus" className="w-4 h-4" />
+          </button>
         </div>
 
         {/* 2-Level Project → Sessions Hierarchy (Multi-expand supported) */}

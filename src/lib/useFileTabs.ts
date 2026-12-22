@@ -5,6 +5,7 @@ import {
   nextActiveTab,
   openTab,
   restoreDraftTabs,
+  type CheckpointCompare,
   type FileTab,
   type FileView,
 } from "./fileTabs";
@@ -34,10 +35,10 @@ export function useFileTabs(root: string | null) {
   );
 
   const open = useCallback(
-    (path: string, view: FileView, line?: number) => {
+    (path: string, view: FileView, line?: number, checkpoint?: CheckpointCompare) => {
       if (!root) return;
-      setTabs((prev) => openTab(prev, { root, path, view, line }, Date.now()));
-      setActiveByRoot((prev) => ({ ...prev, [root]: fileTabId(root, path) }));
+      setTabs((prev) => openTab(prev, { root, path, view, line, checkpoint }, Date.now()));
+      setActiveByRoot((prev) => ({ ...prev, [root]: fileTabId(root, path, checkpoint) }));
     },
     [root]
   );
