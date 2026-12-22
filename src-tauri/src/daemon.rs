@@ -1,7 +1,9 @@
 #[cfg(target_os = "windows")]
 use crate::cli::resolve_command;
 use crate::cli::resolved_path;
-use crate::osc::{detect_heuristic_prompt, extract_local_url, parse_osc_7501, StatusUpdate};
+use crate::osc::{detect_heuristic_prompt, extract_local_url, AgentStatus, OscEvent, OscScanner, StatusSource, StatusUpdate,
+    OSC_7501_REPLY,
+};
 use crate::pty::drain_valid_utf8;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
@@ -9,12 +11,16 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const MAX_REPLAY_BYTES: usize = 64 * 1024;
+
+/// How long a session that ended on its own stays in the saved list. When the computer shuts
+/// down, sessions end moments before the daemon does; the delay keeps them resumable.
+const FORGET_ENDED_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DaemonEndpoint {
@@ -52,10 +58,20 @@ pub enum DaemonRequest {
         title: String,
         cwd: String,
         command: Option<String>,
+        /// Extra arguments for this start only (e.g. `--continue`), never saved with the session.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        args: Vec<String>,
         worktree_path: Option<String>,
         worktree_branch: Option<String>,
         cols: u16,
         rows: u16,
+    },
+    /// Sessions that were cut off when the previous daemon stopped (reboot, crash).
+    ListInterrupted,
+    /// Remove these from the interrupted list and return the ones that were still there,
+    /// so two windows never resume the same session.
+    TakeInterrupted {
+        session_ids: Vec<String>,
     },
     Attach {
         session_id: String,
@@ -161,6 +177,9 @@ struct DaemonState {
     sessions: HashMap<String, LiveSession>,
     subscribers: HashMap<u64, Sender<DaemonResponse>>,
     next_sub_id: u64,
+    interrupted: Vec<SessionMeta>,
+    /// Where the session list is saved; `None` keeps it in memory only (tests).
+    store: Option<PathBuf>,
 }
 
 impl DaemonState {
@@ -173,6 +192,56 @@ impl DaemonState {
             let _ = sess.killer.kill();
         }
     }
+
+    fn save(&self) {
+        let Some(path) = &self.store else { return };
+        let mut list = self.interrupted.clone();
+        list.extend(self.sessions.values().map(|s| SessionMeta {
+            detected_url: None,
+            status: None,
+            ..s.meta.clone()
+        }));
+        list.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        if let Err(e) = write_private(path, &serde_json::to_string(&list).unwrap_or_default()) {
+            eprintln!("reynr-daemon failed to save sessions: {e}");
+        }
+    }
+
+    fn take_interrupted(&mut self, ids: &[String]) -> Vec<SessionMeta> {
+        let (taken, kept) = std::mem::take(&mut self.interrupted)
+            .into_iter()
+            .partition(|m| ids.contains(&m.session_id));
+        self.interrupted = kept;
+        self.save();
+        taken
+    }
+}
+
+/// Sessions left by the previous daemon whose folder still exists.
+fn load_interrupted(path: &Path) -> Vec<SessionMeta> {
+    let list: Vec<SessionMeta> = fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    list.into_iter()
+        .filter(|m| Path::new(&m.cwd).is_dir())
+        .collect()
+}
+
+/// Replace a file readable only by this user, never leaving a half-written one.
+fn write_private(path: &Path, body: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, "")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+    }
+    fs::write(&tmp, body)?;
+    fs::rename(&tmp, path)
 }
 
 fn endpoint_file_in(dir_name: &str) -> PathBuf {
@@ -228,7 +297,7 @@ fn send_json_line(stream: &mut TcpStream, msg: &DaemonResponse) -> std::io::Resu
 
 /// Returns `(CommandBuilder, Option<String>)` where the optional string is an
 /// initial command line to send into the interactive login shell once it starts.
-fn build_session_command(command: Option<&str>) -> (CommandBuilder, Option<String>) {
+fn build_session_command(command: Option<&str>, args: &[String]) -> (CommandBuilder, Option<String>) {
     let trimmed = command.map(str::trim).filter(|s| !s.is_empty());
 
     #[cfg(target_os = "windows")]
@@ -236,7 +305,9 @@ fn build_session_command(command: Option<&str>) -> (CommandBuilder, Option<Strin
         let program = trimmed.map(resolve_command).unwrap_or_else(|| {
             std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".to_string())
         });
-        (CommandBuilder::new(program), None)
+        let mut cmd = CommandBuilder::new(program);
+        cmd.args(args);
+        (cmd, None)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -255,7 +326,8 @@ fn build_session_command(command: Option<&str>) -> (CommandBuilder, Option<Strin
                 // loaders initialize identically to iTerm2, then send the CLI command.
                 let mut cmd = CommandBuilder::new(&shell);
                 cmd.arg("-l");
-                (cmd, Some(format!("{raw}\r")))
+                let line = std::iter::once(raw).chain(args.iter().map(String::as_str));
+                (cmd, Some(line.collect::<Vec<_>>().join(" ") + "\r"))
             }
         }
     }
@@ -264,6 +336,7 @@ fn build_session_command(command: Option<&str>) -> (CommandBuilder, Option<Strin
 fn spawn_in_daemon(
     state: Arc<Mutex<DaemonState>>,
     req: SessionMeta,
+    args: &[String],
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
@@ -277,7 +350,7 @@ fn spawn_in_daemon(
         })
         .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-    let (mut cmd, initial_command) = build_session_command(req.command.as_deref());
+    let (mut cmd, initial_command) = build_session_command(req.command.as_deref(), args);
     cmd.cwd(&req.cwd);
     cmd.env("PATH", resolved_path());
     cmd.env("TERM", "xterm-256color");
@@ -317,6 +390,7 @@ fn spawn_in_daemon(
         ) {
             let _ = old.killer.kill();
         }
+        guard.save();
     }
 
     if let Some(boot_cmd) = initial_command {
@@ -396,6 +470,7 @@ fn spawn_in_daemon(
         let mut buf = [0u8; 4096];
         let mut pending = Vec::with_capacity(4096);
         let mut saw_osc = false;
+        let mut osc = OscScanner::default();
         let mut last_url: Option<String> = None;
 
         loop {
@@ -421,11 +496,33 @@ fn spawn_in_daemon(
                             }
                         }
                     }
-                    let osc_updates = parse_osc_7501(&chunk);
-                    if !osc_updates.is_empty() {
-                        saw_osc = true;
+                    let osc_events = osc.feed(&chunk);
+                    if !osc_events.is_empty() {
                         if let Ok(mut guard) = state_ref.lock() {
-                            for update in osc_updates {
+                            for event in osc_events {
+                                let update = match event {
+                                    OscEvent::Query => {
+                                        if let Some(sess) = guard.sessions.get_mut(&session_id) {
+                                            let _ =
+                                                sess.writer.write_all(OSC_7501_REPLY.as_bytes());
+                                            let _ = sess.writer.flush();
+                                        }
+                                        continue;
+                                    }
+                                    OscEvent::Status(update) => {
+                                        saw_osc = true;
+                                        update
+                                    }
+                                    // Back to guessing for whatever runs next in this terminal.
+                                    OscEvent::Clear => {
+                                        saw_osc = false;
+                                        StatusUpdate {
+                                            status: AgentStatus::Idle,
+                                            message: None,
+                                            source: StatusSource::Heuristic,
+                                        }
+                                    }
+                                };
                                 if let Some(sess) = guard.sessions.get_mut(&session_id) {
                                     sess.meta.status = Some(update.clone());
                                 }
@@ -462,6 +559,10 @@ fn spawn_in_daemon(
         if let Ok(mut guard) = state_ref.lock() {
             guard.sessions.remove(&session_id);
             guard.broadcast(DaemonResponse::Exit { session_id, code });
+        }
+        std::thread::sleep(FORGET_ENDED_AFTER);
+        if let Ok(guard) = state_ref.lock() {
+            guard.save();
         }
     });
 
@@ -550,12 +651,27 @@ fn handle_client(
                             .unwrap_or_default();
                         let _ = sub_tx.send(DaemonResponse::Sessions { sessions });
                     }
+                    DaemonRequest::ListInterrupted => {
+                        let sessions = state
+                            .lock()
+                            .map(|g| g.interrupted.clone())
+                            .unwrap_or_default();
+                        let _ = sub_tx.send(DaemonResponse::Sessions { sessions });
+                    }
+                    DaemonRequest::TakeInterrupted { session_ids } => {
+                        let sessions = state
+                            .lock()
+                            .map(|mut g| g.take_interrupted(&session_ids))
+                            .unwrap_or_default();
+                        let _ = sub_tx.send(DaemonResponse::Sessions { sessions });
+                    }
                     DaemonRequest::Spawn {
                         session_id,
                         project_id,
                         title,
                         cwd,
                         command,
+                        args,
                         worktree_path,
                         worktree_branch,
                         cols,
@@ -572,7 +688,7 @@ fn handle_client(
                             detected_url: None,
                             status: None,
                         };
-                        match spawn_in_daemon(Arc::clone(&state), meta, cols, rows) {
+                        match spawn_in_daemon(Arc::clone(&state), meta, &args, cols, rows) {
                             Ok(()) => {
                                 let _ = sub_tx.send(DaemonResponse::Ok { message: None });
                             }
@@ -635,6 +751,7 @@ fn handle_client(
                         if let Ok(mut g) = state.lock() {
                             if let Some(mut sess) = g.sessions.remove(&session_id) {
                                 let _ = sess.killer.kill();
+                                g.save();
                             }
                         }
                         let _ = sub_tx.send(DaemonResponse::Ok { message: None });
@@ -642,6 +759,7 @@ fn handle_client(
                     DaemonRequest::Shutdown => {
                         if let Ok(mut g) = state.lock() {
                             g.kill_all();
+                            g.save();
                         }
                         let _ = sub_tx.send(DaemonResponse::Ok {
                             message: Some("shutting_down".to_string()),
@@ -687,7 +805,12 @@ pub fn run_daemon() {
         return;
     }
 
-    let state = Arc::new(Mutex::new(DaemonState::default()));
+    let store = endpoint_file_path().with_file_name("sessions.json");
+    let state = Arc::new(Mutex::new(DaemonState {
+        interrupted: load_interrupted(&store),
+        store: Some(store),
+        ..DaemonState::default()
+    }));
     let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>();
 
     let accept_state = Arc::clone(&state);
@@ -767,6 +890,7 @@ mod tests {
                 title: "Shell".into(),
                 cwd: std::env::temp_dir().to_string_lossy().into_owned(),
                 command: Some("/bin/sh".into()),
+                args: Vec::new(),
                 worktree_path: None,
                 worktree_branch: None,
                 cols: 80,
@@ -825,13 +949,58 @@ mod tests {
         }
     }
 
+    #[test]
+    fn interrupted_sessions_survive_a_daemon_restart_and_are_taken_once() {
+        let dir = std::env::temp_dir().join(format!("reynr-store-{}", Uuid::new_v4()));
+        let store = dir.join("sessions.json");
+        let meta = |id: &str, cwd: &Path| SessionMeta {
+            session_id: id.into(),
+            project_id: "p1".into(),
+            title: "Claude Code".into(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            command: Some("claude".into()),
+            worktree_path: None,
+            worktree_branch: None,
+            detected_url: None,
+            status: None,
+        };
+        let before = DaemonState {
+            interrupted: vec![meta("a", &dir), meta("b", &dir), meta("gone", &dir.join("x"))],
+            store: Some(store.clone()),
+            ..DaemonState::default()
+        };
+        before.save();
+
+        let mut after = DaemonState {
+            interrupted: load_interrupted(&store),
+            store: Some(store.clone()),
+            ..DaemonState::default()
+        };
+        assert_eq!(after.interrupted.len(), 2, "a deleted folder is skipped");
+        assert_eq!(after.take_interrupted(&["a".into()]).len(), 1);
+        assert!(after.take_interrupted(&["a".into()]).is_empty());
+        let left = load_interrupted(&store);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].session_id, "b");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&store).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn unix_cli_uses_interactive_shell_with_boot_command() {
-        let (_cmd, boot) = build_session_command(Some("claude"));
+        let (_cmd, boot) = build_session_command(Some("claude"), &[]);
         assert_eq!(boot.as_deref(), Some("claude\r"));
 
-        let (_shell_cmd, no_boot) = build_session_command(None);
+        let (_cmd, resumed) = build_session_command(Some("claude"), &["--continue".into()]);
+        assert_eq!(resumed.as_deref(), Some("claude --continue\r"));
+
+        let (_shell_cmd, no_boot) = build_session_command(None, &[]);
         assert!(no_boot.is_none());
     }
 }

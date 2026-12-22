@@ -228,12 +228,25 @@ export async function listSessions(): Promise<SessionMeta[]> {
   return invoke<SessionMeta[]>("list_sessions");
 }
 
+/** Sessions cut off when the previous daemon stopped, e.g. by a reboot. */
+export async function listInterruptedSessions(): Promise<SessionMeta[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SessionMeta[]>("list_interrupted_sessions");
+}
+
+/** Remove sessions from the interrupted list; returns those no other window took first. */
+export async function takeInterruptedSessions(sessionIds: string[]): Promise<SessionMeta[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SessionMeta[]>("take_interrupted_sessions", { sessionIds });
+}
+
 export async function spawnSession(args: {
   sessionId: string;
   projectId?: string;
   title?: string;
   cwd: string;
   command?: string;
+  args?: string[];
   worktreePath?: string;
   worktreeBranch?: string;
   cols: number;
@@ -251,6 +264,16 @@ export async function attachSession(sessionId: string): Promise<AttachedSession 
 export async function writeSession(sessionId: string, data: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("write_session", { sessionId, data });
+}
+
+/**
+ * Type a prompt into an agent and press Enter. Enter goes separately because CLIs treat text
+ * that arrives together with it as a paste and leave the prompt unsent.
+ */
+export async function submitPrompt(sessionId: string, prompt: string): Promise<void> {
+  await writeSession(sessionId, prompt);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await writeSession(sessionId, "\r");
 }
 
 export async function resizeSession(sessionId: string, cols: number, rows: number): Promise<void> {

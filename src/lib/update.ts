@@ -1,9 +1,11 @@
+import { version } from "../../package.json";
+
 export interface UpdateInfo {
   version: string;
   url: string;
 }
 
-export const CURRENT_VERSION = "0.6.0";
+export const CURRENT_VERSION: string = version;
 
 function parseSemver(tag: string): [number, number, number] | null {
   const clean = tag.replace(/^v/i, "").split("-")[0];

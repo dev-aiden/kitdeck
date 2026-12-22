@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,63 +24,130 @@ pub struct StatusUpdate {
     pub source: StatusSource,
 }
 
-/// Extract OSC 7501 status updates from a PTY output chunk.
-///
-/// Supports both BEL (`\x07`) and ST (`\x1b\\`) terminators.
-/// Example payloads:
-/// - `\x1b]7501;working\x07`
-/// - `\x1b]7501;blocked;Approve npm test\x1b\\`
-pub fn parse_osc_7501(chunk: &str) -> Vec<StatusUpdate> {
-    let mut updates = Vec::new();
-    let prefix = "\x1b]7501;";
-    let mut rest = chunk;
+/// Answer to a program's `OSC 7501 ; ?` query. Claude Code and other CLIs only report
+/// their status after the terminal confirms support this way.
+pub const OSC_7501_REPLY: &str = "\x1b]7501;?:states=idle,working,blocked,done,error\x1b\\";
 
-    while let Some(start) = rest.find(prefix) {
-        let after = &rest[start + prefix.len()..];
-        let bel = after.find('\x07').map(|i| (i, 1));
-        let st = after.find("\x1b\\").map(|i| (i, 2));
+const OSC_7501_PREFIX: &str = "\x1b]7501;";
+/// Longest record kept while waiting for its terminator.
+const MAX_OSC_RECORD_BYTES: usize = 8 * 1024;
 
-        let Some((end, term_len)) = (match (bel, st) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }) else {
-            break;
-        };
-
-        let payload = &after[..end];
-        if let Some(update) = parse_payload(payload) {
-            updates.push(update);
-        }
-        rest = &after[end + term_len..];
-    }
-
-    updates
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OscEvent {
+    /// The program asks whether this terminal understands OSC 7501.
+    Query,
+    Status(StatusUpdate),
+    /// The program withdrew its status, normally because it is exiting.
+    Clear,
 }
 
-fn parse_payload(payload: &str) -> Option<StatusUpdate> {
-    let mut parts = payload.splitn(2, ';');
-    let raw_state = parts.next()?.trim().to_ascii_lowercase();
-    let message = parts
-        .next()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
+/// Finds OSC 7501 records in PTY output, including records split across reads.
+///
+/// Understands the Program Status Protocol (`state=blocked:kind=permission:msg=<base64>`)
+/// and the older short form (`blocked;Approve npm test`), ended by BEL or ST.
+#[derive(Default)]
+pub struct OscScanner {
+    carry: String,
+}
 
-    let status = match raw_state.as_str() {
+impl OscScanner {
+    pub fn feed(&mut self, chunk: &str) -> Vec<OscEvent> {
+        let joined;
+        let mut rest = if self.carry.is_empty() {
+            chunk
+        } else {
+            joined = std::mem::take(&mut self.carry) + chunk;
+            joined.as_str()
+        };
+        let mut events = Vec::new();
+
+        while let Some(start) = rest.find(OSC_7501_PREFIX) {
+            let after = &rest[start + OSC_7501_PREFIX.len()..];
+            let bel = after.find('\x07').map(|i| (i, 1));
+            let st = after.find("\x1b\\").map(|i| (i, 2));
+            let Some((end, term_len)) = [bel, st].into_iter().flatten().min() else {
+                if rest.len() - start <= MAX_OSC_RECORD_BYTES {
+                    self.carry = rest[start..].to_string();
+                }
+                return events;
+            };
+            events.extend(parse_payload(&after[..end]));
+            rest = &after[end + term_len..];
+        }
+
+        // The chunk may end in the middle of the prefix itself.
+        if let Some(len) = (1..OSC_7501_PREFIX.len())
+            .rev()
+            .find(|n| rest.ends_with(&OSC_7501_PREFIX[..*n]))
+        {
+            self.carry = rest[rest.len() - len..].to_string();
+        }
+        events
+    }
+}
+
+fn osc_status(status: AgentStatus, message: Option<String>) -> OscEvent {
+    OscEvent::Status(StatusUpdate {
+        status,
+        message,
+        source: StatusSource::Osc,
+    })
+}
+
+fn parse_payload(payload: &str) -> Option<OscEvent> {
+    if payload == "?" {
+        return Some(OscEvent::Query);
+    }
+    if payload.starts_with("state=") || payload.contains(":state=") {
+        return parse_program_status(payload);
+    }
+
+    let (raw_state, message) = payload.split_once(';').unwrap_or((payload, ""));
+    let status = match raw_state.trim().to_ascii_lowercase().as_str() {
         "working" | "running" | "busy" => AgentStatus::Working,
         "blocked" | "waiting" | "attention" | "input" => AgentStatus::Blocked,
         "done" | "complete" | "completed" => AgentStatus::Done,
         "idle" | "ready" => AgentStatus::Idle,
         _ => return None,
     };
-
-    Some(StatusUpdate {
+    let message = message.trim();
+    Some(osc_status(
         status,
-        message,
-        source: StatusSource::Osc,
-    })
+        (!message.is_empty()).then(|| message.to_string()),
+    ))
+}
+
+fn parse_program_status(payload: &str) -> Option<OscEvent> {
+    let mut state = "";
+    let mut message = None;
+    for (key, value) in payload.split(':').filter_map(|f| f.split_once('=')) {
+        match key.trim() {
+            "state" => state = value.trim(),
+            "msg" => message = decode_message(value.trim()),
+            // Records with an id describe one part of the program (e.g. a subagent).
+            "id" => return None,
+            _ => {}
+        }
+    }
+    let status = match state {
+        "working" => AgentStatus::Working,
+        // A failed turn needs the user as much as a question does.
+        "blocked" | "error" => AgentStatus::Blocked,
+        "done" => AgentStatus::Done,
+        "idle" => AgentStatus::Idle,
+        "clear" => return Some(OscEvent::Clear),
+        _ => return None,
+    };
+    Some(osc_status(status, message))
+}
+
+fn decode_message(encoded: &str) -> Option<String> {
+    let bytes = base64::engine::general_purpose::STANDARD_NO_PAD
+        .decode(encoded.trim_end_matches('='))
+        .ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    let text = text.trim();
+    (!text.is_empty() && !text.chars().any(char::is_control)).then(|| text.to_string())
 }
 
 /// Strip ANSI CSI (`\x1b[...`) and OSC (`\x1b]...`) escape sequences for plain-text inspection.
@@ -228,31 +296,63 @@ fn normalize_local_url(url: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_bel_and_st_sequences() {
-        let input = "hello \x1b]7501;working\x07 mid \x1b]7501;blocked;Approve npm test\x1b\\ tail";
-        let updates = parse_osc_7501(input);
-        assert_eq!(
-            updates,
-            vec![
-                StatusUpdate {
-                    status: AgentStatus::Working,
-                    message: None,
-                    source: StatusSource::Osc,
-                },
-                StatusUpdate {
-                    status: AgentStatus::Blocked,
-                    message: Some("Approve npm test".to_string()),
-                    source: StatusSource::Osc,
-                },
-            ]
-        );
+    fn statuses(input: &str) -> Vec<(AgentStatus, Option<String>)> {
+        OscScanner::default()
+            .feed(input)
+            .into_iter()
+            .filter_map(|e| match e {
+                OscEvent::Status(u) => Some((u.status, u.message)),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
-    fn ignores_unknown_status() {
-        let updates = parse_osc_7501("\x1b]7501;unknown_state\x07");
-        assert!(updates.is_empty());
+    fn parses_short_form_with_bel_and_st() {
+        assert_eq!(
+            statuses("hello \x1b]7501;working\x07 mid \x1b]7501;blocked;Approve npm test\x1b\\ tail"),
+            vec![
+                (AgentStatus::Working, None),
+                (AgentStatus::Blocked, Some("Approve npm test".into())),
+            ]
+        );
+        assert!(statuses("\x1b]7501;unknown_state\x07").is_empty());
+    }
+
+    #[test]
+    fn parses_program_status_records_sent_by_claude_code() {
+        assert_eq!(
+            OscScanner::default().feed("\x1b]7501;?\x07"),
+            vec![OscEvent::Query]
+        );
+        assert_eq!(
+            statuses("\x1b]7501;state=working:app=claude-code:msg=Q3JlYXRpbmcgZmlsZQ==\x1b\\"),
+            vec![(AgentStatus::Working, Some("Creating file".into()))]
+        );
+        assert_eq!(
+            statuses("\x1b]7501;state=blocked:kind=permission:app=x\x07\x1b]7501;state=error:app=x\x07"),
+            vec![(AgentStatus::Blocked, None), (AgentStatus::Blocked, None)]
+        );
+        assert_eq!(
+            OscScanner::default().feed("\x1b]7501;state=clear\x1b\\"),
+            vec![OscEvent::Clear]
+        );
+        // A subagent's record must not change the session's own status.
+        assert!(OscScanner::default()
+            .feed("\x1b]7501;state=done:id=agent-1\x07\x1b]7501;state=clear:id=agent-1\x07")
+            .is_empty());
+    }
+
+    #[test]
+    fn joins_records_split_at_any_byte() {
+        let input = "출력\x1b]7501;state=done:app=claude-code\x1b\\끝";
+        for at in (0..=input.len()).filter(|i| input.is_char_boundary(*i)) {
+            let mut scanner = OscScanner::default();
+            let mut events = scanner.feed(&input[..at]);
+            events.extend(scanner.feed(&input[at..]));
+            assert_eq!(events, vec![osc_status(AgentStatus::Done, None)], "split at {at}");
+            assert!(scanner.carry.is_empty());
+        }
     }
 
     #[test]

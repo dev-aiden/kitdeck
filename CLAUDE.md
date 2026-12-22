@@ -17,7 +17,8 @@
 - **백엔드 (`src-tauri/src/`)**: Rust (Tauri v2)
   - `cli.rs`: 설치된 AI CLI 탐지 (`claude`, `codex`)
   - `pty.rs`: `portable-pty` 기반 세션 생성·입출력·리사이즈·종료
-  - `osc.rs`: `OSC 7501` 에이전트 상태 시퀀스 파서 (`working / blocked / done / idle`)
+  - `osc.rs`: `OSC 7501` 에이전트 상태 시퀀스 파서 (`working / blocked / done / idle`). Claude Code는 `7501;?` 질문에 답해야 상태를 보내므로 데몬이 답한다
+  - `daemon.rs`: 세션을 가진 백그라운드 데몬. 세션 목록만 `~/.reynr/sessions.json`에 저장해 재부팅 후 이어하기에 쓴다(터미널 출력은 저장하지 않음)
   - `migrate.rs`: Kitdeck 시절 웹뷰 저장소(설정·프로젝트 목록)를 처음 한 번 복사. 예전 폴더는 읽기만 한다
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **기획 문서 (`docs/ko/spec.md`)**: 제품 기획서 및 로드맵
@@ -27,6 +28,12 @@
 ## Kitdeck 시절 데이터 (지우지 말 것)
 - 새로 만드는 것은 전부 `reynr` 이름을 쓰고, 예전 이름은 읽기만 한다: `refs/kitdeck/checkpoints/*`(목록·복구), `kitdeck/*` 브랜치(병합·삭제), `~/.kitdeck/daemon.json`(세션이 남은 예전 데몬에 연결), localStorage `kitdeck.*`(`src/lib/migrateStorage.ts`)
 - `QUICK_CHAT_PROJECT_ID`는 저장된 데이터와 실행 중인 데몬에 들어 있어 예전 값을 유지한다
+
+## 화면 디자인
+- 색은 `src/index.css`의 토큰 한 곳에서 정한다. Tailwind의 `zinc`·`blue` 이름을 쓰되 값은 청록빛 회색과 민트다. 밝은 테마는 같은 이름의 값을 바꿔 만들므로, 컴포넌트에 `#색상값`이나 테마별 분기를 넣지 않는다 (예외: xterm 테마)
+- 사이드바·터미널·오른쪽 패널은 `reynr-card`. 테두리 대신 면의 밝기로 구분하고, 강조색(`blue-600`)은 화면마다 핵심 버튼에만 쓴다
+- 아이콘은 이모지 대신 `Icons.tsx`의 `LineIcon`. 글꼴은 앱에 포함한 Pretendard (OFL, 터미널 제외)
+- 화면 버전 표시는 `package.json`에서 읽는다
 
 ## 하지 않을 것 (Non-Goals)
 - 자체 코드 에디터(LSP, 자동완성 등) 개발

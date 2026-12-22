@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { LineIcon } from "./Icons";
 
 export interface CommandPaletteItem {
   id: string;
@@ -62,15 +63,15 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-start justify-center pt-[14vh] px-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-start justify-center pt-[14vh] px-4"
       onClick={onClose}
     >
       <div
-        className="reynr-chrome w-full max-w-lg rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
+        className="reynr-dialog w-full max-w-lg rounded-2xl bg-zinc-900 border border-hairline text-zinc-100 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center gap-2">
-          <span className="text-zinc-500 text-xs">⌘</span>
+        <div className="px-3.5 py-2.5 border-b border-hairline flex items-center gap-2">
+          <LineIcon name="search" className="w-3.5 h-3.5 text-zinc-500" />
           <input
             ref={inputRef}
             type="text"
@@ -157,7 +158,7 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
           )}
         </div>
 
-        <div className="px-3.5 py-1.5 border-t border-zinc-800 bg-zinc-950/60 flex items-center justify-between text-[10px] text-zinc-500">
+        <div className="px-3.5 py-1.5 border-t border-hairline bg-zinc-950/60 flex items-center justify-between text-[10px] text-zinc-500">
           <span>↑↓ {isKo ? "이동" : "Navigate"} · ↵ {isKo ? "실행" : "Select"}</span>
           <span>Reynr Command Palette</span>
         </div>

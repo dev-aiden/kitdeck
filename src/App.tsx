@@ -1,7 +1,7 @@
 import logoUrl from "./assets/reynr-logo.png";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
-import { SessionKindIcon } from "./components/Icons";
+import { LineIcon, SessionKindIcon } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
 import {
@@ -26,7 +26,14 @@ import {
 import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
-import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "./lib/sessions";
+import {
+  nextWaitingSession,
+  QUICK_CHAT_PROJECT_ID,
+  sessionsFromMetas,
+  STATUS_BADGE,
+  withResumeArgs,
+  type TerminalSession,
+} from "./lib/sessions";
 import {
   loadSettings,
   resolveTerminalFontCss,
@@ -42,6 +49,7 @@ import {
   getGitStatus,
   isMacOS,
   killSession,
+  listInterruptedSessions,
   listSessions,
   mergeGitWorktree,
   onMenuCloseTab,
@@ -52,8 +60,10 @@ import {
   removeGitWorktree,
   sendOsNotification,
   shutdownDaemon,
-  writeSession,
+  submitPrompt,
+  takeInterruptedSessions,
   type DetectedCli,
+  type SessionMeta,
   type StatusUpdate,
 } from "./lib/tauri";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
@@ -104,6 +114,9 @@ export default function App() {
   });
 
   const [sessions, setSessions] = useState<TerminalSession[]>([]);
+  const sessionsRef = useRef<TerminalSession[]>(sessions);
+  sessionsRef.current = sessions;
+  const [interrupted, setInterrupted] = useState<SessionMeta[]>([]);
   const [activeSessionByProject, setActiveSessionByProject] = useState<Record<string, string>>({});
   const [secondarySessionByProject, setSecondarySessionByProject] = useState<
     Record<string, string | null>
@@ -211,6 +224,34 @@ export default function App() {
       .catch(() => {});
   }, []);
 
+  const addSessions = useCallback(
+    (metas: SessionMeta[], prepare: (list: TerminalSession[]) => TerminalSession[]) => {
+      const { sessions: found, newProjects } = sessionsFromMetas(
+        metas,
+        projectsRef.current,
+        langRef.current
+      );
+      const added = prepare(found);
+      if (newProjects.length > 0) {
+        setProjects((prev) => [...prev, ...newProjects]);
+        newProjects.forEach((p) => refreshProjectGit(p.id, p.path));
+      }
+      setSessions((prev) => {
+        const seen = new Set(prev.map((s) => s.id));
+        return [...prev, ...added.filter((s) => !seen.has(s.id))];
+      });
+      setActiveSessionByProject((prev) => {
+        const next = { ...prev };
+        for (const s of added) {
+          if (!next[s.projectId]) next[s.projectId] = s.id;
+        }
+        return next;
+      });
+      return added;
+    },
+    [refreshProjectGit]
+  );
+
   // Restore any live sessions still running in the local background daemon
   useEffect(() => {
     let cancelled = false;
@@ -218,80 +259,9 @@ export default function App() {
       .then((live) => {
         if (cancelled || live.length === 0) return;
 
-        const restoredProjects: Project[] = [];
-        const existingProjects = projectsRef.current;
-
-        const mapped: TerminalSession[] = live.map((meta) => {
-          if (meta.project_id === QUICK_CHAT_PROJECT_ID) {
-            return {
-              id: meta.session_id,
-              projectId: QUICK_CHAT_PROJECT_ID,
-              title: meta.title || "Quick Chat",
-              cwd: meta.cwd,
-              command: meta.command ?? undefined,
-              detectedUrl: meta.detected_url ?? undefined,
-              reattached: true,
-              status: meta.status?.status ?? "idle",
-              statusMessage: meta.status?.message ?? null,
-            };
-          }
-
-          let proj =
-            existingProjects.find((p) => p.id === meta.project_id) ??
-            restoredProjects.find((p) => p.id === meta.project_id) ??
-            existingProjects.find(
-              (p) => normalizePathKey(p.path) === normalizePathKey(meta.cwd)
-            ) ??
-            restoredProjects.find(
-              (p) => normalizePathKey(p.path) === normalizePathKey(meta.cwd)
-            );
-
-          if (!proj) {
-            proj = {
-              id: meta.project_id || `proj-daemon-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-              name: folderNameFromPath(meta.cwd),
-              path: meta.cwd,
-              branch: null,
-              isGitRepo: false,
-            };
-            restoredProjects.push(proj);
-          }
-
-          return {
-            id: meta.session_id,
-            projectId: proj.id,
-            title: meta.title || tr(langRef.current, "터미널", "Terminal"),
-            cwd: meta.cwd,
-            command: meta.command ?? undefined,
-            detectedUrl: meta.detected_url ?? undefined,
-            worktreePath: meta.worktree_path ?? undefined,
-            worktreeBranch: meta.worktree_branch ?? undefined,
-            reattached: true,
-            status: meta.status?.status ?? "idle",
-            statusMessage:
-              meta.status?.message ?? (meta.worktree_branch ? `🌿 ${meta.worktree_branch}` : null),
-          };
-        });
-
-        if (restoredProjects.length > 0) {
-          setProjects((prev) => [...prev, ...restoredProjects]);
-          restoredProjects.forEach((p) => refreshProjectGit(p.id, p.path));
-        }
-
-        setSessions((prev) => {
-          const seen = new Set(prev.map((s) => s.id));
-          const unique = mapped.filter((s) => !seen.has(s.id));
-          return [...prev, ...unique];
-        });
-
-        setActiveSessionByProject((prev) => {
-          const next = { ...prev };
-          for (const s of mapped) {
-            if (!next[s.projectId]) next[s.projectId] = s.id;
-          }
-          return next;
-        });
-
+        const mapped = addSessions(live, (list) =>
+          list.map((s) => ({ ...s, reattached: true }))
+        );
         setActiveProjectId((curr) => curr ?? mapped[0]?.projectId ?? null);
 
         const toastId = `toast-reattach-${Date.now()}`;
@@ -313,10 +283,33 @@ export default function App() {
       .catch(() => {
         // Ignore if daemon is not available (e.g. browser preview)
       });
+    void listInterruptedSessions()
+      .then((list) => {
+        if (!cancelled) setInterrupted(list);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [refreshProjectGit]);
+  }, [addSessions]);
+
+  const resumeInterrupted = useCallback(
+    async (sessionIds: string[]) => {
+      const taken = await takeInterruptedSessions(sessionIds).catch(() => []);
+      setInterrupted((prev) => prev.filter((m) => !sessionIds.includes(m.session_id)));
+      if (taken.length === 0) return;
+      const added = addSessions(taken, (list) => withResumeArgs(list, sessionsRef.current));
+      const first = added[0];
+      setActiveProjectId(first.projectId);
+      setActiveSessionByProject((prev) => ({ ...prev, [first.projectId]: first.id }));
+    },
+    [addSessions]
+  );
+
+  const dismissInterrupted = useCallback(() => {
+    void takeInterruptedSessions(interrupted.map((m) => m.session_id)).catch(() => {});
+    setInterrupted([]);
+  }, [interrupted]);
 
   // Persist settings & apply light/dark theme attribute
   useEffect(() => {
@@ -485,7 +478,7 @@ export default function App() {
         worktreePath,
         worktreeBranch,
         status: "idle",
-        statusMessage: worktreeBranch ? `🌿 ${worktreeBranch}` : null,
+        statusMessage: worktreeBranch ?? null,
       };
       setSessions((prev) => [...prev, next]);
       setActiveProjectId(proj.id);
@@ -675,7 +668,13 @@ export default function App() {
 
       return prev.map((s) =>
         s.id === sessionId
-          ? { ...s, status: update.status, statusMessage: update.message }
+          ? {
+              ...s,
+              status: update.status,
+              statusMessage: update.message,
+              blockedSince:
+                update.status === "blocked" ? (s.blockedSince ?? Date.now()) : undefined,
+            }
           : s
       );
     });
@@ -799,6 +798,14 @@ export default function App() {
     };
   }, []);
 
+  const openNextWaitingRef = useRef<() => void>(() => {});
+  openNextWaitingRef.current = () => {
+    const next = nextWaitingSession(sessions, activeSessionId);
+    if (!next) return;
+    setActiveProjectId(next.projectId);
+    setActiveSessionByProject((prev) => ({ ...prev, [next.projectId]: next.id }));
+  };
+
   // Global keyboard shortcuts (⌘K / Ctrl+K command palette, split, new task, preview, settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -825,6 +832,9 @@ export default function App() {
       } else if (e.key === "," && !e.shiftKey) {
         e.preventDefault();
         setSettingsOpen((v) => !v);
+      } else if (key === "u" && e.shiftKey) {
+        e.preventDefault();
+        openNextWaitingRef.current();
       } else if (key === "p" && e.shiftKey) {
         e.preventDefault();
         setRightTab("preview");
@@ -960,6 +970,17 @@ export default function App() {
       onSelect: () => setSettingsOpen(true),
     });
 
+    if (sessions.some((s) => s.status === "blocked")) {
+      items.push({
+        id: "act-next-waiting",
+        group: isKo ? "빠른 실행" : "Quick Actions",
+        label: isKo ? "가장 오래 기다린 작업 열기" : "Open longest-waiting agent",
+        shortcut: mac ? "⌘⇧U" : "Ctrl+Shift+U",
+        keywords: "next waiting blocked attention approve",
+        onSelect: () => openNextWaitingRef.current(),
+      });
+    }
+
     if (sessions.length > 0) {
       items.push({
         id: "act-stop-daemon",
@@ -1020,13 +1041,13 @@ export default function App() {
   return (
     <div
       className={`h-full flex flex-col ${
-        resolvedTheme === "light" ? "bg-white text-zinc-900" : "bg-zinc-950 text-zinc-100"
+        "bg-canvas text-zinc-100"
       }`}
     >
       {/* Top Bar */}
-      <header className="reynr-chrome h-11 shrink-0 border-b border-zinc-800 bg-zinc-900/80 px-3 flex items-center justify-between gap-2 text-zinc-100">
+      <header className="h-11 shrink-0 px-3 flex items-center justify-between gap-2 text-zinc-100">
         <div className="flex items-center gap-2 min-w-0">
-          <img src={logoUrl} alt="" className="reynr-logo w-7 h-7 shrink-0" />
+          <img src={logoUrl} alt="" className="w-7 h-7 shrink-0" />
           <span className="text-sm font-semibold tracking-tight shrink-0">Reynr</span>
           {updateInfo && (
             <button
@@ -1035,17 +1056,18 @@ export default function App() {
               className="px-2 py-0.5 rounded-full border border-blue-500/60 bg-blue-950/40 text-blue-300 text-[11px] hover:border-blue-400 shrink-0 transition"
               title={tr(settings.language, "GitHub Releases에서 새 버전 보기", "See the new version on GitHub Releases")}
             >
-              v{updateInfo.version} ↗
+              v{updateInfo.version}
             </button>
           )}
           {activeProject && (
             <>
-              <span className="text-zinc-700">/</span>
+              <span className="text-zinc-600">/</span>
               <span className="text-xs font-medium text-zinc-200 truncate">
                 {activeProject.name}
               </span>
               {activeProject.branch && (
-                <span className="text-xs font-mono text-zinc-400 px-1.5 py-0.5 rounded bg-zinc-800 shrink-0">
+                <span className="flex items-center gap-1 text-xs text-zinc-500 shrink-0">
+                  <LineIcon name="branch" className="w-3 h-3" />
                   {activeProject.branch}
                 </span>
               )}
@@ -1055,7 +1077,7 @@ export default function App() {
 
         <div className="flex items-center gap-1.5 shrink-0">
           {activeProjectUrl && (
-            <div className="flex items-center rounded-md border border-emerald-500/50 bg-emerald-950/30 overflow-hidden text-xs text-emerald-300">
+            <div className="flex items-center h-7 rounded-lg bg-emerald-950/60 overflow-hidden text-xs text-emerald-300">
               <button
                 type="button"
                 onClick={() => {
@@ -1079,10 +1101,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void openExternalUrl(activeProjectUrl)}
-                className="px-1.5 py-1 border-l border-emerald-500/30 hover:bg-emerald-900/40 transition"
+                className="px-1.5 py-1 hover:bg-emerald-900/40 transition"
                 title={tr(settings.language, `외부 브라우저에서 열기: ${activeProjectUrl}`, `Open in browser: ${activeProjectUrl}`)}
               >
-                ↗
+                <LineIcon name="external" />
               </button>
             </div>
           )}
@@ -1096,72 +1118,30 @@ export default function App() {
             </button>
           )}
 
-          <div className="flex items-center rounded-md border border-zinc-700 overflow-hidden text-xs">
-            <button
-              type="button"
-              onClick={() => setFontSize((n) => Math.max(10, n - 1))}
-              className="px-2 py-1 text-zinc-300 hover:bg-zinc-800"
-              title={
-                settings.language === "ko"
-                  ? `글꼴 작게 (${modSymbol}-)`
-                  : `Zoom out (${modSymbol}-)`
-              }
-            >
-              A-
-            </button>
-            <button
-              type="button"
-              onClick={() => setFontSize(() => 13)}
-              className="px-1.5 py-1 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 font-mono transition"
-              title={
-                settings.language === "ko"
-                  ? `기본 크기로 복원 (${modSymbol}0)`
-                  : `Reset zoom (${modSymbol}0)`
-              }
-            >
-              {fontSize}
-            </button>
-            <button
-              type="button"
-              onClick={() => setFontSize((n) => Math.min(22, n + 1))}
-              className="px-2 py-1 text-zinc-300 hover:bg-zinc-800"
-              title={
-                settings.language === "ko"
-                  ? `글꼴 크게 (${modSymbol}+)`
-                  : `Zoom in (${modSymbol}+)`
-              }
-            >
-              A+
-            </button>
-          </div>
-
           <button
             type="button"
             onClick={() => setNotificationsEnabled((v) => !v)}
-            className={`px-2 py-1 rounded-md border text-xs transition ${
-              notificationsEnabled
-                ? "border-zinc-700 text-zinc-300 hover:border-zinc-500"
-                : "border-zinc-800 text-zinc-500 hover:text-zinc-300"
-            }`}
+            className="reynr-icon-btn"
+            aria-pressed={notificationsEnabled}
             title={
               notificationsEnabled
                 ? tr(settings.language, "OS 알림 켜짐 (클릭해 끄기)", "OS notifications on (click to turn off)")
                 : tr(settings.language, "OS 알림 꺼짐 (클릭해 켜기)", "OS notifications off (click to turn on)")
             }
           >
-            {notificationsEnabled ? "🔔" : "🔕"}
+            <LineIcon name={notificationsEnabled ? "bell" : "bellOff"} />
           </button>
 
           <button
             type="button"
             onClick={() => setSplitOpen((v) => !v)}
-            className={`px-2.5 py-1 rounded-md border text-xs transition ${
-              splitOpen
-                ? "border-blue-500 text-blue-400 bg-blue-950/40"
-                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
-            }`}
+            className="reynr-icon-btn"
+            data-on={splitOpen}
+            aria-pressed={splitOpen}
+            title={t(settings.language, "splitView")}
+            aria-label={t(settings.language, "splitView")}
           >
-            {t(settings.language, "splitView")}
+            <LineIcon name="split" />
           </button>
           {activeProject && activeProject.isGitRepo && (
             <button
@@ -1186,69 +1166,57 @@ export default function App() {
                   }, 4500);
                 });
               }}
-              className="px-2.5 py-1 rounded-md border border-zinc-700 text-zinc-200 hover:border-blue-500 text-xs transition"
+              className="reynr-icon-btn"
               title={tr(settings.language, "현재 프로젝트 상태 체크포인트 저장", "Save a checkpoint of the current project")}
             >
-              {t(settings.language, "checkpoint")}
+              <LineIcon name="flag" />
+              <span>{t(settings.language, "checkpoint")}</span>
             </button>
           )}
           {/* 탐색·변경·미리보기 탭은 오른쪽 패널 위에만 둔다. 헤더에는 패널 열고 닫기 하나만. */}
           <button
             type="button"
             onClick={() => setRightOpen((v) => !v)}
-            className={`px-2 py-1 rounded-md border text-xs flex items-center gap-1.5 transition ${
-              rightOpen
-                ? "border-blue-500 text-blue-300 bg-blue-950/30"
-                : "border-zinc-700 text-zinc-300 hover:border-zinc-500"
-            }`}
+            className="reynr-icon-btn"
+            data-on={rightOpen}
+            aria-pressed={rightOpen}
             title={
               rightOpen
                 ? tr(settings.language, "오른쪽 패널 닫기 (탐색·변경·미리보기)", "Hide side panel (files, changes, preview)")
                 : tr(settings.language, "오른쪽 패널 열기 (탐색·변경·미리보기)", "Show side panel (files, changes, preview)")
             }
           >
-            <svg viewBox="0 0 16 16" fill="none" className="w-3.5 h-3.5" aria-hidden="true">
-              <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M10 3v10" stroke="currentColor" strokeWidth="1.4" />
-              {rightOpen && <rect x="10" y="3" width="3.6" height="9.6" fill="currentColor" opacity="0.35" />}
-            </svg>
-            <span>{tr(settings.language, "패널", "Panel")}</span>
+            <LineIcon name="panel" />
             {!rightOpen && changedCount > 0 && (
               <span className="px-1.5 rounded-full bg-zinc-800 text-zinc-200 text-[11px] font-semibold">
-                Δ {changedCount}
+                {changedCount}
               </span>
             )}
           </button>
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 text-xs font-mono transition"
+            className="reynr-icon-btn"
+            aria-label="Command Palette"
             title={`Command Palette (${modSymbol}K)`}
           >
-            {modSymbol}K
+            <LineIcon name="search" />
+            <span className="text-[11px] text-zinc-500">{modSymbol}K</span>
           </button>
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="px-2 py-1 rounded-md border border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white text-xs flex items-center gap-1.5 transition"
+            className="reynr-icon-btn"
+            aria-label={tr(settings.language, "설정", "Settings")}
             title={settings.language === "ko" ? `설정 (테마·언어·CLI 안내, ${modSymbol},)` : `Settings (${modSymbol},)`}
           >
-            <svg viewBox="0 0 24 24" fill="none" className="w-3.5 h-3.5" aria-hidden="true">
-              <path
-                d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-              <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6" />
-            </svg>
-            <span>{tr(settings.language, "설정", "Settings")}</span>
+            <LineIcon name="sliders" />
           </button>
         </div>
       </header>
 
       {/* 3-Panel Body */}
-      <div className="flex-1 flex min-h-0 relative">
+      <div className="flex-1 flex min-h-0 relative px-1.5 pb-1.5">
         {/* Transparent drag shield so iframes/xterm don't capture mouse events while resizing */}
         {resizingSide && <div className="fixed inset-0 z-40 cursor-col-resize" />}
 
@@ -1259,6 +1227,11 @@ export default function App() {
           projects={projects}
           activeProjectId={activeProjectId}
           sessions={sessions}
+          interrupted={interrupted}
+          nextWaitingShortcut={mac ? "⌘⇧U" : "Ctrl+Shift+U"}
+          onNextWaiting={() => openNextWaitingRef.current()}
+          onResumeInterrupted={(ids) => void resumeInterrupted(ids)}
+          onDismissInterrupted={dismissInterrupted}
           activeSessionId={activeSessionId}
           secondarySessionId={effectiveSecondaryId}
           clis={clis}
@@ -1310,22 +1283,22 @@ export default function App() {
               ? "드래그하여 좌측 패널 너비 조절 (더블클릭 시 초기화)"
               : "Drag to resize left panel (double-click to reset)"
           }
-          className={`w-1 shrink-0 cursor-col-resize transition-colors ${
+          className={`w-1.5 shrink-0 cursor-col-resize rounded-full transition-colors ${
             resizingSide === "left"
               ? "bg-blue-500"
-              : "bg-transparent hover:bg-blue-500/60"
+              : "bg-transparent hover:bg-blue-500/50"
           }`}
         />
 
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        <div className="reynr-card flex-1 flex flex-col min-w-0 min-h-0">
           <main className="flex-1 flex min-w-0 min-h-0 relative">
           {!activeWorkspaceId ? (
-            <div className="reynr-chrome flex-1 flex items-center justify-center p-6 bg-zinc-950 text-zinc-100">
+            <div className="flex-1 flex items-center justify-center p-6 text-zinc-100">
               <div className="max-w-md w-full space-y-5">
                 <div className="text-center space-y-2">
-                  <img src={logoUrl} alt="" className="reynr-logo w-20 h-20 mx-auto" />
-                  <h1 className="text-base font-semibold text-zinc-100">
+                  <img src={logoUrl} alt="" className="w-24 h-24 mx-auto" />
+                  <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
                     {settings.language === "ko"
                       ? "Reynr에 오신 것을 환영합니다"
                       : "Welcome to Reynr"}
@@ -1338,7 +1311,7 @@ export default function App() {
                 </div>
 
                 {/* CLI Readiness Check */}
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 space-y-2.5">
+                <div className="rounded-xl bg-zinc-950 border border-hairline p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-zinc-200">
                       {settings.language === "ko" ? "1. AI 코딩 CLI 확인" : "1. Check installed CLIs"}
@@ -1348,14 +1321,14 @@ export default function App() {
                       onClick={refreshClis}
                       className="text-blue-400 hover:underline"
                     >
-                      {settings.language === "ko" ? "↻ 다시 확인" : "↻ Re-check"}
+                      {settings.language === "ko" ? "다시 확인" : "Re-check"}
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {clis.map((cli) => (
                       <div
                         key={cli.id}
-                        className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950 flex items-center justify-between gap-2 text-xs"
+                        className="p-2.5 rounded-lg bg-zinc-900 flex items-center justify-between gap-2 text-xs"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span
@@ -1396,19 +1369,19 @@ export default function App() {
                         const firstCli = clis.find((c) => c.installed)!;
                         void launchQuickChat(firstCli.name, firstCli.command);
                       }}
-                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-blue-500 text-xs text-zinc-200 transition"
+                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs text-zinc-200 transition"
                     >
-                      💬 {t(settings.language, "quickChat")}
+                      {t(settings.language, "quickChat")}
                     </button>
                   )}
                 </div>
               </div>
             </div>
           ) : activeProjectSessions.length === 0 ? (
-            <div className="reynr-chrome flex-1 flex items-center justify-center p-6 text-center bg-zinc-950 text-zinc-100">
+            <div className="flex-1 flex items-center justify-center p-6 text-center text-zinc-100">
               <div className="max-w-sm space-y-3">
                 <h2 className="text-sm font-semibold text-zinc-100">
-                  {isQuickChat ? `💬 ${t(settings.language, "quickChat")}` : activeProject?.name}
+                  {isQuickChat ? t(settings.language, "quickChat") : activeProject?.name}
                 </h2>
                 {activeProject && (
                   <p className="text-xs text-zinc-400 font-mono truncate">{activeProject.path}</p>
@@ -1435,7 +1408,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void launchQuickChat(t(settings.language, "plainShell"))}
-                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-blue-500 text-xs text-zinc-200 transition"
+                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs text-zinc-200 transition"
                     >
                       + {t(settings.language, "plainShell")}
                     </button>
@@ -1471,10 +1444,10 @@ export default function App() {
                 className={`${
                   isVisible ? "flex" : "hidden"
                 } flex-1 flex-col min-w-0 min-h-0 ${
-                  isSecondary ? "order-2 border-l border-zinc-800" : "order-1"
+                  isSecondary ? "order-2 border-l border-hairline" : "order-1"
                 }`}
               >
-                <div className="reynr-chrome text-zinc-100 h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2 text-xs">
+                <div className="text-zinc-100 h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_BADGE[s.status].dot}`} />
                     <SessionKindIcon
@@ -1506,12 +1479,12 @@ export default function App() {
                       </span>
                     )}
                     <span
-                      className={`text-[11px] px-1.5 py-0.5 rounded border shrink-0 ${STATUS_BADGE[s.status].badge}`}
+                      className={`text-[11px] shrink-0 ${STATUS_BADGE[s.status].badge}`}
                     >
                       {statusLabel(settings.language, s.status)}
                     </span>
                     <span className="text-zinc-500 font-mono truncate">
-                      {s.worktreeBranch ? `🌿 ${s.worktreeBranch}` : s.command ?? "shell"}
+                      {s.worktreeBranch ?? s.command ?? "shell"}
                     </span>
                   </div>
 
@@ -1603,7 +1576,7 @@ export default function App() {
                           className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
                           title={tr(settings.language, "좌우 패인 교체", "Swap panes")}
                         >
-                          ⇄
+                          <LineIcon name="swap" />
                         </button>
                         <button
                           type="button"
@@ -1621,7 +1594,7 @@ export default function App() {
                       className="text-zinc-500 hover:text-zinc-200 px-1"
                       title={tr(settings.language, "세션 종료", "Close session")}
                     >
-                      ✕
+                      <LineIcon name="close" />
                     </button>
                   </div>
                 </div>
@@ -1631,6 +1604,7 @@ export default function App() {
                   title={s.title}
                   cwd={s.cwd}
                   command={s.command}
+                  args={s.args}
                   initialInput={s.initialInput}
                   worktreePath={s.worktreePath}
                   worktreeBranch={s.worktreeBranch}
@@ -1650,8 +1624,8 @@ export default function App() {
 
           {/* Helpful right split placeholder when split is enabled with only 1 session */}
           {splitOpen && activeProject && activeProjectSessions.length === 1 && (
-            <div className="reynr-chrome order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-zinc-800 bg-zinc-950 text-zinc-100">
-              <div className="h-9 shrink-0 px-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between text-xs">
+            <div className="order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-hairline text-zinc-100">
+              <div className="h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline flex items-center justify-between text-xs">
                 <span className="text-zinc-400">{t(settings.language, "secondaryPane")}</span>
                 <button
                   type="button"
@@ -1677,7 +1651,7 @@ export default function App() {
                           "npm run dev\r"
                         )
                       }
-                      className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-blue-500 text-xs font-medium text-zinc-100 transition"
+                      className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs font-medium text-zinc-100 transition"
                     >
                       + {t(settings.language, "devServer")} (npm run dev)
                     </button>
@@ -1688,7 +1662,7 @@ export default function App() {
                           key={cli.id}
                           type="button"
                           onClick={() => launchSession(activeProject.id, cli.name, cli.command)}
-                          className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-blue-500 text-xs font-medium text-zinc-100 transition"
+                          className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs font-medium text-zinc-100 transition"
                         >
                           + {cli.name}
                         </button>
@@ -1713,7 +1687,7 @@ export default function App() {
               lang={settings.language}
               prompts={quickPrompts}
               onSendPrompt={(prompt) => {
-                void writeSession(activeSessionId, `${prompt}\r`);
+                void submitPrompt(activeSessionId, prompt);
                 const toastId = `toast-qp-${Date.now()}`;
                 setToasts((list) => [
                   ...list.slice(-3),
@@ -1778,33 +1752,27 @@ export default function App() {
                     ? "드래그하여 우측 패널 너비 조절 (더블클릭 시 초기화)"
                     : "Drag to resize right panel (double-click to reset)"
                 }
-                className={`w-1 shrink-0 cursor-col-resize transition-colors ${
+                className={`w-1.5 shrink-0 cursor-col-resize rounded-full transition-colors ${
                   resizingSide === "right"
                     ? "bg-blue-500"
                     : "bg-transparent hover:bg-blue-500/60"
                 }`}
               />
-              {/* 밝은 테마는 reynr-chrome 의 색 반전 필터로 만든다. 미리보기 탭에서는 웹 페이지(iframe)까지
-                  반전되어 흰 페이지가 검게 보이므로, 패널 전체 대신 탭 줄과 주소창에만 필터를 건다. */}
               <aside
                 style={{ width: rightWidth }}
-                className={`${
-                  rightTab === "preview" ? "reynr-preview-host" : "reynr-chrome"
-                } text-zinc-100 shrink-0 border-l border-zinc-800 bg-zinc-900/50 flex flex-col min-h-0`}
+                className="reynr-card text-zinc-100 shrink-0 flex flex-col min-h-0"
               >
                 {/* Top Mode Switcher: Explorer -> Changes -> Preview */}
                 <div
-                  className={`${
-                    rightTab === "preview" ? "reynr-chrome" : ""
-                  } h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-1 text-xs`}
+                  className="h-10 shrink-0 px-2 border-b border-hairline flex items-center justify-between gap-1 text-xs"
                 >
                   <div className="flex items-center gap-1 min-w-0">
                     <button
                       type="button"
                       onClick={() => setRightTab("explorer")}
-                      className={`px-2 py-1 rounded transition truncate ${
+                      className={`px-2.5 py-1 rounded-lg transition truncate ${
                         rightTab === "explorer"
-                          ? "bg-zinc-800 text-zinc-100 font-semibold"
+                          ? "bg-zinc-800 text-zinc-100 font-medium"
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
@@ -1813,9 +1781,9 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("git")}
-                      className={`px-2 py-1 rounded transition truncate ${
+                      className={`px-2.5 py-1 rounded-lg transition truncate ${
                         rightTab === "git"
-                          ? "bg-zinc-800 text-zinc-100 font-semibold"
+                          ? "bg-zinc-800 text-zinc-100 font-medium"
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
@@ -1829,9 +1797,9 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("preview")}
-                      className={`px-2 py-1 rounded flex items-center gap-1.5 transition truncate ${
+                      className={`px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition truncate ${
                         rightTab === "preview"
-                          ? "bg-zinc-800 text-zinc-100 font-semibold"
+                          ? "bg-zinc-800 text-zinc-100 font-medium"
                           : "text-zinc-400 hover:text-zinc-200"
                       }`}
                     >
@@ -1847,7 +1815,7 @@ export default function App() {
                     className="px-1.5 py-0.5 rounded text-zinc-500 hover:text-zinc-200 shrink-0"
                     title={settings.language === "ko" ? "오른쪽 패널 닫기" : "Close panel"}
                   >
-                    ✕
+                    <LineIcon name="close" />
                   </button>
                 </div>
 
@@ -1872,7 +1840,7 @@ export default function App() {
                   hasActiveSession={Boolean(activeSessionId)}
                   onSendToAgent={(prompt) => {
                     if (!activeSessionId || !activeWorkspaceId) return;
-                    void writeSession(activeSessionId, `${prompt}\r`);
+                    void submitPrompt(activeSessionId, prompt);
                     const toastId = `toast-exp-${Date.now()}`;
                     setToasts((list) => [
                       ...list.slice(-3),
@@ -1900,7 +1868,7 @@ export default function App() {
                   crossReviewTargetLabel={reviewerCli?.name ?? null}
                   onSendFeedback={(prompt) => {
                     if (!activeSessionId || !activeProject) return;
-                    void writeSession(activeSessionId, `${prompt}\r`);
+                    void submitPrompt(activeSessionId, prompt);
                     const toastId = `toast-${Date.now()}`;
                     setToasts((list) => [
                       ...list.slice(-3),
@@ -1928,7 +1896,7 @@ export default function App() {
                         [activeProject.id]: existingReviewer.id,
                       }));
                       setSplitOpen(true);
-                      void writeSession(existingReviewer.id, `${prompt}\r`);
+                      void submitPrompt(existingReviewer.id, prompt);
                     } else {
                       setSplitOpen(true);
                       launchSession(
@@ -2040,8 +2008,8 @@ export default function App() {
                 }));
                 dismissToast(toast.id);
               }}
-              className={`reynr-chrome pointer-events-auto cursor-pointer p-3 rounded-lg bg-zinc-900 border shadow-xl flex items-start justify-between gap-2 transition hover:border-blue-500 ${
-                toast.kind === "blocked" ? "border-amber-500/70" : "border-emerald-500/70"
+              className={`pointer-events-auto cursor-pointer reynr-dialog p-3 rounded-xl bg-zinc-900 border shadow-2xl flex items-start justify-between gap-2 transition hover:border-zinc-600 hover:bg-zinc-800/60 ${
+                toast.kind === "blocked" ? "border-amber-500/50" : "border-hairline"
               }`}
             >
               <div className="space-y-0.5 min-w-0">
@@ -2056,7 +2024,7 @@ export default function App() {
                 }}
                 className="text-xs text-zinc-500 hover:text-zinc-200 shrink-0"
               >
-                ✕
+                <LineIcon name="close" />
               </button>
             </div>
           ))}

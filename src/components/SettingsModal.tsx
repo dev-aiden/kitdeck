@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { LineIcon } from "./Icons";
 import {
   TERMINAL_FONT_PRESETS,
   type AppSettings,
@@ -52,14 +53,14 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="reynr-chrome w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
+        className="reynr-dialog w-full max-w-md rounded-2xl bg-zinc-900 border border-hairline text-zinc-100 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+        <div className="px-4 py-3 border-b border-hairline flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold">{isKo ? "설정" : "Settings"}</h2>
             <p className="text-xs text-zinc-400 font-mono">Reynr v{CURRENT_VERSION}</p>
@@ -69,7 +70,7 @@ export function SettingsModal({
             onClick={onClose}
             className="text-xs text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded"
           >
-            ✕
+            <LineIcon name="close" />
           </button>
         </div>
 
@@ -262,7 +263,7 @@ export function SettingsModal({
           </label>
 
           {/* Detected CLIs & Install Guide */}
-          <div className="pt-3 border-t border-zinc-800 space-y-2">
+          <div className="pt-3 border-t border-hairline space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-medium text-zinc-200">
                 {isKo ? "AI 코딩 CLI 설치 상태" : "AI coding CLIs"}
@@ -272,7 +273,7 @@ export function SettingsModal({
                 onClick={onRefreshClis}
                 className="text-blue-400 hover:underline"
               >
-                {isKo ? "↻ 다시 확인" : "↻ Re-check"}
+                {isKo ? "다시 확인" : "Re-check"}
               </button>
             </div>
             <div className="space-y-1.5">
@@ -298,9 +299,9 @@ export function SettingsModal({
                     <button
                       type="button"
                       onClick={() => void openExternalUrl(CLI_DOCS[cli.id])}
-                      className="px-2 py-1 rounded border border-zinc-700 hover:border-blue-500 text-zinc-300 shrink-0"
+                      className="px-2 py-1 rounded border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 text-zinc-300 shrink-0"
                     >
-                      {isKo ? "설치 안내 ↗" : "Install ↗"}
+                      {isKo ? "설치 안내" : "Install"}
                     </button>
                   )}
                 </div>
@@ -309,7 +310,7 @@ export function SettingsModal({
           </div>
 
           {/* Background Daemon Session Management */}
-          <div className="pt-3 border-t border-zinc-800 space-y-2">
+          <div className="pt-3 border-t border-hairline space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="font-medium text-zinc-200">

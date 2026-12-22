@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
-import { FolderIcon, SessionKindIcon } from "./Icons";
+import { ChevronIcon, FolderIcon, LineIcon, SessionKindIcon } from "./Icons";
 import { displaySessionTitle, statusLabel, t } from "../lib/i18n";
-import type { Project } from "../lib/projects";
-import { QUICK_CHAT_PROJECT_ID, STATUS_BADGE, type TerminalSession } from "../lib/sessions";
+import { folderNameFromPath, type Project } from "../lib/projects";
+import {
+  QUICK_CHAT_PROJECT_ID,
+  STATUS_BADGE,
+  waitingSessions,
+  type TerminalSession,
+} from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
-import type { DetectedCli } from "../lib/tauri";
+import type { DetectedCli, SessionMeta } from "../lib/tauri";
 
 export interface ProjectSidebarProps {
   lang?: UiLanguage;
@@ -12,6 +17,8 @@ export interface ProjectSidebarProps {
   projects: Project[];
   activeProjectId: string | null;
   sessions: TerminalSession[];
+  interrupted: SessionMeta[];
+  nextWaitingShortcut: string;
   activeSessionId: string | null;
   secondarySessionId: string | null;
   clis: DetectedCli[];
@@ -19,6 +26,9 @@ export interface ProjectSidebarProps {
   onRemoveProject: (projectId: string) => void;
   onSelectProject: (projectId: string) => void;
   onSelectSession: (projectId: string, sessionId: string) => void;
+  onNextWaiting: () => void;
+  onResumeInterrupted: (sessionIds: string[]) => void;
+  onDismissInterrupted: () => void;
   onCloseSession: (sessionId: string) => void;
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
@@ -32,6 +42,8 @@ export function ProjectSidebar({
   projects,
   activeProjectId,
   sessions,
+  interrupted,
+  nextWaitingShortcut,
   activeSessionId,
   secondarySessionId,
   clis,
@@ -39,6 +51,9 @@ export function ProjectSidebar({
   onRemoveProject,
   onSelectProject,
   onSelectSession,
+  onNextWaiting,
+  onResumeInterrupted,
+  onDismissInterrupted,
   onCloseSession,
   onOpenNewSession,
   onLaunchQuickChat,
@@ -46,7 +61,7 @@ export function ProjectSidebar({
   onOpenKitroom,
 }: ProjectSidebarProps) {
   const isKo = lang === "ko";
-  const blockedSessions = sessions.filter((s) => s.status === "blocked");
+  const blockedSessions = waitingSessions(sessions);
   const quickChatSessions = sessions.filter((s) => s.projectId === QUICK_CHAT_PROJECT_ID);
 
   // Multi-expand state: all projects start expanded so users can monitor multiple projects at once.
@@ -98,12 +113,12 @@ export function ProjectSidebar({
       <div
         key={s.id}
         onClick={() => onSelectSession(projectId, s.id)}
-        className={`group cursor-pointer rounded-lg border p-2 transition ${
+        className={`group cursor-pointer rounded-lg px-2.5 py-2 transition ${
           isActive
-            ? "bg-zinc-900 border-blue-500"
+            ? "bg-zinc-800"
             : isSecondary
-              ? "bg-zinc-900/70 border-zinc-600"
-              : "border-transparent hover:bg-zinc-900/60 hover:border-zinc-800"
+              ? "bg-zinc-800/50"
+              : "hover:bg-zinc-800/50"
         }`}
       >
         <div className="flex items-center justify-between gap-1.5">
@@ -125,8 +140,8 @@ export function ProjectSidebar({
               {displaySessionTitle(lang, s.title)}
             </span>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
-            <span className={`text-[11px] px-1.5 py-0.5 rounded border ${meta.badge}`}>
+          <div className="relative flex items-center shrink-0">
+            <span className={`text-[11px] transition group-hover:opacity-0 ${meta.badge}`}>
               {statusLabel(lang, s.status)}
             </span>
             <button
@@ -135,10 +150,10 @@ export function ProjectSidebar({
                 e.stopPropagation();
                 onCloseSession(s.id);
               }}
-              className="opacity-0 group-hover:opacity-100 px-1 text-xs text-zinc-500 hover:text-zinc-200 transition"
+              className="absolute right-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-xs text-zinc-500 hover:text-zinc-200 transition"
               title={isKo ? "세션 종료" : "Close session"}
             >
-              ✕
+              <LineIcon name="close" />
             </button>
           </div>
         </div>
@@ -146,8 +161,8 @@ export function ProjectSidebar({
           <div className="flex items-center justify-between gap-1.5 mt-1 pl-4">
             <div className="text-xs text-zinc-400 truncate">{s.statusMessage ?? ""}</div>
             {(s.changedFilesCount ?? 0) > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 font-mono shrink-0">
-                Δ {s.changedFilesCount}
+              <span className="text-[10px] text-emerald-300 shrink-0">
+                {s.changedFilesCount}
                 {isKo ? t(lang, "changedFilesBadge") : ` ${t(lang, "changedFilesBadge")}`}
               </span>
             )}
@@ -160,18 +175,20 @@ export function ProjectSidebar({
   return (
     <aside
       style={{ width }}
-      className="reynr-chrome text-zinc-100 shrink-0 border-r border-zinc-800 bg-zinc-900/50 flex flex-col justify-between min-h-0"
+      className="reynr-card text-zinc-100 shrink-0 flex flex-col justify-between min-h-0"
     >
       <div className="p-3 space-y-3 overflow-y-auto flex-1 min-h-0">
         {/* Global Attention Banner across all projects */}
         {blockedSessions.length > 0 && (
           <button
             type="button"
-            onClick={() => {
-              const first = blockedSessions[0];
-              onSelectSession(first.projectId, first.id);
-            }}
-            className="w-full text-left p-2.5 rounded-lg border border-amber-500/60 bg-amber-950/30 hover:bg-amber-950/50 transition flex items-start justify-between gap-2"
+            onClick={onNextWaiting}
+            title={
+              isKo
+                ? `가장 오래 기다린 작업부터 열기 (${nextWaitingShortcut})`
+                : `Open the longest-waiting agent first (${nextWaitingShortcut})`
+            }
+            className="w-full text-left p-2.5 rounded-lg bg-amber-950/70 hover:bg-amber-950 transition flex items-start justify-between gap-2"
           >
             <div className="space-y-0.5 min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
@@ -185,25 +202,70 @@ export function ProjectSidebar({
                 {blockedSessions[0].statusMessage ? ` · ${blockedSessions[0].statusMessage}` : ""}
               </p>
             </div>
-            <span className="text-xs text-amber-300 shrink-0">→</span>
+            <span className="text-amber-300 shrink-0 mt-0.5">
+              <LineIcon name="arrowRight" />
+            </span>
           </button>
+        )}
+
+        {/* Sessions cut off by a reboot, resumed only when the user asks */}
+        {interrupted.length > 0 && (
+          <section className="p-2.5 rounded-lg bg-blue-950/60 space-y-2">
+            <p className="text-xs font-semibold text-blue-300">
+              {isKo
+                ? `중단된 작업 ${interrupted.length}개`
+                : `${interrupted.length} interrupted session${interrupted.length > 1 ? "s" : ""}`}
+            </p>
+            <ul className="space-y-0.5 max-h-40 overflow-y-auto">
+              {interrupted.map((m) => (
+                <li key={m.session_id}>
+                  <button
+                    type="button"
+                    onClick={() => onResumeInterrupted([m.session_id])}
+                    title={`${m.command ?? (isKo ? "셸" : "Shell")} · ${m.cwd}`}
+                    className="w-full px-1.5 py-1 rounded flex items-center gap-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 transition"
+                  >
+                    <SessionKindIcon command={m.command ?? undefined} title={m.title} />
+                    <span className="truncate flex-1">{displaySessionTitle(lang, m.title)}</span>
+                    <span className="text-[11px] text-zinc-500 truncate max-w-[40%]">
+                      {folderNameFromPath(m.cwd)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onResumeInterrupted(interrupted.map((m) => m.session_id))}
+                className="flex-1 px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+              >
+                {isKo ? "모두 이어하기" : "Resume all"}
+              </button>
+              <button
+                type="button"
+                onClick={onDismissInterrupted}
+                className="px-2 py-1 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
+              >
+                {isKo ? "목록 지우기" : "Dismiss"}
+              </button>
+            </div>
+          </section>
         )}
 
         {/* Quick Chat (Project-less 1-click AI Q&A) */}
         <div
-          className={`rounded-lg border p-2 space-y-1.5 transition ${
-            activeProjectId === QUICK_CHAT_PROJECT_ID
-              ? "border-blue-500/60 bg-blue-950/20"
-              : "border-zinc-800 bg-zinc-950/40"
+          className={`rounded-lg p-2.5 space-y-2 transition ${
+            activeProjectId === QUICK_CHAT_PROJECT_ID ? "bg-zinc-800/60" : "bg-zinc-950/60"
           }`}
         >
           <div className="flex items-center justify-between gap-1">
             <button
               type="button"
               onClick={() => onSelectProject(QUICK_CHAT_PROJECT_ID)}
-              className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200 hover:text-white truncate"
+              className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200 hover:text-zinc-50 truncate"
             >
-              <span>💬</span>
+              <LineIcon name="chat" className="w-3.5 h-3.5 text-zinc-400" />
               <span>{t(lang, "quickChat")}</span>
               {quickChatSessions.length > 0 && (
                 <span className="text-[10px] px-1.5 rounded-full bg-zinc-800 text-zinc-300">
@@ -227,9 +289,9 @@ export function ProjectSidebar({
                     onClick={() => {
                       if (installed && cli) onLaunchQuickChat(label, cli.command);
                     }}
-                    className={`flex-1 px-1.5 py-1 rounded border border-zinc-700 text-[11px] transition ${
+                    className={`flex-1 px-1.5 py-1 rounded-md bg-zinc-800 text-[11px] transition ${
                       installed
-                        ? "text-zinc-200 hover:border-blue-500 hover:text-white"
+                        ? "text-zinc-200 hover:bg-zinc-700 hover:text-zinc-50"
                         : "text-zinc-500 opacity-50 cursor-help"
                     }`}
                     title={
@@ -249,7 +311,7 @@ export function ProjectSidebar({
               <button
                 type="button"
                 onClick={() => onLaunchQuickChat(t(lang, "plainShell"))}
-                className="flex-1 px-1.5 py-1 rounded border border-zinc-700 hover:border-blue-500 text-[11px] text-zinc-200 hover:text-white transition"
+                className="flex-1 px-1.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-200 hover:text-zinc-50 transition"
                 title={isKo ? "프로젝트 없이 일반 셸 열기" : "Open a plain shell without a project"}
               >
                 {t(lang, "quickChatShell")}
@@ -267,8 +329,8 @@ export function ProjectSidebar({
 
         {/* Projects Header */}
         <div className="flex items-center justify-between px-1 gap-1">
-          <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider truncate">
-            {t(lang, "projects")} ({projects.length})
+          <span className="text-xs font-medium text-zinc-500 truncate">
+            {t(lang, "projects")}
           </span>
           <div className="flex items-center gap-2 shrink-0">
             {projects.length > 1 && (
@@ -284,13 +346,13 @@ export function ProjectSidebar({
                 className="text-[11px] text-zinc-500 hover:text-zinc-200 transition"
                 title={allExpanded ? t(lang, "collapseAll") : t(lang, "expandAll")}
               >
-                {allExpanded ? "⊟" : "⊞"}
+                <LineIcon name={allExpanded ? "collapse" : "expand"} />
               </button>
             )}
             <button
               type="button"
               onClick={onAddProject}
-              className="text-xs text-blue-400 hover:underline"
+              className="text-xs text-zinc-400 hover:text-zinc-100 transition"
             >
               {t(lang, "addFolder")}
             </button>
@@ -328,7 +390,7 @@ export function ProjectSidebar({
                     }}
                     className={`group cursor-pointer flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md transition ${
                       isSelectedProject
-                        ? "bg-zinc-800/90 text-zinc-100 ring-1 ring-blue-500/40"
+                        ? "text-zinc-100"
                         : "text-zinc-300 hover:bg-zinc-800/40"
                     }`}
                     title={proj.path}
@@ -351,14 +413,14 @@ export function ProjectSidebar({
                               : "Expand"
                         }
                       >
-                        {isExpanded ? "▼" : "▶"}
+                        <ChevronIcon open={isExpanded} />
                       </button>
                       <FolderIcon open={isExpanded} isGit={proj.isGitRepo} />
                       <div className="min-w-0 flex flex-col">
                         <span className="text-xs font-semibold truncate">{proj.name}</span>
                         {proj.branch && (
                           <span
-                            className="text-[11px] font-mono text-zinc-400 break-all leading-tight"
+                            className="text-[11px] text-zinc-500 break-all leading-tight"
                             title={proj.branch}
                           >
                             {proj.branch}
@@ -373,7 +435,7 @@ export function ProjectSidebar({
                       )}
                       {!isExpanded && !hasBlocked && hasWorking && (
                         <span
-                          className="w-2 h-2 rounded-full bg-blue-400 animate-pulse shrink-0"
+                          className="w-2 h-2 rounded-full bg-sky-400 animate-pulse shrink-0"
                           title={t(lang, "statusWorking")}
                         />
                       )}
@@ -394,7 +456,7 @@ export function ProjectSidebar({
                         className="opacity-0 group-hover:opacity-100 px-1 text-xs text-zinc-500 hover:text-zinc-200 transition"
                         title={isKo ? "새 창으로 열기 (듀얼 모니터)" : "Open in new window"}
                       >
-                        ⧉
+                        <LineIcon name="window" />
                       </button>
                       <button
                         type="button"
@@ -409,7 +471,7 @@ export function ProjectSidebar({
                             : "Remove from list (folder is not deleted)"
                         }
                       >
-                        ✕
+                        <LineIcon name="close" />
                       </button>
                     </div>
                   </div>
@@ -422,7 +484,7 @@ export function ProjectSidebar({
                       <button
                         type="button"
                         onClick={() => onOpenNewSession(proj.id)}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg border border-dashed border-zinc-800 hover:border-blue-500 text-xs text-zinc-400 hover:text-zinc-100 transition"
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800/50 text-xs text-zinc-500 hover:text-zinc-100 transition"
                       >
                         {t(lang, "startNewTask")}
                       </button>
@@ -436,14 +498,14 @@ export function ProjectSidebar({
       </div>
 
       {/* Footer: Detected CLIs + Kitroom Integration */}
-      <div className="p-3 border-t border-zinc-800 space-y-2.5 shrink-0">
+      <div className="p-3 border-t border-hairline space-y-2 shrink-0">
         <div className="space-y-1.5">
           <div className="text-xs text-zinc-500">{t(lang, "detectedTools")}</div>
           <div className="flex flex-wrap gap-1.5">
             {clis.map((cli) => (
               <span
                 key={cli.id}
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-xs"
+                className="inline-flex items-center gap-1.5 pr-2 text-xs text-zinc-300"
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
@@ -458,7 +520,7 @@ export function ProjectSidebar({
         <button
           type="button"
           onClick={onOpenKitroom}
-          className="w-full py-1.5 px-2.5 rounded-md border border-zinc-800 bg-zinc-950/70 hover:border-blue-500 text-xs text-zinc-300 hover:text-zinc-100 flex items-center justify-between transition"
+          className="w-full -mx-1 py-1.5 px-1 rounded-md hover:bg-zinc-800/60 text-xs text-zinc-400 hover:text-zinc-100 flex items-center justify-between transition"
           title={
             isKo
               ? "자매 앱 Kitroom에서 에이전트·스킬·MCP·권한 설정 열기"
@@ -466,7 +528,7 @@ export function ProjectSidebar({
           }
         >
           <span>{t(lang, "openKitroom")}</span>
-          <span className="text-zinc-500">↗</span>
+          <LineIcon name="external" className="w-3.5 h-3.5 text-zinc-500" />
         </button>
       </div>
     </aside>

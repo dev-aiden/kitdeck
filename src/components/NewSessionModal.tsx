@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { SessionKindIcon } from "./Icons";
+import { LineIcon, SessionKindIcon } from "./Icons";
 import type { CustomPreset } from "../lib/presets";
 import type { Project } from "../lib/projects";
 import type { UiLanguage } from "../lib/settings";
@@ -110,14 +110,14 @@ export function NewSessionModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={finishClose}
     >
       <div
-        className="reynr-chrome w-full max-w-md rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl overflow-hidden"
+        className="reynr-dialog w-full max-w-md rounded-2xl bg-zinc-900 border border-hairline text-zinc-100 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
+        <div className="px-4 py-3 border-b border-hairline flex items-center justify-between">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-zinc-100">
               {isKo ? "새 작업 시작" : "Start New Task"}
@@ -129,7 +129,7 @@ export function NewSessionModal({
             onClick={finishClose}
             className="text-xs text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded"
           >
-            ✕
+            <LineIcon name="close" />
           </button>
         </div>
 
@@ -141,8 +141,8 @@ export function NewSessionModal({
                 <div>
                   <div className="text-xs font-semibold text-zinc-100">
                     {isKo
-                      ? "🌿 독립 작업 공간으로 시작 (Git Worktree)"
-                      : "🌿 Start in isolated workspace (Git Worktree)"}
+                      ? "독립 작업 공간으로 시작 (Git Worktree)"
+                      : "Start in isolated workspace (Git Worktree)"}
                   </div>
                   <div className="text-xs text-zinc-400 mt-0.5">
                     {isKo
@@ -233,8 +233,8 @@ export function NewSessionModal({
                     : "Not installed"
                   : selectedSingle === "claude"
                     ? isKo
-                      ? "✓ 선택됨"
-                      : "✓ Selected"
+                      ? "선택됨"
+                      : "Selected"
                     : isKo
                       ? "추천"
                       : "Recommended"}
@@ -264,7 +264,7 @@ export function NewSessionModal({
               </div>
               {selectedSingle === "codex" ? (
                 <span className="text-xs px-2 py-0.5 rounded bg-blue-600 text-white font-medium shrink-0">
-                  {isKo ? "✓ 선택됨" : "✓ Selected"}
+                  {isKo ? "선택됨" : "Selected"}
                 </span>
               ) : !codex?.installed ? (
                 <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0">
@@ -297,14 +297,14 @@ export function NewSessionModal({
               </div>
               {selectedSingle === "shell" && (
                 <span className="text-xs px-2 py-0.5 rounded bg-blue-600 text-white font-medium shrink-0">
-                  {isKo ? "✓ 선택됨" : "✓ Selected"}
+                  {isKo ? "선택됨" : "Selected"}
                 </span>
               )}
             </button>
           </div>
 
           {/* One-click 2-pane split presets */}
-          <div className="pt-3 border-t border-zinc-800 space-y-2.5">
+          <div className="pt-3 border-t border-hairline space-y-2.5">
             <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
               {isKo ? "원클릭 2분할 프리셋" : "One-Click Split Presets"}
             </div>
@@ -313,7 +313,7 @@ export function NewSessionModal({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-zinc-100">
-                    {isKo ? "⚡ 웹 개발 프리셋 (2분할)" : "⚡ Web Dev Preset (2-Pane)"}
+                    {isKo ? "웹 개발 프리셋 (2분할)" : "Web Dev Preset (2-Pane)"}
                   </div>
                   <div className="text-xs text-zinc-400 mt-0.5">
                     {isKo
@@ -357,7 +357,7 @@ export function NewSessionModal({
               <div className="w-full p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-zinc-100">
-                    {isKo ? "⚡ 병렬 에이전트 프리셋 (2분할)" : "⚡ Dual Agents Preset (2-Pane)"}
+                    {isKo ? "병렬 에이전트 프리셋 (2분할)" : "Dual Agents Preset (2-Pane)"}
                   </div>
                   <div className="text-xs text-zinc-400 mt-0.5">
                     {isKo
@@ -481,7 +481,7 @@ export function NewSessionModal({
                       className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <div className="font-semibold text-zinc-100 truncate">★ {cp.name}</div>
+                        <div className="font-semibold text-zinc-100 truncate">{cp.name}</div>
                         <div className="text-[11px] text-zinc-400 truncate">
                           {cp.primary.title}
                           {cp.secondary
@@ -511,7 +511,7 @@ export function NewSessionModal({
                             className="px-1.5 py-1 rounded text-zinc-500 hover:text-rose-400"
                             title={isKo ? "프리셋 삭제" : "Delete preset"}
                           >
-                            ✕
+                            <LineIcon name="close" />
                           </button>
                         )}
                       </div>
@@ -524,7 +524,7 @@ export function NewSessionModal({
         </div>
 
         {/* Sticky Footer: Confirm & Launch selected single session */}
-        <div className="px-4 py-3 border-t border-zinc-800 bg-zinc-950/80 flex items-center justify-between gap-3">
+        <div className="px-4 py-3 border-t border-hairline bg-zinc-950/80 flex items-center justify-between gap-3">
           <div className="min-w-0 flex items-center gap-1.5 text-xs text-zinc-300 truncate">
             <SessionKindIcon
               command={selectedSingle === "shell" ? undefined : selectedSingle}
@@ -533,7 +533,7 @@ export function NewSessionModal({
             <span className="font-medium truncate">{selectedLabel}</span>
             {isolated && project.isGitRepo && (
               <span className="text-[11px] px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-500/40 text-violet-300 shrink-0">
-                🌿 {isKo ? "독립 공간" : "Worktree"}
+                {isKo ? "독립 공간" : "Worktree"}
               </span>
             )}
           </div>
