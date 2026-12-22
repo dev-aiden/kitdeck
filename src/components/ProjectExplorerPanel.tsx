@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronIcon, FileTypeIcon, FolderIcon, LineIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
+import { startFileDrag } from "../lib/drop";
 import type { UiLanguage } from "../lib/settings";
 import {
   listProjectFiles,
@@ -214,6 +215,7 @@ export function ProjectExplorerPanel({
         <div key={item.rel_path}>
           <button
             type="button"
+            onPointerDown={(e) => startFileDrag(e, project.path, item.rel_path)}
             onClick={() => {
               if (item.is_dir) {
                 toggleDir(item.rel_path);
@@ -224,7 +226,7 @@ export function ProjectExplorerPanel({
             style={{ paddingLeft: `${depth * 12 + 8}px` }}
             className={`w-full pr-2 py-1 text-left flex items-center gap-1.5 text-xs transition ${
               isSelected
-                ? "bg-blue-600/20 text-blue-200 font-medium"
+                ? "bg-blue-600/20 text-blue-300 font-medium"
                 : "text-zinc-300 hover:bg-zinc-800/60"
             }`}
             title={item.rel_path}
@@ -321,6 +323,7 @@ export function ProjectExplorerPanel({
                       <button
                         key={item.rel_path}
                         type="button"
+                        onPointerDown={(e) => startFileDrag(e, project.path, item.rel_path)}
                         onClick={() =>
                           item.is_dir ? revealDir(item.rel_path) : onOpenFile(item.rel_path)
                         }

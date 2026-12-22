@@ -247,6 +247,23 @@ export function SettingsModal({
             />
           </label>
 
+          <label className="flex items-center justify-between gap-3 cursor-pointer">
+            <div>
+              <div className="font-medium text-zinc-200">{isKo ? "구독 사용량 표시" : "Subscription usage"}</div>
+              <div className="mt-0.5 text-xs text-zinc-400">
+                {isKo
+                  ? "Claude Code와 Codex가 알려 준 값만 왼쪽 아래에 보여 줍니다. 새로 시작한 작업부터 적용됩니다."
+                  : "Shows what Claude Code and Codex report, at the bottom left. Applies to new tasks."}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.showUsage}
+              onChange={(e) => onChange({ ...settings, showUsage: e.target.checked })}
+              className="w-4 h-4 accent-blue-500"
+            />
+          </label>
+
           {/* Update check */}
           <label className="flex items-center justify-between gap-3 cursor-pointer">
             <div>

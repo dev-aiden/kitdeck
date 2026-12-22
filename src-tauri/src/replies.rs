@@ -664,6 +664,12 @@ fn same_folder(recorded: &str, cwd: &Path) -> bool {
     plain(recorded) == plain(&cwd.to_string_lossy())
 }
 
+/// Conversation files of Codex in any folder, newest first.
+pub fn newest_codex_sessions(count: usize) -> Vec<PathBuf> {
+    let Some(root) = cli_home("CODEX_HOME", ".codex") else { return Vec::new() };
+    newest_first(codex_sessions(&root)).into_iter().take(count).collect()
+}
+
 fn codex_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
     newest_first(codex_sessions(root))
         .into_iter()

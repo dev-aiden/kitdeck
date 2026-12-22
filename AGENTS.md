@@ -39,6 +39,9 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
   - `history.rs`: 작업 기록(아래)
   - `collab.rs`: 작업끼리 맡기기와 `reynr task` 명령(아래)
   - `checks.rs`: 사용자가 정한 검사 명령 실행·멈추기
+  - `launch.rs`: CLI를 시작할 때 더하는 공식 옵션(협업 안내, 사용량 상태 줄)
+  - `usage.rs`: 구독 사용량(아래)
+  - `picker.js`: 미리보기 페이지에서 요소를 짚는 스크립트(아래)
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
 - **저장소**: `reynrhq/reynr`(2026-12에 `dev-aiden`에서 옮김). `dev-aiden/reynr`를 다시 만들면 예전 버전의 새 버전 확인과 Homebrew 연결이 끊기므로 만들지 않는다. 앱 식별자 `dev.aiden.reynr`는 저장된 데이터 위치라 바꾸지 않는다
@@ -86,6 +89,24 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 답변은 CLI가 남긴 대화 기록(`replies.rs`)에서 읽어 맡긴 작업에 전달한다
 - 에이전트가 스스로 맡기는 것(`~/.reynr/bin/reynr task`)은 프로젝트마다 사용자가 켜야 하고, 사용자 입력 없이 20번까지만 된다. 새 작업의 지시는 셸 명령줄이 아니라 `REYNR_PROMPT` 환경 변수로 넘긴다(Windows는 아래)
 
+- 맡긴 일의 목록(`Board`)은 데몬 메모리에만 있다. 공유 메모만 `~/.reynr/notes.json`(0600)에 저장한다. 답변하기 전에 닫힌 작업은 맡긴 쪽에 알린다
+- 협업을 켠 프로젝트에서 새로 시작하는 에이전트는 사용법을 자동으로 받는다: Claude `--append-system-prompt-file`, Codex `-c developer_instructions=`(사용자가 정한 값이 있으면 건드리지 않음), Copilot `COPILOT_CUSTOM_INSTRUCTIONS_DIRS`(그 안의 `.github/instructions/*.instructions.md`만 읽는다). 프로젝트 폴더에는 아무 파일도 만들지 않는다
+- 안내문에는 따옴표와 셸 기호를 넣지 않는다(Windows에서 cmd.exe를 거친다). 테스트가 확인한다
+
+## 구독 사용량 (`usage.rs`, `UsageMeter.tsx`)
+- 로그인 토큰을 읽거나 서버에 묻지 않는다. CLI가 스스로 내놓는 값만 쓴다
+- Claude Code: `--settings`로 상태 줄을 `reynr usage`로 바꿔 `rate_limits`를 받는다. 사용자의 상태 줄이 있으면 같은 입력으로 그대로 실행해 보여 준다. 사용자 설정 파일은 고치지 않는다. Windows에서는 사용자의 상태 줄이 있으면 끼어들지 않는다
+- Codex: `~/.codex/sessions`의 최근 기록 끝부분에서 `rate_limits`만 읽는다. 형식은 공개된 것이 아니다
+- 이미 초기화 시각이 지난 값은 보여 주지 않는다. 설정에서 끌 수 있다
+
+## 미리보기에서 짚기 (`picker.js`, `LocalPreviewPanel.tsx`, `lib/preview.ts`)
+- 스크립트는 모든 프레임에 들어가지만 Reynr 바로 안의 페이지에서만, 켜라는 말을 들었을 때만 움직인다
+- 페이지가 보내는 내용은 믿지 않는다: 짚는 중에만 받고, 길이를 자르고, 제어 문자를 지우고, 지시가 아닌 자료로 표시해 보낸다. 입력칸의 값은 보내지 않는다
+
+## 끌어다 놓기 (`lib/drop.ts`)
+- 경로만 넣고 Enter는 누르지 않는다. 제어 문자가 든 경로는 넣지 않는다
+- 놓은 위치는 Windows만 실제 픽셀이라 배율로 나눈다. Windows에서는 페이지 안의 HTML5 끌기가 되지 않아 파일 트리는 포인터 이벤트로 끈다
+
 ## 다른 기기에서 이어 하기 (`RemoteDialog.tsx`)
 - 공식 CLI의 원격 기능(Claude `/remote-control`, Copilot `/remote`)을 켜 줄 뿐이다. Reynr는 서버를 두거나 포트를 열지 않는다. 대화가 각 회사 서버를 거친다는 것을 켜기 전에 알린다. Codex는 실행 중인 터미널에서 켤 방법이 없어 버튼을 두지 않는다
 
@@ -112,7 +133,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 턴마다 거쳐 온 단계(읽기·찾기·실행·수정·생각)를 접어 둔 한 줄로 보여 준다. 바뀐 줄 수는 같은 턴의 작업 기록에서만 가져오고, 같은 폴더에서 다른 작업이 함께 돌았으면 보여 주지 않는다
 - 보조 에이전트: Claude는 `<대화>/subagents/agent-*.jsonl`, Codex는 부모 id가 적힌 별도 대화, Copilot은 같은 파일의 `agentId`
 - ` ```mermaid ` 블록은 그림으로 그린다(`Diagram.tsx`, 필요할 때만 불러옴). `securityLevel: "strict"`이고 링크는 동작하지 않는다. 못 그리면 글자로 남긴다
-- 답변 속 HTML은 글자로만, 그림은 링크로만 보여 준다(외부 서버에 접속하지 않게)
+- 답변 속 HTML은 글자로만, 그림은 링크로만 보여 준다(외부 서버에 접속하지 않게). 프로젝트의 Markdown 파일을 미리 볼 때만 프로젝트 안의 그림을 보여 준다
 
 ## 진행 표시줄 (`Activity.tsx`, `lib/activity.ts`, `lib/useConversation.ts`)
 - 터미널 아래 한 줄에 지금 하는 일과 시간을, 보조 에이전트가 일할 때는 카드를 보여 준다. 누르면 한 일이 모두 펼쳐진다. 읽기 전용이다

@@ -1,3 +1,4 @@
+import { UsageMeter } from "./UsageMeter";
 import { AGENT_CLIS, type CliId } from "../lib/clis";
 import { isStatusUnknown } from "../lib/customClis";
 import { useEffect, useState } from "react";
@@ -25,6 +26,9 @@ export interface ProjectSidebarProps {
   newTaskShortcut: string;
   notificationsEnabled: boolean;
   onToggleNotifications: () => void;
+  showUsage: boolean;
+  /** Changes when a task finished, which is when the figures move. */
+  usageRefresh: number;
   onOpenSettings: () => void;
   onAddProject: () => void;
   onRemoveProject: (projectId: string) => void;
@@ -56,6 +60,8 @@ export function ProjectSidebar({
   newTaskShortcut,
   notificationsEnabled,
   onToggleNotifications,
+  showUsage,
+  usageRefresh,
   onOpenSettings,
   onAddProject,
   onRemoveProject,
@@ -473,6 +479,7 @@ export function ProjectSidebar({
         )}
       </div>
 
+      {showUsage && <UsageMeter lang={lang} refresh={usageRefresh} />}
       <div className="px-1.5 py-1 flex items-center gap-0.5 shrink-0">
         <button type="button" onClick={onOpenSettings} className="reynr-icon-btn flex-1 !justify-start">
           <LineIcon name="sliders" />

@@ -4,15 +4,15 @@
 //! so permission prompts and sandboxes of every CLI keep working. Off until the user turns it on
 //! for a project. Plain shells can never be written to.
 
-use crate::daemon::{spawn_in_daemon, DaemonRequest, DaemonResponse, DaemonState, SessionMeta};
+use crate::daemon::{spawn_in_daemon, DaemonRequest, DaemonResponse, DaemonState, LiveSession, SessionMeta};
 use crate::osc::{strip_ansi, AgentStatus, StatusSource};
 use crate::replies::find_replies;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const AGENT_CLIS: [&str; 3] = ["claude", "codex", "copilot"];
 const MAX_MESSAGE_CHARS: usize = 8_000;
@@ -32,13 +32,184 @@ pub enum CollabAction {
     /// The last answers of another task.
     Read { task: String, count: usize },
     Send { task: String, text: String },
-    /// Start a new agent in the same folder.
-    Start { cli: String, text: String },
+    /// Start a new agent, in the same folder or in a workspace of its own.
+    Start {
+        cli: String,
+        text: String,
+        #[serde(default)]
+        isolated: bool,
+    },
+    /// What the agents of this project should all know.
+    Notes,
+    Note { text: String },
+}
+
+/// What the user can change on the board.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum BoardAction {
+    AddNote { text: String },
+    RemoveNote { id: u64 },
+    /// Take back a request that has not been delivered yet.
+    Cancel { id: u64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestState {
+    Queued,
+    Working,
+    Done,
+    /// The task was closed before it answered.
+    Closed,
+}
+
+/// Work one task gave to another. Kept in memory only.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HandedOver {
+    pub id: u64,
+    pub from: String,
+    pub from_title: String,
+    pub to: String,
+    pub to_title: String,
+    pub by_user: bool,
+    pub text: String,
+    pub state: RequestState,
+    pub answer: Option<String>,
+    /// Milliseconds since 1970.
+    pub at: u64,
+    pub ended: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Note {
+    pub id: u64,
+    /// Title of the task that wrote it; none for the user.
+    pub author: Option<String>,
+    pub text: String,
+    pub at: u64,
+}
+
+const MAX_REQUESTS_KEPT: usize = 50;
+const MAX_NOTES: usize = 50;
+const MAX_NOTE_CHARS: usize = 1_000;
+/// Notes that go along with the first request of a new agent.
+const MAX_NOTES_IN_REQUEST: usize = 2_000;
+
+/// Requests between tasks and shared notes, by project.
+#[derive(Default)]
+pub struct Board {
+    requests: HashMap<String, Vec<HandedOver>>,
+    notes: HashMap<String, Vec<Note>>,
+    last_id: u64,
+    /// Notes are saved here; `None` keeps them in memory only (tests).
+    file: Option<PathBuf>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+impl Board {
+    pub fn load(file: PathBuf) -> Self {
+        let notes: HashMap<String, Vec<Note>> = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let last_id = notes.values().flatten().map(|n| n.id).max().unwrap_or(0);
+        Self { notes, last_id, file: Some(file), ..Self::default() }
+    }
+
+    pub fn of(&self, project: &str) -> (Vec<HandedOver>, Vec<Note>) {
+        let requests = self.requests.get(project).cloned().unwrap_or_default();
+        (requests, self.notes.get(project).cloned().unwrap_or_default())
+    }
+
+    fn next_id(&mut self) -> u64 {
+        self.last_id += 1;
+        self.last_id
+    }
+
+    fn add_request(&mut self, project: &str, from: &SessionMeta, to: &SessionMeta, by_user: bool, text: &str) -> u64 {
+        let id = self.next_id();
+        let list = self.requests.entry(project.to_string()).or_default();
+        list.push(HandedOver {
+            id,
+            from: from.session_id.clone(),
+            from_title: from.title.clone(),
+            to: to.session_id.clone(),
+            to_title: to.title.clone(),
+            by_user,
+            text: text.to_string(),
+            state: RequestState::Queued,
+            answer: None,
+            at: now_ms(),
+            ended: None,
+        });
+        if list.len() > MAX_REQUESTS_KEPT {
+            // Finished ones go first; one that is still open is never forgotten.
+            if let Some(i) = list.iter().position(|r| r.ended.is_some()) {
+                list.remove(i);
+            }
+        }
+        id
+    }
+
+    fn set_state(&mut self, project: &str, id: u64, state: RequestState, answer: Option<String>) {
+        let found = self.requests.get_mut(project).and_then(|l| l.iter_mut().find(|r| r.id == id));
+        if let Some(request) = found {
+            request.state = state;
+            if matches!(state, RequestState::Done | RequestState::Closed) {
+                request.ended = Some(now_ms());
+                request.answer = answer;
+            }
+        }
+    }
+
+    fn add_note(&mut self, project: &str, author: Option<String>, text: &str) -> Result<(), String> {
+        let text = clean(text)?;
+        if text.chars().count() > MAX_NOTE_CHARS {
+            return Err(format!("A note can be at most {MAX_NOTE_CHARS} characters. Keep the decision, drop the details."));
+        }
+        if self.notes.get(project).is_some_and(|l| l.len() >= MAX_NOTES) {
+            return Err(format!("There are already {MAX_NOTES} notes. The user can delete old ones in Reynr."));
+        }
+        let id = self.next_id();
+        let list = self.notes.entry(project.to_string()).or_default();
+        list.push(Note { id, author, text, at: now_ms() });
+        self.save()
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let Some(file) = &self.file else { return Ok(()) };
+        let body = serde_json::to_string(&self.notes).map_err(|e| e.to_string())?;
+        crate::daemon::write_private(file, &body).map_err(|e| format!("Could not save the note: {e}"))
+    }
+
+    fn notes_text(&self, project: &str) -> Option<String> {
+        let lines: Vec<String> = self
+            .notes
+            .get(project)?
+            .iter()
+            .map(|n| match &n.author {
+                Some(author) => format!("- {} ({author})", n.text),
+                None => format!("- {}", n.text),
+            })
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+}
+
+/// Who gets the answer of a request, and which entry on the board it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub reply_to: String,
+    pub request: u64,
 }
 
 struct Mail {
-    /// Session that gets the answer once this is done.
-    reply_to: Option<String>,
+    /// None for answers, which nobody waits for.
+    ask: Option<Ask>,
     text: String,
 }
 
@@ -50,19 +221,19 @@ pub struct Mailbox {
     had_turn: bool,
     /// Typed in, but the agent has not started on it yet.
     delivering: Option<Instant>,
-    waiting_for_start: Vec<String>,
-    waiting_for_end: Vec<String>,
+    waiting_for_start: Vec<Ask>,
+    waiting_for_end: Vec<Ask>,
     started: Instant,
 }
 
 impl Mailbox {
-    pub fn new(reply_to: Option<String>) -> Self {
+    pub fn new(ask: Option<Ask>) -> Self {
         Self {
             inbox: VecDeque::new(),
             draft: 0,
             had_turn: false,
             delivering: None,
-            waiting_for_start: reply_to.into_iter().collect(),
+            waiting_for_start: ask.into_iter().collect(),
             waiting_for_end: Vec::new(),
             started: Instant::now(),
         }
@@ -70,9 +241,9 @@ impl Mailbox {
 
     /// For an agent that starts with a request typed in once it is ready.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    pub fn with_request(text: String, reply_to: Option<String>) -> Self {
+    pub fn with_request(text: String, ask: Option<Ask>) -> Self {
         let mut mailbox = Self::new(None);
-        mailbox.inbox.push_back(Mail { reply_to, text });
+        mailbox.inbox.push_back(Mail { ask, text });
         mailbox
     }
 
@@ -106,8 +277,22 @@ impl Mailbox {
         self.waiting_for_end.append(&mut self.waiting_for_start);
     }
 
-    /// Sessions waiting for the answer of the turn that just ended.
-    pub fn turn_ended(&mut self) -> Vec<String> {
+    /// Requests the running turn is working on.
+    pub fn in_progress(&self) -> Vec<u64> {
+        self.waiting_for_end.iter().map(|a| a.request).collect()
+    }
+
+    /// Everyone still waiting for something from this task.
+    fn open_asks(&mut self) -> Vec<Ask> {
+        let queued = self.inbox.drain(..).filter_map(|m| m.ask);
+        let mut asks: Vec<Ask> = queued.collect();
+        asks.append(&mut self.waiting_for_start);
+        asks.append(&mut self.waiting_for_end);
+        asks
+    }
+
+    /// Requests waiting for the answer of the turn that just ended.
+    pub fn turn_ended(&mut self) -> Vec<Ask> {
         std::mem::take(&mut self.waiting_for_end)
     }
 
@@ -223,7 +408,7 @@ pub fn handle(
     if !by_user && !guard.collab.contains(&project) {
         return Err("Working together is off for this project. The user can turn it on in Reynr.".into());
     }
-    if !by_user && matches!(action, CollabAction::Send { .. } | CollabAction::Start { .. }) {
+    if !by_user && matches!(action, CollabAction::Send { .. } | CollabAction::Start { .. } | CollabAction::Note { .. }) {
         let used = guard.agent_requests.entry(project.clone()).or_default();
         if *used >= MAX_AGENT_REQUESTS {
             return Err("Too many requests without the user. Stop here and tell the user what is left.".into());
@@ -252,7 +437,18 @@ pub fn handle(
                 })
                 .collect();
             lines.sort();
+            if guard.board.notes_text(&project).is_some() {
+                lines.push("\nThere are shared notes. Read them with `reynr task notes`.".into());
+            }
             Ok(lines.join("\n"))
+        }
+        CollabAction::Notes => {
+            Ok(guard.board.notes_text(&project).unwrap_or_else(|| "There are no shared notes yet.".into()))
+        }
+        CollabAction::Note { text } => {
+            guard.board.add_note(&project, Some(me.title.clone()), &text)?;
+            guard.broadcast(DaemonResponse::BoardChanged { project_id: project });
+            Ok("Saved. Every agent of this project can read it with `reynr task notes`.".into())
         }
         CollabAction::Read { task, count } => {
             let meta = find(&guard, &project, &task)?.clone();
@@ -267,19 +463,21 @@ pub fn handle(
             if to.session_id == from {
                 return Err("That is this task itself.".into());
             }
+            let request = guard.board.add_request(&project, &me, &to, by_user, &text);
             let mail = Mail {
-                reply_to: Some(from.to_string()),
+                ask: Some(Ask { reply_to: from.to_string(), request }),
                 text: request_text(ko, Some(&me), by_user, &text),
             };
             if let Some(sess) = guard.sessions.get_mut(&to.session_id) {
                 sess.mail.inbox.push_back(mail);
             }
+            guard.broadcast(DaemonResponse::BoardChanged { project_id: project });
             Ok(format!(
                 "Queued for \"{}\". It is typed in as soon as that agent is free, and the answer comes back here as a new message. Don't wait or poll; finish your turn.",
                 to.title
             ))
         }
-        CollabAction::Start { cli, text } => {
+        CollabAction::Start { cli, text, isolated } => {
             let text = clean(&text)?;
             if !AGENT_CLIS.contains(&cli.as_str()) {
                 return Err(format!("Unknown CLI \"{cli}\". Use one of: {}.", AGENT_CLIS.join(", ")));
@@ -288,7 +486,17 @@ pub fn handle(
             if running >= MAX_PROJECT_TASKS {
                 return Err(format!("This project already has {running} tasks. Close some first."));
             }
+            let notes = guard.board.notes_text(&project);
             drop(guard);
+            let (cwd, worktree_path, worktree_branch) = if isolated {
+                if me.worktree_path.is_some() {
+                    return Err("This task already works in its own workspace. Ask a task in the project folder to start isolated ones.".into());
+                }
+                let made = crate::git::git_create_worktree_sync(me.cwd.clone(), Some(cli.clone()), false)?;
+                (made.path.clone(), Some(made.path), Some(made.branch))
+            } else {
+                (me.cwd.clone(), me.worktree_path.clone(), me.worktree_branch.clone())
+            };
             let name = match cli.as_str() {
                 "claude" => "Claude Code",
                 "codex" => "Codex CLI",
@@ -300,15 +508,39 @@ pub fn handle(
                 command: Some(cli),
                 detected_url: None,
                 status: None,
-                ..me.clone()
+                cwd,
+                worktree_path,
+                worktree_branch,
+                project_id: project.clone(),
             };
-            let prompt = request_text(ko, Some(&me), by_user, &text);
-            spawn_in_daemon(Arc::clone(state), meta.clone(), &[], Some((prompt, from.to_string())), 120, 32)?;
-            if let Ok(mut guard) = state.lock() {
-                guard.broadcast(DaemonResponse::Spawned { meta: meta.clone() });
+            let mut prompt = request_text(ko, Some(&me), by_user, &text);
+            if let Some(notes) = notes {
+                let heading = if ko { "이 프로젝트의 공유 메모" } else { "Shared notes of this project" };
+                prompt += &format!("\n\n---\n{heading}\n{}", clip(&notes, MAX_NOTES_IN_REQUEST));
             }
+            let request = match state.lock() {
+                Ok(mut guard) => guard.board.add_request(&project, &me, &meta, by_user, &text),
+                Err(e) => return Err(e.to_string()),
+            };
+            let ask = Ask { reply_to: from.to_string(), request };
+            let started = spawn_in_daemon(Arc::clone(state), meta.clone(), &[], Some((prompt, ask)), 120, 32);
+            if let Ok(mut guard) = state.lock() {
+                if started.is_err() {
+                    guard.board.set_state(&project, request, RequestState::Closed, None);
+                } else {
+                    guard.broadcast(DaemonResponse::Spawned { meta: meta.clone() });
+                }
+                guard.broadcast(DaemonResponse::BoardChanged { project_id: project });
+            }
+            started?;
+            let place = match &meta.worktree_branch {
+                Some(branch) if isolated => format!(
+                    " It works on its own copy of the last commit, on branch {branch}. The user merges it in Reynr."
+                ),
+                _ => String::new(),
+            };
             Ok(format!(
-                "Started \"{}\" ({}). The answer comes back here as a new message. Don't wait or poll; finish your turn.",
+                "Started \"{}\" ({}).{place} The answer comes back here as a new message. Don't wait or poll; finish your turn.",
                 meta.title,
                 short_id(&meta.session_id)
             ))
@@ -316,8 +548,75 @@ pub fn handle(
     }
 }
 
+/// Change the board on behalf of the user, and return what is on it.
+pub fn board(
+    state: &mut DaemonState,
+    project: &str,
+    action: Option<BoardAction>,
+) -> Result<(Vec<HandedOver>, Vec<Note>), String> {
+    let changed = action.is_some();
+    match action {
+        None => {}
+        Some(BoardAction::AddNote { text }) => state.board.add_note(project, None, &text)?,
+        Some(BoardAction::RemoveNote { id }) => {
+            if let Some(list) = state.board.notes.get_mut(project) {
+                list.retain(|n| n.id != id);
+            }
+            state.board.save()?;
+        }
+        Some(BoardAction::Cancel { id }) => {
+            for sess in state.sessions.values_mut().filter(|s| s.meta.project_id == project) {
+                let before = sess.mail.inbox.len();
+                sess.mail.inbox.retain(|m| m.ask.as_ref().is_none_or(|a| a.request != id));
+                if sess.mail.inbox.len() < before {
+                    state.board.set_state(project, id, RequestState::Closed, None);
+                    break;
+                }
+            }
+        }
+    }
+    if changed {
+        state.broadcast(DaemonResponse::BoardChanged { project_id: project.to_string() });
+    }
+    Ok(state.board.of(project))
+}
+
+/// The agent started on the requests that were delivered to it.
+pub fn began(state: &mut DaemonState, session_id: &str) {
+    let Some(sess) = state.sessions.get(session_id) else { return };
+    let (project, requests) = (sess.meta.project_id.clone(), sess.mail.in_progress());
+    if requests.is_empty() {
+        return;
+    }
+    for id in requests {
+        state.board.set_state(&project, id, RequestState::Working, None);
+    }
+    state.broadcast(DaemonResponse::BoardChanged { project_id: project });
+}
+
+/// A task went away. Whoever waits for its answer has to know that none will come.
+pub(crate) fn closed(state: &mut DaemonState, gone: &mut LiveSession) {
+    let asks = gone.mail.open_asks();
+    if asks.is_empty() {
+        return;
+    }
+    let (title, id) = (&gone.meta.title, short_id(&gone.meta.session_id));
+    let text = if state.korean {
+        format!("[Reynr] \"{title}\"({id}) 작업이 답변하기 전에 닫혔습니다. 답변은 오지 않습니다.")
+    } else {
+        format!("[Reynr] \"{title}\" ({id}) was closed before it answered. No answer will come.")
+    };
+    for ask in asks {
+        state.board.set_state(&gone.meta.project_id, ask.request, RequestState::Closed, None);
+        if let Some(sess) = state.sessions.get_mut(&ask.reply_to) {
+            sess.mail.inbox.push_back(Mail { ask: None, text: text.clone() });
+        }
+    }
+    state.broadcast(DaemonResponse::BoardChanged { project_id: gone.meta.project_id.clone() });
+}
+
 /// Pass the answer of a finished turn to the sessions that asked for it.
-pub fn report_back(state: Arc<Mutex<DaemonState>>, done: String, waiting: Vec<String>) {
+pub fn report_back(state: Arc<Mutex<DaemonState>>, done: String, waiting: Vec<Ask>) {
     std::thread::spawn(move || {
         // The CLI writes its answer to disk around the time it reports being done.
         std::thread::sleep(Duration::from_millis(1200));
@@ -329,18 +628,20 @@ pub fn report_back(state: Arc<Mutex<DaemonState>>, done: String, waiting: Vec<St
         let answer = last_answers(&meta, &screen, 1);
         let Ok(mut guard) = state.lock() else { return };
         let (title, id) = (&meta.title, short_id(&meta.session_id));
-        let text = match (answer, guard.korean) {
+        let text = match (&answer, guard.korean) {
             (Some(a), true) => format!("[Reynr] \"{title}\"({id})의 답변입니다.\n\n{a}"),
             (Some(a), false) => format!("[Reynr] Answer from \"{title}\" ({id}).\n\n{a}"),
             (None, true) => format!("[Reynr] \"{title}\"({id}) 작업이 끝났습니다. 답변은 읽지 못했습니다."),
             (None, false) => format!("[Reynr] \"{title}\" ({id}) finished. Its answer could not be read."),
         };
         let text = clean(&text).unwrap_or(text);
-        for id in waiting {
-            if let Some(sess) = guard.sessions.get_mut(&id) {
-                sess.mail.inbox.push_back(Mail { reply_to: None, text: text.clone() });
+        for ask in waiting {
+            guard.board.set_state(&meta.project_id, ask.request, RequestState::Done, answer.clone());
+            if let Some(sess) = guard.sessions.get_mut(&ask.reply_to) {
+                sess.mail.inbox.push_back(Mail { ask: None, text: text.clone() });
             }
         }
+        guard.broadcast(DaemonResponse::BoardChanged { project_id: meta.project_id.clone() });
     });
 }
 
@@ -357,7 +658,7 @@ pub fn deliver(state: &Arc<Mutex<DaemonState>>) {
         let _ = sess.writer.write_all(format!("\x1b[200~{text}\x1b[201~").as_bytes());
         let _ = sess.writer.flush();
         sess.mail.delivering = Some(Instant::now());
-        sess.mail.waiting_for_start.extend(mails.into_iter().filter_map(|m| m.reply_to));
+        sess.mail.waiting_for_start.extend(mails.into_iter().filter_map(|m| m.ask));
         let (state, id) = (Arc::clone(state), id.clone());
         std::thread::spawn(move || {
             std::thread::sleep(ENTER_DELAY);
@@ -382,6 +683,10 @@ const USAGE: &str = "Work with the other agents of this project in Reynr.
   reynr task read <id> [count]       Last answers of another agent
   reynr task send <id> <message>     Ask another agent; its answer comes back to you as a message
   reynr task start <cli> <message>   Start a new agent (claude, codex or copilot) with this request
+  reynr task start --isolated <cli> <message>
+                                     The same, on its own copy of the last commit
+  reynr task notes                   Shared notes of this project
+  reynr task note <text>             Add a shared note
 
 Use - as the message to read it from standard input.";
 
@@ -404,8 +709,15 @@ fn parse(args: &[String]) -> Result<CollabAction, String> {
         [cmd, task, rest @ ..] if cmd == "send" && !rest.is_empty() => {
             Ok(CollabAction::Send { task: task.clone(), text: message(rest)? })
         }
-        [cmd, cli, rest @ ..] if cmd == "start" && !rest.is_empty() => {
-            Ok(CollabAction::Start { cli: cli.clone(), text: message(rest)? })
+        [cmd, flag, cli, rest @ ..] if cmd == "start" && flag == "--isolated" && !rest.is_empty() => {
+            Ok(CollabAction::Start { cli: cli.clone(), text: message(rest)?, isolated: true })
+        }
+        [cmd, cli, rest @ ..] if cmd == "start" && !cli.starts_with('-') && !rest.is_empty() => {
+            Ok(CollabAction::Start { cli: cli.clone(), text: message(rest)?, isolated: false })
+        }
+        [cmd] if cmd == "notes" => Ok(CollabAction::Notes),
+        [cmd, rest @ ..] if cmd == "note" && !rest.is_empty() => {
+            Ok(CollabAction::Note { text: message(rest)? })
         }
         _ => Err(USAGE.into()),
     }
@@ -494,7 +806,7 @@ mod tests {
         let mut m = Mailbox::new(None);
         let osc = StatusSource::Osc;
         let blank = String::new;
-        m.inbox.push_back(Mail { reply_to: None, text: "hi".into() });
+        m.inbox.push_back(Mail { ask: None, text: "hi".into() });
         assert!(!m.ready(Some((&AgentStatus::Idle, &osc)), blank), "still starting");
         m.started = Instant::now() - Duration::from_secs(10);
         assert!(m.ready(Some((&AgentStatus::Idle, &osc)), blank));
@@ -511,11 +823,42 @@ mod tests {
 
     #[test]
     fn answers_go_back_only_after_the_requested_turn() {
-        let mut m = Mailbox::new(Some("asker".into()));
+        let ask = Ask { reply_to: "asker".into(), request: 1 };
+        let mut m = Mailbox::new(Some(ask.clone()));
         assert!(m.turn_ended().is_empty());
         m.turn_began();
-        assert_eq!(m.turn_ended(), ["asker"]);
+        assert_eq!(m.in_progress(), [1]);
+        assert_eq!(m.turn_ended(), [ask]);
         assert!(m.turn_ended().is_empty());
+    }
+
+    #[test]
+    fn notes_survive_a_restart_and_stay_in_their_project() {
+        let dir = std::env::temp_dir().join(format!("reynr-notes-{}", uuid::Uuid::new_v4().simple()));
+        let file = dir.join("notes.json");
+        let mut board = Board::load(file.clone());
+        board.add_note("a", Some("Claude Code".into()), "API는 v2를 쓴다").unwrap();
+        board.add_note("a", None, "배포는 금요일에 하지 않는다").unwrap();
+        assert!(board.add_note("a", None, &"x".repeat(MAX_NOTE_CHARS + 1)).is_err());
+        let mut again = Board::load(file);
+        assert_eq!(again.notes_text("a").unwrap(), "- API는 v2를 쓴다 (Claude Code)\n- 배포는 금요일에 하지 않는다");
+        assert!(again.notes_text("b").is_none());
+        again.add_note("b", None, "x").unwrap();
+        assert!(again.notes["b"][0].id > again.notes["a"][1].id, "ids are not reused");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_the_command_line() {
+        let args = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(matches!(
+            parse(&args("start --isolated codex fix it")),
+            Ok(CollabAction::Start { cli, text, isolated: true }) if cli == "codex" && text == "fix it"
+        ));
+        assert!(matches!(parse(&args("start claude hi")), Ok(CollabAction::Start { isolated: false, .. })));
+        assert!(matches!(parse(&args("note keep this")), Ok(CollabAction::Note { text }) if text == "keep this"));
+        assert!(matches!(parse(&args("notes")), Ok(CollabAction::Notes)));
+        assert!(parse(&args("start --isolated codex")).is_err());
     }
 
     #[test]

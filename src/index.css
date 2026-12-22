@@ -694,3 +694,54 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
 .reynr-diagram-art a {
   cursor: default;
 }
+
+/* Where a dragged file would go */
+[data-dropping]::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  inset: 6px;
+  z-index: 5;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 14px;
+  border: 1.5px dashed var(--color-blue-400);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-blue-500) 10%, transparent);
+  color: var(--color-blue-300);
+  font-size: 13px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.reynr-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  max-width: 260px;
+  padding: 3px 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 6px;
+  background: var(--color-zinc-700);
+  color: var(--color-zinc-50);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* Shows through where a picture is transparent */
+.reynr-picture {
+  background: repeating-conic-gradient(var(--color-zinc-800) 0 25%, var(--color-zinc-900) 0 50%) 0 0 / 16px 16px;
+}
+
+.reynr-prose img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+.reynr-prose-small .reynr-prose {
+  font-size: 13px;
+  line-height: 1.6;
+}

@@ -23,6 +23,7 @@ const IGNORED_DIRS: &[&str] = &[
 ];
 
 const MAX_READ_BYTES: usize = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_SEARCH_MATCHES: usize = 100;
 const MAX_SEARCH_FILE_BYTES: u64 = 512 * 1024;
 
@@ -373,6 +374,41 @@ fn write_project_file_sync(
         return Err(WRITE_CONFLICT.to_string());
     }
     fs::write(&target, content).map_err(|e| format!("파일 저장 실패: {e}"))
+}
+
+/// A picture as a `data:` address, which the page can show without reaching any file itself.
+pub fn image_url(rel_path: &str, bytes: &[u8]) -> Result<String, String> {
+    use base64::Engine;
+    let extension = rel_path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    let mime = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "svg" => "image/svg+xml",
+        _ => return Err("그림 파일이 아닙니다.".into()),
+    };
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("20MB가 넘는 그림은 보여 주지 않습니다.".into());
+    }
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
+pub async fn read_project_image(project_dir: String, rel_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, target) = resolve_safe_path(&project_dir, Some(&rel_path))?;
+        // Checked before reading, so that a huge file is never loaded.
+        if fs::metadata(&target).is_ok_and(|m| m.len() > MAX_IMAGE_BYTES as u64) {
+            return Err("20MB가 넘는 그림은 보여 주지 않습니다.".to_string());
+        }
+        image_url(&rel_path, &fs::read(&target).map_err(|e| format!("파일 읽기 실패: {e}"))?)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
 }
 
 #[tauri::command]

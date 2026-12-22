@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useState, type ReactNode } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { classHighlighter, highlightCode } from "@lezer/highlight";
@@ -79,6 +79,44 @@ function Code(props: { code: string; info: string; lang: UiLanguage }) {
   );
 }
 
+/** Lets a document of the project show its own pictures and lead to its other files. */
+export interface DocumentFiles {
+  loadImage: (href: string) => Promise<string>;
+  /** Null when the link does not lead to a file of the project. */
+  open: (href: string) => (() => void) | null;
+}
+const Files = createContext<DocumentFiles | null>(null);
+
+function LinkOrImage({ image, href, children }: { image: boolean; href: string; children: ReactNode }) {
+  const files = useContext(Files);
+  const remote = /^https?:\/\//i.test(href);
+  const [picture, setPicture] = useState<string | null>(null);
+  useEffect(() => {
+    if (!image || remote || !files) return;
+    let stale = false;
+    void files.loadImage(href).then((url) => !stale && setPicture(url)).catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [image, remote, href, files]);
+  if (picture) return <img src={picture} alt={typeof children === "string" ? children : ""} />;
+  // Remote pictures are not loaded: opening an answer must not contact other servers.
+  const go = remote ? () => void openExternalUrl(href) : image ? null : files?.open(href);
+  if (!go) return <span title={href}>{children}</span>;
+  return (
+    <a
+      href={href}
+      title={href}
+      onClick={(e) => {
+        e.preventDefault();
+        go();
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
 const ENTITIES: Record<string, string> = {
   "&amp;": "&",
   "&lt;": "<",
@@ -120,22 +158,11 @@ function inline(tokens: Token[] | undefined, lead = false): ReactNode[] {
         return <br key={i} />;
       case "image":
       case "link": {
-        // Remote pictures are not loaded: opening an answer must not contact other servers.
         const href = String(token.href ?? "");
-        const body = token.type === "link" ? inline(token.tokens) : token.text || href;
-        if (!/^https?:\/\//i.test(href)) return <span key={i} title={href}>{body}</span>;
         return (
-          <a
-            key={i}
-            href={href}
-            title={href}
-            onClick={(e) => {
-              e.preventDefault();
-              void openExternalUrl(href);
-            }}
-          >
-            {body}
-          </a>
+          <LinkOrImage key={i} image={token.type === "image"} href={href}>
+            {token.type === "link" ? inline(token.tokens) : token.text || href}
+          </LinkOrImage>
         );
       }
       case "text":
@@ -173,7 +200,7 @@ function Blocks({ tokens, lang }: { tokens: Token[]; lang: UiLanguage }) {
         const list = token as Tokens.List;
         const items = list.items.map((item, j) => (
           <li key={j} className={item.task ? "reynr-task" : undefined}>
-            {item.task && <input type="checkbox" checked={Boolean(item.checked)} readOnly disabled />}
+            {item.task && <input type="checkbox" checked={Boolean(item.checked)} aria-label={tr(lang, "할 일", "Task")} readOnly disabled />}
             <Blocks tokens={item.tokens.filter((t) => t.type !== "checkbox")} lang={lang} />
           </li>
         ));
@@ -237,11 +264,21 @@ function Blocks({ tokens, lang }: { tokens: Token[]; lang: UiLanguage }) {
   });
 }
 
-/** Draws an answer as elements only: nothing in it can run or load anything. */
-export const Markdown = memo(function Markdown({ text, lang }: { text: string; lang: UiLanguage }) {
+/** Draws an answer as elements only: nothing in it can run or load anything from outside. */
+export const Markdown = memo(function Markdown({
+  text,
+  lang,
+  files = null,
+}: {
+  text: string;
+  lang: UiLanguage;
+  files?: DocumentFiles | null;
+}) {
   return (
-    <div className="reynr-prose">
-      <Blocks tokens={lexer(text)} lang={lang} />
-    </div>
+    <Files.Provider value={files}>
+      <div className="reynr-prose">
+        <Blocks tokens={lexer(text)} lang={lang} />
+      </div>
+    </Files.Provider>
   );
 });

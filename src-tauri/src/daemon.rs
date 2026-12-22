@@ -1,7 +1,8 @@
 #[cfg(target_os = "windows")]
 use crate::cli::resolve_command;
 use crate::cli::resolved_path;
-use crate::collab::{self, CollabAction, Mailbox};
+use crate::collab::{self, Ask, Board, BoardAction, CollabAction, HandedOver, Mailbox, Note};
+use crate::launch;
 use crate::history::{self, RunningTurns, TurnEvent};
 use crate::osc::{detect_heuristic_prompt, extract_local_url, AgentStatus, OscEvent, OscScanner, StatusSource, StatusUpdate,
     OSC_7501_REPLY,
@@ -67,6 +68,12 @@ pub enum DaemonRequest {
         worktree_branch: Option<String>,
         cols: u16,
         rows: u16,
+        /// Agents of this project may work together.
+        #[serde(default)]
+        collab: bool,
+        /// Collect how much of the subscription is used.
+        #[serde(default)]
+        usage: bool,
     },
     /// Sessions that were cut off when the previous daemon stopped (reboot, crash).
     ListInterrupted,
@@ -101,6 +108,12 @@ pub enum DaemonRequest {
         action: CollabAction,
         #[serde(default)]
         by_user: bool,
+    },
+    /// Requests between the tasks of a project and its shared notes, after an optional change.
+    Board {
+        project_id: String,
+        #[serde(default)]
+        action: Option<BoardAction>,
     },
     Shutdown,
 }
@@ -149,6 +162,13 @@ pub enum DaemonResponse {
     },
     Collab {
         text: String,
+    },
+    Board {
+        requests: Vec<HandedOver>,
+        notes: Vec<Note>,
+    },
+    BoardChanged {
+        project_id: String,
     },
 }
 
@@ -225,6 +245,8 @@ pub(crate) struct DaemonState {
     running_turns: RunningTurns,
     pub(crate) collab: HashSet<String>,
     pub(crate) korean: bool,
+    pub(crate) board: Board,
+    usage: bool,
     /// Requests made by agents since the user last typed, by project.
     pub(crate) agent_requests: HashMap<String, u32>,
     /// Where the session list is saved; `None` keeps it in memory only (tests).
@@ -236,10 +258,16 @@ impl DaemonState {
         self.subscribers.retain(|_, tx| tx.send(msg.clone()).is_ok());
     }
 
+    fn remove(&mut self, session_id: &str) -> Option<LiveSession> {
+        let mut gone = self.sessions.remove(session_id)?;
+        collab::closed(self, &mut gone);
+        Some(gone)
+    }
+
     /// Take a session out if it is still the same run.
     fn remove_run(&mut self, session_id: &str, run: &Arc<()>) -> Option<LiveSession> {
         let same = self.sessions.get(session_id).is_some_and(|s| Arc::ptr_eq(&s.run, run));
-        if same { self.sessions.remove(session_id) } else { None }
+        if same { self.remove(session_id) } else { None }
     }
 
     fn save(&self) {
@@ -278,7 +306,7 @@ fn load_interrupted(path: &Path) -> Vec<SessionMeta> {
 }
 
 /// Replace a file readable only by this user, never leaving a half-written one.
-fn write_private(path: &Path, body: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, body: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -421,7 +449,7 @@ pub(crate) fn spawn_in_daemon(
     req: SessionMeta,
     args: &[String],
     // First instruction, and the session that gets the answer.
-    request: Option<(String, String)>,
+    request: Option<(String, Ask)>,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
@@ -435,9 +463,14 @@ pub(crate) fn spawn_in_daemon(
         })
         .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
-    let (prompt, reply_to) = request.unzip();
+    let (prompt, ask) = request.unzip();
+    let (collab, usage) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        (guard.collab.contains(&req.project_id), guard.usage)
+    };
+    let extras = launch::extras(req.command.as_deref(), collab, usage);
     #[cfg_attr(target_os = "windows", allow(unused_mut))]
-    let mut args = args.to_vec();
+    let mut args = [&extras.args, args].concat();
     #[cfg(not(target_os = "windows"))]
     if prompt.is_some() {
         args.extend(prompt_args(req.command.as_deref()));
@@ -446,6 +479,9 @@ pub(crate) fn spawn_in_daemon(
     #[cfg(not(target_os = "windows"))]
     if let Some(prompt) = &prompt {
         cmd.env("REYNR_PROMPT", prompt);
+    }
+    for (name, value) in &extras.env {
+        cmd.env(name, value);
     }
     // Which task a `reynr task` command comes from.
     cmd.env("REYNR_TASK", &req.session_id);
@@ -474,13 +510,13 @@ pub(crate) fn spawn_in_daemon(
         .map_err(|e| format!("Failed to acquire PTY writer: {e}"))?;
 
     #[cfg(not(target_os = "windows"))]
-    let mail = Mailbox::new(reply_to);
+    let mail = Mailbox::new(ask);
     // npm's .cmd launchers pass arguments through cmd.exe, which would run parts of the text as
     // commands. It is typed in instead, once the CLI is ready for it.
     #[cfg(target_os = "windows")]
     let mail = match prompt {
-        Some(prompt) => Mailbox::with_request(prompt, reply_to),
-        None => Mailbox::new(reply_to),
+        Some(prompt) => Mailbox::with_request(prompt, ask),
+        None => Mailbox::new(ask),
     };
 
     let session_id = req.session_id.clone();
@@ -781,6 +817,7 @@ fn turn_began(state: &mut DaemonState, session_id: &str) {
         sess.mail.turn_began();
         let _ = sess.turns.send(TurnEvent::Begin);
     }
+    collab::began(state, session_id);
 }
 
 fn turn_ended(state: &mut DaemonState, shared: &Arc<Mutex<DaemonState>>, session_id: &str) {
@@ -899,7 +936,15 @@ fn handle_client(
                         worktree_branch,
                         cols,
                         rows,
+                        collab,
+                        usage,
                     } => {
+                        if let Ok(mut g) = state.lock() {
+                            g.usage = usage;
+                            if collab {
+                                g.collab.insert(project_id.clone());
+                            }
+                        }
                         let meta = SessionMeta {
                             session_id,
                             project_id,
@@ -977,7 +1022,7 @@ fn handle_client(
                     }
                     DaemonRequest::Kill { session_id } => {
                         let closed = state.lock().ok().and_then(|mut g| {
-                            let sess = g.sessions.remove(&session_id);
+                            let sess = g.remove(&session_id);
                             if sess.is_some() {
                                 g.save();
                             }
@@ -998,6 +1043,16 @@ fn handle_client(
                     DaemonRequest::Collab { from, action, by_user } => {
                         let _ = sub_tx.send(match collab::handle(&state, &from, action, by_user) {
                             Ok(text) => DaemonResponse::Collab { text },
+                            Err(error) => DaemonResponse::Error { error },
+                        });
+                    }
+                    DaemonRequest::Board { project_id, action } => {
+                        let result = state
+                            .lock()
+                            .map_err(|e| e.to_string())
+                            .and_then(|mut g| collab::board(&mut g, &project_id, action));
+                        let _ = sub_tx.send(match result {
+                            Ok((requests, notes)) => DaemonResponse::Board { requests, notes },
                             Err(error) => DaemonResponse::Error { error },
                         });
                     }
@@ -1072,6 +1127,7 @@ pub fn run_daemon() {
     });
     let state = Arc::new(Mutex::new(DaemonState {
         interrupted,
+        board: Board::load(store.with_file_name("notes.json")),
         store: Some(store),
         ..DaemonState::default()
     }));
@@ -1165,6 +1221,8 @@ mod tests {
                 worktree_branch: None,
                 cols: 80,
                 rows: 24,
+                collab: false,
+                usage: false,
             })
             .unwrap();
             s1.write_all(format!("{spawn}\n").as_bytes()).unwrap();
@@ -1277,7 +1335,7 @@ process.stdout.write('\x1b]7501;?\x1b\\HELLO \ud55c\uae00\x1b]7501;state=idle:ap
                 status: None,
             };
             let args: Vec<String> = if stay { vec!["stay".into()] } else { Vec::new() };
-            spawn_in_daemon(Arc::clone(&state), meta, &args, Some((request.into(), "x".into())), 100, 30).unwrap();
+            spawn_in_daemon(Arc::clone(&state), meta, &args, Some((request.into(), Ask { reply_to: "x".into(), request: 1 })), 100, 30).unwrap();
 
             let (mut output, mut statuses, mut exit) = (String::new(), Vec::new(), None);
             let mut drain = |until: &str| loop {

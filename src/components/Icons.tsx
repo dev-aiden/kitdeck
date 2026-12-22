@@ -322,6 +322,8 @@ export function FileTypeIcon({ filename, className = "w-3.5 h-3.5" }: IconProps 
 }
 
 const LINE_ICONS = {
+  eye: "M1.800 8S4 3.800 8 3.800 14.200 8 14.200 8 12 12.200 8 12.200 1.800 8 1.800 8ZM8 9.800a1.800 1.800 0 1 0 0-3.600 1.800 1.800 0 0 0 0 3.600Z",
+  pick: "m6.500 6.500 7 2.600-3 1.300-1.300 3-2.700-6.900ZM5.500 2v1.800M2 5.500h1.800M3 3l1.300 1.300M8 3 6.700 4.300M3 8l1.300-1.300",
   arrowDown: "M8 3v10M4 9l4 4 4-4",
   arrowRight: "M3 8h10M9 4l4 4-4 4",
   arrowUp: "M8 13V3M4 7l4-4 4 4",

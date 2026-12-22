@@ -1,3 +1,4 @@
+import { PrChecksRow } from "./PrChecksRow";
 import { useEffect, useRef, useState } from "react";
 import { CheckRow } from "./CheckRow";
 import { LineIcon } from "./Icons";
@@ -10,6 +11,7 @@ import {
 import {
   commitAndPushGit,
   createGhPr,
+  describeFailedChecks,
   fetchGhPrComments,
   getGhPrStatus,
   initGitRepo,
@@ -75,6 +77,11 @@ export function GitSafetyPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [ghStatus, setGhStatus] = useState<GhPrStatus | null>(null);
   const [ghBusy, setGhBusy] = useState<boolean>(false);
+  const [ciBusy, setCiBusy] = useState(false);
+  const [pushes, setPushes] = useState(0);
+  const checksRunning = (ghStatus?.pr?.checks.running ?? 0) > 0;
+  /** New checks take a moment to show up after a push. */
+  const expectChecksUntil = useRef(0);
   const [commitMsg, setCommitMsg] = useState<string>("");
   const [commitBusy, setCommitBusy] = useState<boolean>(false);
 
@@ -93,17 +100,29 @@ export function GitSafetyPanel({
       return;
     }
     let cancelled = false;
-    void getGhPrStatus(projectPath)
-      .then((st) => {
-        if (!cancelled) setGhStatus(st);
-      })
-      .catch(() => {
-        if (!cancelled) setGhStatus(null);
-      });
+    let last = 0;
+    const load = () => {
+      last = Date.now();
+      void getGhPrStatus(projectPath)
+        .then((st) => {
+          if (!cancelled) setGhStatus(st);
+        })
+        .catch(() => {
+          if (!cancelled) setGhStatus(null);
+        });
+    };
+    load();
+    const running = checksRunning || Date.now() < expectChecksUntil.current;
+    const timer = running ? setInterval(() => !document.hidden && load(), 20_000) : undefined;
+    // Checks usually finish while the user is doing something else.
+    const onFocus = () => Date.now() - last > 20_000 && load();
+    window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
     };
-  }, [projectPath, projectBranch, isRepo]);
+  }, [projectPath, projectBranch, isRepo, checksRunning, pushes]);
 
   useEffect(() => {
     setConfirmRevertPath(null);
@@ -169,6 +188,10 @@ export function GitSafetyPanel({
     void commitAndPushGit(projectPath, msg, push, chosen)
       .then((res) => {
         setCommitMsg("");
+        if (push) {
+          expectChecksUntil.current = Date.now() + 90_000;
+          setPushes((n) => n + 1);
+        }
         onNoticeRef.current?.(
           push ? (isKo ? "커밋하고 푸시했습니다" : "Committed & pushed") : isKo ? "커밋했습니다" : "Committed",
           res
@@ -466,6 +489,7 @@ export function GitSafetyPanel({
             )}
             {ghStatus?.installed && ghStatus.authenticated && projectPath && (
               ghStatus.pr ? (
+                <>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -506,6 +530,25 @@ export function GitSafetyPanel({
                     </button>
                   )}
                 </div>
+                <PrChecksRow
+                  lang={lang}
+                  checks={ghStatus.pr.checks}
+                  busy={ciBusy}
+                  onOpen={(url) => void openExternalUrl(url)}
+                  onFix={
+                    hasActiveSession && onSendFeedback
+                      ? () => {
+                          setCiBusy(true);
+                          setErrorMsg(null);
+                          void describeFailedChecks(projectPath, isKo)
+                            .then(onSendFeedback)
+                            .catch((err) => setErrorMsg(String(err)))
+                            .finally(() => setCiBusy(false));
+                        }
+                      : null
+                  }
+                />
+                </>
               ) : projectBranch && projectBranch !== "main" && projectBranch !== "master" ? (
                 <button
                   type="button"

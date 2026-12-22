@@ -1,0 +1,174 @@
+//! How much of the subscription limits is used. The figures come from the CLIs themselves:
+//! Claude Code passes them to its status line, Codex writes them to its conversation files.
+//! No login is read and nothing is asked over the network.
+
+use crate::daemon::{endpoint_file_path, write_private};
+use crate::launch::claude_dir;
+use crate::replies::newest_codex_sessions;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Limit {
+    /// Length of the window in minutes.
+    pub minutes: u64,
+    pub used_percent: f64,
+    /// Seconds since 1970.
+    pub resets_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Usage {
+    pub cli: String,
+    pub limits: Vec<Limit>,
+    /// When the CLI reported it, in seconds since 1970.
+    pub at: u64,
+}
+
+fn seconds(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn claude_file() -> PathBuf {
+    endpoint_file_path().with_file_name("usage-claude.json")
+}
+
+fn claude_limits(status: &Value) -> Vec<Limit> {
+    [("five_hour", 300), ("seven_day", 10_080)]
+        .into_iter()
+        .filter_map(|(name, minutes)| {
+            let window = status.get("rate_limits")?.get(name)?;
+            Some(Limit {
+                minutes,
+                used_percent: window.get("used_percentage")?.as_f64()?,
+                resets_at: window.get("resets_at").and_then(Value::as_f64).map(|s| s as u64),
+            })
+        })
+        .collect()
+}
+
+fn codex_limits(line: &str) -> Vec<Limit> {
+    let Ok(entry) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+    let limits = &entry["payload"]["rate_limits"];
+    ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|name| {
+            let window = limits.get(name)?;
+            Some(Limit {
+                minutes: window.get("window_minutes")?.as_u64()?,
+                used_percent: window.get("used_percent")?.as_f64()?,
+                resets_at: window.get("resets_at").and_then(Value::as_u64),
+            })
+        })
+        .collect()
+}
+
+/// The last figures in a conversation file, looking only at its end.
+fn codex_usage(path: &Path) -> Option<Usage> {
+    const TAIL: u64 = 512 * 1024;
+    let mut file = fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    file.seek(SeekFrom::Start(meta.len().saturating_sub(TAIL))).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let limits = text
+        .lines()
+        .rev()
+        .filter(|l| l.contains("\"rate_limits\""))
+        .map(codex_limits)
+        .find(|l| !l.is_empty())?;
+    Some(Usage { cli: "codex".into(), limits, at: seconds(meta.modified().ok()?) })
+}
+
+fn read_usage_sync() -> Vec<Usage> {
+    let claude = fs::read_to_string(claude_file()).ok().and_then(|raw| serde_json::from_str(&raw).ok());
+    let codex = newest_codex_sessions(5).iter().find_map(|p| codex_usage(p));
+    [claude, codex].into_iter().flatten().collect()
+}
+
+#[tauri::command]
+pub async fn read_usage() -> Result<Vec<Usage>, String> {
+    tauri::async_runtime::spawn_blocking(read_usage_sync).await.map_err(|e| e.to_string())
+}
+
+/// The status line the user has set up, looked up like Claude Code does.
+fn own_status_line(project: Option<&str>) -> Option<String> {
+    let project = project.map(|p| Path::new(p).join(".claude"));
+    let files = [
+        project.as_ref().map(|p| p.join("settings.local.json")),
+        project.as_ref().map(|p| p.join("settings.json")),
+        claude_dir().map(|d| d.join("settings.json")),
+    ];
+    files.into_iter().flatten().find_map(|file| {
+        let settings: Value = serde_json::from_str(&fs::read_to_string(file).ok()?).ok()?;
+        settings["statusLine"]["command"].as_str().map(String::from)
+    })
+}
+
+/// `reynr usage`: Claude Code runs this as its status line. Keep the figures, then show the
+/// user's own line, if there is one, exactly as it would look without Reynr.
+pub fn run_usage_command() -> i32 {
+    let mut input = Vec::new();
+    if std::io::stdin().take(1024 * 1024).read_to_end(&mut input).is_err() {
+        return 0;
+    }
+    let status: Value = serde_json::from_slice(&input).unwrap_or_default();
+    let limits = claude_limits(&status);
+    if !limits.is_empty() {
+        let usage = Usage { cli: "claude".into(), limits, at: seconds(SystemTime::now()) };
+        let _ = write_private(&claude_file(), &serde_json::to_string(&usage).unwrap_or_default());
+    }
+    if cfg!(windows) {
+        return 0;
+    }
+    let own = own_status_line(status["workspace"]["project_dir"].as_str());
+    let Some(command) = own.filter(|c| !c.contains(".reynr/bin/reynr")) else { return 0 };
+    let Ok(mut child) = Command::new("/bin/sh").arg("-c").arg(command).stdin(Stdio::piped()).spawn() else {
+        return 0;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(&input);
+    }
+    child.wait().ok().and_then(|s| s.code()).unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_what_claude_passes_to_its_status_line() {
+        let limits = claude_limits(&json!({ "rate_limits": {
+            "five_hour": { "used_percentage": 23.5, "resets_at": 1738425600 },
+            "seven_day": { "used_percentage": null },
+        }}));
+        assert_eq!(limits, [Limit { minutes: 300, used_percent: 23.5, resets_at: Some(1738425600) }]);
+        assert!(claude_limits(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn finds_the_last_codex_figures_that_say_something() {
+        let dir = std::env::temp_dir().join(format!("reynr-usage-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("rollout.jsonl");
+        let line = |limits: Value| json!({ "payload": { "type": "token_count", "rate_limits": limits } }).to_string();
+        let window = |p: f64, m: u64| json!({ "used_percent": p, "window_minutes": m, "resets_at": 9 });
+        let body = [
+            line(json!({ "primary": window(1.0, 300), "secondary": null })),
+            line(json!({ "primary": window(40.0, 300), "secondary": window(12.0, 10_080) })),
+            line(json!({ "primary": null, "secondary": null })),
+            r#"{"payload":{"text":"half a li"#.to_string(),
+        ];
+        fs::write(&file, body.join("\n")).unwrap();
+        let usage = codex_usage(&file).unwrap();
+        assert_eq!(usage.limits.iter().map(|l| l.used_percent).collect::<Vec<_>>(), [40.0, 12.0]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
