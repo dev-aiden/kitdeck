@@ -29,7 +29,7 @@ Reynr never calls an AI API and never touches your CLI logins or tokens. It pair
 
 ## Install
 
-Download the latest installer for your OS from **[Releases](https://github.com/dev-aiden/reynr/releases/latest)**:
+Download the latest installer for your OS from **[Releases](https://github.com/reynrhq/reynr/releases/latest)**:
 
 | OS | Installer |
 |---|---|
@@ -40,8 +40,8 @@ Download the latest installer for your OS from **[Releases](https://github.com/d
 ### macOS Homebrew Cask (recommended)
 
 ```sh
-brew tap dev-aiden/reynr https://github.com/dev-aiden/reynr.git
-brew trust dev-aiden/reynr
+brew tap reynrhq/reynr https://github.com/reynrhq/reynr.git
+brew trust reynrhq/reynr
 brew install --cask reynr
 xattr -cr /Applications/Reynr.app
 ```

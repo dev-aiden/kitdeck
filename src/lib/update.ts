@@ -31,7 +31,7 @@ export function isNewerVersion(latestTag: string, currentVersion = CURRENT_VERSI
  */
 export async function checkForReleaseUpdate(): Promise<UpdateInfo | null> {
   try {
-    const res = await fetch("https://api.github.com/repos/dev-aiden/reynr/releases/latest", {
+    const res = await fetch("https://api.github.com/repos/reynrhq/reynr/releases/latest", {
       headers: { Accept: "application/vnd.github+json" },
     });
     if (!res.ok) return null;
