@@ -23,7 +23,7 @@ Reynr never calls an AI API and never touches your CLI logins or tokens. It pair
 
 ## Install
 
-Download the latest installer for your OS from **[Releases](https://github.com/dev-aiden/kitdeck/releases/latest)**:
+Download the latest installer for your OS from **[Releases](https://github.com/dev-aiden/reynr/releases/latest)**:
 
 | OS | Installer |
 |---|---|
@@ -34,21 +34,15 @@ Download the latest installer for your OS from **[Releases](https://github.com/d
 ### macOS Homebrew Cask (recommended)
 
 ```sh
-brew tap dev-aiden/kitdeck https://github.com/dev-aiden/kitdeck.git
-brew trust dev-aiden/kitdeck
-brew install --cask kitdeck
-xattr -cr /Applications/Kitdeck.app
+brew tap dev-aiden/reynr https://github.com/dev-aiden/reynr.git
+brew trust dev-aiden/reynr
+brew install --cask reynr
+xattr -cr /Applications/Reynr.app
 ```
-
-The cask still installs the last Kitdeck release. It moves to `reynr` with the first Reynr release.
 
 > **Unsigned beta notice:** Early beta builds are not code-signed yet.
 > - **macOS**: Run `xattr -cr /Applications/Reynr.app` once in Terminal after installing (whether via Homebrew or `.dmg`).
 > - **Windows**: In SmartScreen, click **More info → Run anyway**.
-
-### Coming from Kitdeck
-
-Reynr is the new name of Kitdeck. It installs as a separate app and, on first launch, copies your projects and settings. Checkpoints, worktrees and agents still running in the background stay available. Quit Kitdeck before opening Reynr for the first time, and remove Kitdeck once everything looks right.
 
 ## Privacy & Security
 

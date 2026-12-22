@@ -1,6 +1,6 @@
 # Reynr
 
-> 2026-12 이전 이름은 Kitdeck. 같은 이름의 다른 앱이 있어 바꿨다. GitHub 저장소 주소는 아직 `dev-aiden/kitdeck`이다.
+> 2026-12 이전 이름은 Kitdeck. 같은 이름의 다른 앱이 있어 바꿨다.
 
 ## 한 줄 정의
 복잡한 터미널 명령어나 IDE 없이, 내 컴퓨터의 AI 코딩 CLI(Claude Code, Codex CLI 등)를 여러 프로젝트에서 동시에 띄우고 상태를 한눈에 보며 안전하게 개발하는 가벼운 데스크톱 워크스페이스 (macOS · Windows, Tauri v2, MIT).
@@ -21,6 +21,7 @@
   - `migrate.rs`: Kitdeck 시절 웹뷰 저장소(설정·프로젝트 목록)를 처음 한 번 복사. 예전 폴더는 읽기만 한다
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **기획 문서 (`docs/ko/spec.md`)**: 제품 기획서 및 로드맵
+- **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
 - **CI (`.github/workflows/desktop.yml`)**: macOS + Windows 동시 타입체크·Rust 테스트·빌드 검증
 
 ## Kitdeck 시절 데이터 (지우지 말 것)
