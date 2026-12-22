@@ -29,6 +29,12 @@
 - 새로 만드는 것은 전부 `reynr` 이름을 쓰고, 예전 이름은 읽기만 한다: `refs/kitdeck/checkpoints/*`(목록·복구), `kitdeck/*` 브랜치(병합·삭제), `~/.kitdeck/daemon.json`(세션이 남은 예전 데몬에 연결), localStorage `kitdeck.*`(`src/lib/migrateStorage.ts`)
 - `QUICK_CHAT_PROJECT_ID`는 저장된 데이터와 실행 중인 데몬에 들어 있어 예전 값을 유지한다
 
+## 화면 디자인
+- 색은 `src/index.css`의 토큰 한 곳에서 정한다. Tailwind의 `zinc`·`blue` 이름을 쓰되 값은 청록빛 회색과 민트다. 밝은 테마는 같은 이름의 값을 바꿔 만들므로, 컴포넌트에 `#색상값`이나 테마별 분기를 넣지 않는다 (예외: xterm 테마)
+- 사이드바·터미널·오른쪽 패널은 `reynr-card`. 테두리 대신 면의 밝기로 구분하고, 강조색(`blue-600`)은 화면마다 핵심 버튼에만 쓴다
+- 아이콘은 이모지 대신 `Icons.tsx`의 `LineIcon`. 글꼴은 앱에 포함한 Pretendard (OFL, 터미널 제외)
+- 화면 버전 표시는 `package.json`에서 읽는다
+
 ## 하지 않을 것 (Non-Goals)
 - 자체 코드 에디터(LSP, 자동완성 등) 개발
 - AI API 직접 호출 및 API 키 입력 화면

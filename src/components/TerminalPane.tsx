@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LineIcon } from "./Icons";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -45,11 +46,11 @@ export interface TerminalPaneProps {
 }
 
 const DARK_XTERM_THEME = {
-  background: "#141417",
+  background: "#0d1315",
   foreground: "#f4f4f5",
-  cursor: "#60a5fa",
-  selectionBackground: "#2563eb55",
-  black: "#141417",
+  cursor: "#8fe0d4",
+  selectionBackground: "#26857d66",
+  black: "#0d1315",
   red: "#f87171",
   green: "#4ade80",
   yellow: "#facc15",
@@ -70,8 +71,8 @@ const DARK_XTERM_THEME = {
 const LIGHT_XTERM_THEME = {
   background: "#ffffff",
   foreground: "#18181b",
-  cursor: "#2563eb",
-  selectionBackground: "#2563eb33",
+  cursor: "#1d746d",
+  selectionBackground: "#1d746d33",
   black: "#18181b",
   red: "#dc2626",
   green: "#15803d",
@@ -540,12 +541,11 @@ export function TerminalPane({
 
   return (
     <div
-      className={`relative flex-1 min-h-0 min-w-0 flex flex-col ${
-        themeMode === "light" ? "bg-white" : "bg-[#141417]"
-      }`}
+      className="relative flex-1 min-h-0 min-w-0 flex flex-col"
+      style={{ background: (themeMode === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME).background }}
     >
       {searchOpen && (
-        <div className="reynr-chrome absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
+        <div className="absolute top-2 right-3 z-20 flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900/95 px-2.5 py-1.5 shadow-lg">
           <input
             ref={searchInputRef}
             type="text"
@@ -572,7 +572,7 @@ export function TerminalPane({
             className="px-1.5 py-0.5 rounded text-xs text-zinc-300 hover:bg-zinc-800"
             title={tr(lang, "이전 결과", "Previous match")}
           >
-            ↑
+            <LineIcon name="arrowUp" />
           </button>
           <button
             type="button"
@@ -580,7 +580,7 @@ export function TerminalPane({
             className="px-1.5 py-0.5 rounded text-xs text-zinc-300 hover:bg-zinc-800"
             title={tr(lang, "다음 결과", "Next match")}
           >
-            ↓
+            <LineIcon name="arrowDown" />
           </button>
           <button
             type="button"
@@ -591,7 +591,7 @@ export function TerminalPane({
             className="px-1.5 py-0.5 rounded text-xs text-zinc-400 hover:text-zinc-100"
             title={tr(lang, "닫기", "Close")}
           >
-            ✕
+            <LineIcon name="close" />
           </button>
         </div>
       )}
@@ -605,7 +605,7 @@ export function TerminalPane({
       </div>
 
       {exitedCode !== undefined && (
-        <div className="reynr-chrome shrink-0 px-3 py-1.5 border-t border-zinc-800 bg-zinc-900 text-xs text-zinc-400 flex items-center justify-between">
+        <div className="shrink-0 px-3 py-1.5 border-t border-hairline bg-zinc-900 text-xs text-zinc-400 flex items-center justify-between">
           <span>
             {tr(lang, "세션이 종료되었습니다", "Session ended")}
             {exitedCode !== null ? tr(lang, ` (코드 ${exitedCode})`, ` (code ${exitedCode})`) : ""}.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { FileViewerModal } from "./FileViewerModal";
-import { ChevronIcon, FileTypeIcon, FolderIcon } from "./Icons";
+import { ChevronIcon, FileTypeIcon, FolderIcon, LineIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import type { UiLanguage } from "../lib/settings";
@@ -237,7 +237,7 @@ export function ProjectExplorerPanel({
   return (
     <div className="flex-1 flex flex-col min-h-0 text-xs">
       {/* Sub-tabs: File Tree / Full-text Search */}
-      <div className="h-9 shrink-0 px-2 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between gap-1">
+      <div className="h-9 shrink-0 px-2 border-b border-hairline bg-zinc-900 flex items-center justify-between gap-1">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -273,7 +273,7 @@ export function ProjectExplorerPanel({
             className="px-1.5 py-0.5 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
             title={isKo ? "새로고침" : "Refresh"}
           >
-            ↻
+            <LineIcon name="refresh" />
           </button>
         )}
       </div>
@@ -288,7 +288,7 @@ export function ProjectExplorerPanel({
       <div className="flex-1 flex flex-col min-h-0">
         {mode === "tree" ? (
           <div className="flex-1 flex flex-col min-h-0">
-            <div className="p-2 border-b border-zinc-800 shrink-0 relative">
+            <div className="p-2 border-b border-hairline shrink-0 relative">
               <input
                 type="text"
                 value={nameQuery}
@@ -306,7 +306,7 @@ export function ProjectExplorerPanel({
                   className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] text-zinc-500 hover:text-zinc-200"
                   title={isKo ? "검색 지우기" : "Clear"}
                 >
-                  ✕
+                  <LineIcon name="close" />
                 </button>
               )}
             </div>
@@ -346,7 +346,7 @@ export function ProjectExplorerPanel({
           </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0">
-            <form onSubmit={(e) => void handleSearch(e)} className="p-2 border-b border-zinc-800 flex gap-1.5 shrink-0">
+            <form onSubmit={(e) => void handleSearch(e)} className="p-2 border-b border-hairline flex gap-1.5 shrink-0">
               <input
                 type="text"
                 value={query}
@@ -395,7 +395,7 @@ export function ProjectExplorerPanel({
                                 : `Please inspect ${m.rel_path}:${m.line_number}.`
                             )
                           }
-                          className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-950 hover:border-blue-500 text-[10px] text-zinc-300 shrink-0"
+                          className="px-1.5 py-0.5 rounded border border-zinc-700 bg-zinc-950 hover:border-zinc-600 hover:bg-zinc-800/60 text-[10px] text-zinc-300 shrink-0"
                         >
                           → AI
                         </button>

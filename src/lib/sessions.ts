@@ -33,22 +33,22 @@ export const STATUS_BADGE: Record<
   blocked: {
     label: "확인 필요",
     dot: "bg-amber-400 animate-pulse",
-    badge: "border-amber-500/60 text-amber-300",
+    badge: "text-amber-300 font-medium",
   },
   working: {
     label: "작업 중",
-    dot: "bg-blue-400 animate-pulse",
-    badge: "border-blue-500/60 text-blue-300",
+    dot: "bg-sky-400 animate-pulse",
+    badge: "text-sky-300",
   },
   done: {
     label: "완료",
     dot: "bg-emerald-400",
-    badge: "border-emerald-500/60 text-emerald-300",
+    badge: "text-emerald-300",
   },
   idle: {
     label: "대기",
     dot: "bg-zinc-500",
-    badge: "border-zinc-700 text-zinc-400",
+    badge: "text-zinc-500",
   },
 };
 
@@ -99,7 +99,7 @@ export function sessionsFromMetas(
       worktreePath: meta.worktree_path ?? undefined,
       worktreeBranch: meta.worktree_branch ?? undefined,
       statusMessage:
-        meta.status?.message ?? (meta.worktree_branch ? `🌿 ${meta.worktree_branch}` : null),
+        meta.status?.message ?? meta.worktree_branch ?? null,
     };
   });
   return { sessions, newProjects };

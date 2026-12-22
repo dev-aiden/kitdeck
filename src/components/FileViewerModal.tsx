@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FileTypeIcon } from "./Icons";
+import { FileTypeIcon, LineIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import { findTextMatches, type TextMatch } from "../lib/textSearch";
 import type { UiLanguage } from "../lib/settings";
@@ -200,14 +200,14 @@ export function FileViewerModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-6"
       onClick={requestClose}
     >
       <div
-        className="reynr-chrome w-full max-w-4xl h-[82vh] rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-100 shadow-2xl flex flex-col overflow-hidden"
+        className="reynr-dialog w-full max-w-4xl h-[82vh] rounded-2xl bg-zinc-900 border border-hairline text-zinc-100 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-2.5 border-b border-zinc-800 bg-zinc-900 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-2.5 border-b border-hairline bg-zinc-900 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0 flex items-center gap-2">
             <FileTypeIcon filename={preview.rel_path.split("/").pop() ?? preview.rel_path} />
             <span
@@ -313,13 +313,13 @@ export function FileViewerModal({
               className="px-2 py-1 rounded text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
               title={t(lang, "closePreview")}
             >
-              ✕
+              <LineIcon name="close" />
             </button>
           </div>
         </div>
 
         {searchOpen && (
-          <div className="px-3 py-1.5 border-b border-zinc-800 bg-zinc-900 flex items-center gap-1.5 shrink-0">
+          <div className="px-3 py-1.5 border-b border-hairline bg-zinc-900 flex items-center gap-1.5 shrink-0">
             <input
               ref={searchInputRef}
               type="text"
@@ -345,7 +345,7 @@ export function FileViewerModal({
               className="px-1.5 py-0.5 rounded border border-zinc-700 text-zinc-300 hover:border-zinc-500 disabled:opacity-40 text-[11px]"
               title={isKo ? "이전" : "Previous"}
             >
-              ↑
+              <LineIcon name="arrowUp" />
             </button>
             <button
               type="button"
@@ -354,7 +354,7 @@ export function FileViewerModal({
               className="px-1.5 py-0.5 rounded border border-zinc-700 text-zinc-300 hover:border-zinc-500 disabled:opacity-40 text-[11px]"
               title={isKo ? "다음" : "Next"}
             >
-              ↓
+              <LineIcon name="arrowDown" />
             </button>
             <button
               type="button"
@@ -362,7 +362,7 @@ export function FileViewerModal({
               className="px-1.5 py-0.5 rounded text-zinc-400 hover:text-zinc-100 text-[11px]"
               title={isKo ? "검색 닫기 (Esc)" : "Close find (Esc)"}
             >
-              ✕
+              <LineIcon name="close" />
             </button>
           </div>
         )}
@@ -397,7 +397,7 @@ export function FileViewerModal({
                 <button
                   type="button"
                   onClick={() => setConfirmClose(false)}
-                  className="px-2 py-0.5 rounded text-zinc-300 hover:text-white"
+                  className="px-2 py-0.5 rounded text-zinc-300 hover:text-zinc-50"
                 >
                   {isKo ? "계속 편집" : "Keep editing"}
                 </button>
@@ -439,7 +439,7 @@ export function FileViewerModal({
               );
             })}
             {preview.truncated && (
-              <div className="mt-3 pt-2 border-t border-zinc-800 text-[11px] text-zinc-400">
+              <div className="mt-3 pt-2 border-t border-hairline text-[11px] text-zinc-400">
                 {t(lang, "truncatedNotice")} ({preview.total_lines} lines)
               </div>
             )}

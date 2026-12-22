@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LineIcon } from "./Icons";
 import type { UiLanguage } from "../lib/settings";
 import { openExternalUrl, probeLocalPort } from "../lib/tauri";
 
@@ -96,7 +97,7 @@ export function LocalPreviewPanel({
       {/* Address bar & Controls */}
       <form
         onSubmit={handleSubmit}
-        className="reynr-chrome shrink-0 p-2 border-b border-zinc-800 bg-zinc-900 space-y-1.5"
+        className="shrink-0 p-2 border-b border-hairline bg-zinc-900 space-y-1.5"
       >
         <div className="flex items-center gap-1.5">
           <input
@@ -108,10 +109,10 @@ export function LocalPreviewPanel({
           />
           <button
             type="submit"
-            className="px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:border-blue-500 text-zinc-200 transition shrink-0"
+            className="px-2 py-1 rounded border border-zinc-700 bg-zinc-800 hover:border-zinc-600 hover:bg-zinc-800/60 text-zinc-200 transition shrink-0"
             title={isKo ? "이동 및 새로고침" : "Go & Reload"}
           >
-            ↻
+            <LineIcon name="refresh" />
           </button>
           <button
             type="button"
@@ -131,7 +132,7 @@ export function LocalPreviewPanel({
                   : "Switch to mobile (375px) width"
             }
           >
-            {viewport === "mobile" ? "📱" : "🖥"}
+            <LineIcon name={viewport === "mobile" ? "phone" : "monitor"} />
           </button>
           {safeActiveUrl && (
             <button
@@ -140,7 +141,7 @@ export function LocalPreviewPanel({
               className="px-2 py-1 rounded border border-zinc-700 text-zinc-300 hover:border-emerald-500 hover:text-emerald-300 transition shrink-0"
               title={isKo ? "외부 브라우저에서 열기" : "Open in external browser"}
             >
-              ↗
+              <LineIcon name="external" />
             </button>
           )}
         </div>
@@ -175,7 +176,7 @@ export function LocalPreviewPanel({
 
       {/* Preview Viewport */}
       {safeActiveUrl ? (
-        <div className="reynr-preview-viewport flex-1 min-h-0 flex items-stretch justify-center overflow-auto p-1.5">
+        <div className="bg-zinc-950 flex-1 min-h-0 flex items-stretch justify-center overflow-auto p-1.5">
           <div
             className={`relative bg-white rounded-md overflow-hidden border border-zinc-300 shadow-inner flex flex-col ${
               viewport === "mobile" ? "w-[375px] max-w-full" : "w-full"
@@ -208,14 +209,14 @@ export function LocalPreviewPanel({
                       <button
                         type="button"
                         onClick={() => setReloadNonce((n) => n + 1)}
-                        className="px-2 py-1 rounded border border-zinc-300 hover:border-blue-500 text-[11px] text-zinc-700"
+                        className="px-2 py-1 rounded border border-zinc-300 hover:border-zinc-600 hover:bg-zinc-800/60 text-[11px] text-zinc-700"
                       >
                         {isKo ? "다시 시도" : "Retry"}
                       </button>
                       <button
                         type="button"
                         onClick={() => void openExternalUrl(safeActiveUrl)}
-                        className="px-2 py-1 rounded border border-zinc-300 hover:border-blue-500 text-[11px] text-zinc-700"
+                        className="px-2 py-1 rounded border border-zinc-300 hover:border-zinc-600 hover:bg-zinc-800/60 text-[11px] text-zinc-700"
                       >
                         {isKo ? "브라우저로 열기" : "Open in browser"}
                       </button>
@@ -227,7 +228,7 @@ export function LocalPreviewPanel({
           </div>
         </div>
       ) : (
-        <div className="reynr-chrome flex-1 flex items-center justify-center p-6 text-center bg-zinc-950">
+        <div className="flex-1 flex items-center justify-center p-6 text-center bg-zinc-950">
           <div className="max-w-[240px] space-y-2.5">
             <div className="text-zinc-300 font-medium">
               {isKo ? "로컬 미리보기 대기 중" : "Waiting for local server"}
@@ -255,7 +256,7 @@ export function LocalPreviewPanel({
                     setInputValue(sample);
                     onSelectUrl(sample);
                   }}
-                  className="px-2 py-1 rounded border border-zinc-800 bg-zinc-900 hover:border-blue-500 font-mono text-[10px] text-zinc-400 hover:text-zinc-200 transition"
+                  className="px-2 py-1 rounded border border-zinc-800 bg-zinc-900 hover:border-zinc-600 hover:bg-zinc-800/60 font-mono text-[10px] text-zinc-400 hover:text-zinc-200 transition"
                 >
                   {sample.replace("http://", "")}
                 </button>

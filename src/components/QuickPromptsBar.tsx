@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronIcon, LineIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { QuickPrompt } from "../lib/prompts";
 import type { UiLanguage } from "../lib/settings";
@@ -14,23 +15,23 @@ export interface QuickPromptsBarProps {
 
 const EN_LABELS: Record<string, { label: string; prompt: string }> = {
   "qp-test": {
-    label: "🧪 Run tests",
+    label: "Run tests",
     prompt: "Run the full test suite and explain any failures with a fix.",
   },
   "qp-fix-build": {
-    label: "🛠 Fix build",
+    label: "Fix build",
     prompt: "Run the build, fix any errors, and verify it passes cleanly.",
   },
   "qp-summary": {
-    label: "📋 Summarize",
+    label: "Summarize",
     prompt: "Summarize the files changed and key updates in 3-5 concise bullets.",
   },
   "qp-commit-msg": {
-    label: "✍ Commit msg",
+    label: "Commit msg",
     prompt: "Suggest a clean commit message based on the current git diff.",
   },
   "qp-review": {
-    label: "🔍 Check bugs",
+    label: "Check bugs",
     prompt: "Review the current changes for potential bugs or missed edge cases.",
   },
 };
@@ -61,12 +62,12 @@ export function QuickPromptsBar({
   };
 
   return (
-    <div className="reynr-chrome text-zinc-100 shrink-0 border-t border-zinc-800 bg-zinc-900/80 px-2.5 py-1.5 text-xs">
+    <div className="text-zinc-100 shrink-0 border-t border-hairline px-2.5 py-2 text-xs">
       <div className="flex items-center gap-1.5 overflow-x-auto">
         <button
           type="button"
           onClick={() => setCollapsed((v) => !v)}
-          className="text-[11px] text-zinc-400 hover:text-zinc-200 shrink-0 px-1 py-0.5 rounded hover:bg-zinc-800 transition"
+          className="flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-200 shrink-0 px-1 py-0.5 rounded hover:bg-zinc-800 transition"
           title={
             collapsed
               ? isKo
@@ -77,7 +78,8 @@ export function QuickPromptsBar({
                 : "Collapse quick prompts"
           }
         >
-          {t(lang, "quickPrompts")} {collapsed ? "▸" : "▾"}
+          {t(lang, "quickPrompts")}
+          <ChevronIcon open={!collapsed} />
         </button>
 
         {!collapsed && (
@@ -88,13 +90,13 @@ export function QuickPromptsBar({
               return (
                 <div
                   key={item.id}
-                  className="flex items-center rounded-md border border-zinc-700/80 bg-zinc-950 hover:border-blue-500/80 overflow-hidden shrink-0 transition"
+                  className="flex items-center rounded-full bg-zinc-800/80 hover:bg-zinc-700 overflow-hidden shrink-0 transition"
                 >
                   <button
                     type="button"
                     disabled={disabled}
                     onClick={() => onSendPrompt(displayPrompt)}
-                    className="px-2 py-0.5 text-[11px] text-zinc-200 hover:text-white disabled:opacity-40 transition"
+                    className="px-2.5 py-1 text-[11px] text-zinc-300 hover:text-zinc-50 disabled:opacity-40 transition"
                     title={displayPrompt}
                   >
                     {displayLabel}
@@ -106,7 +108,7 @@ export function QuickPromptsBar({
                       className="px-1 py-0.5 text-[10px] text-zinc-500 hover:text-rose-400 border-l border-zinc-800"
                       title={isKo ? "커스텀 지시 삭제" : "Delete custom prompt"}
                     >
-                      ✕
+                      <LineIcon name="close" />
                     </button>
                   )}
                 </div>
@@ -115,7 +117,7 @@ export function QuickPromptsBar({
             <button
               type="button"
               onClick={() => setAdding((v) => !v)}
-              className="px-2 py-0.5 rounded-md border border-dashed border-zinc-700 text-[11px] text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 shrink-0 transition"
+              className="px-2 py-1 rounded-full text-[11px] text-zinc-400 hover:text-zinc-200 hover:border-zinc-500 shrink-0 transition"
               title={isKo ? "자주 쓰는 지시 추가" : "Add custom quick prompt"}
             >
               {t(lang, "addPrompt")}
