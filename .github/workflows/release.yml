@@ -14,7 +14,32 @@ permissions:
   contents: write
 
 jobs:
+  # Publishing a draft creates its tag, which triggers this workflow again. Rebuilding then would
+  # replace the published installers and break the checksums in the Homebrew cask.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.release.outputs.published }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          # This endpoint never returns drafts; only "not found" means it is safe to build.
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .html_url 2>&1); then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$TAG is already published ($out); skipping the build."
+          elif grep -q "HTTP 404" <<< "$out"; then
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "$out" >&2
+            exit 1
+          fi
+
   publish-tauri:
+    needs: check
+    if: needs.check.outputs.published == 'false'
     strategy:
       fail-fast: false
       matrix:
