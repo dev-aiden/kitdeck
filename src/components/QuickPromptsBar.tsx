@@ -67,7 +67,7 @@ export function QuickPromptsBar({
   };
 
   return (
-    <div className="text-zinc-100 shrink-0 border-t border-hairline px-2 py-1.5 text-xs">
+    <div className="text-zinc-100 shrink-0 px-2 py-1.5 text-xs">
       <div className="flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
         <button
           type="button"
@@ -150,7 +150,7 @@ export function QuickPromptsBar({
           <button
             type="submit"
             disabled={!newLabel.trim() || !newPrompt.trim()}
-            className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-[11px] font-medium text-white shrink-0"
+            className="reynr-btn-primary reynr-btn-small"
           >
             {isKo ? "저장" : "Save"}
           </button>

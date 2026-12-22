@@ -59,7 +59,7 @@ export function UsageMeter({ lang, refresh }: { lang: UiLanguage; refresh: numbe
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={Math.round(l.used_percent)}
-                    className="flex-1 min-w-3 h-1 rounded-full bg-zinc-700 overflow-hidden"
+                    className="flex-1 min-w-3 h-[3px] rounded-full bg-zinc-700 overflow-hidden"
                   >
                     <span
                       className={`block h-full rounded-full ${high ? "bg-amber-400" : "bg-zinc-400"}`}

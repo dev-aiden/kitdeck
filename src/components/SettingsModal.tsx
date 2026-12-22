@@ -243,7 +243,7 @@ export function SettingsModal({
               type="checkbox"
               checked={settings.showActivity}
               onChange={(e) => onChange({ ...settings, showActivity: e.target.checked })}
-              className="w-4 h-4 accent-blue-500"
+              className="w-4 h-4 accent-blue-500 shrink-0"
             />
           </label>
 
@@ -260,7 +260,7 @@ export function SettingsModal({
               type="checkbox"
               checked={settings.showUsage}
               onChange={(e) => onChange({ ...settings, showUsage: e.target.checked })}
-              className="w-4 h-4 accent-blue-500"
+              className="w-4 h-4 accent-blue-500 shrink-0"
             />
           </label>
 
@@ -280,7 +280,7 @@ export function SettingsModal({
               type="checkbox"
               checked={settings.checkUpdates}
               onChange={(e) => onChange({ ...settings, checkUpdates: e.target.checked })}
-              className="w-4 h-4 accent-blue-500"
+              className="w-4 h-4 accent-blue-500 shrink-0"
             />
           </label>
 

@@ -226,7 +226,7 @@ export function ProjectExplorerPanel({
             style={{ paddingLeft: `${depth * 12 + 8}px` }}
             className={`w-full pr-2 py-1 text-left flex items-center gap-1.5 text-xs transition ${
               isSelected
-                ? "bg-blue-600/20 text-blue-300 font-medium"
+                ? "bg-zinc-800 text-zinc-50 font-medium"
                 : "text-zinc-300 hover:bg-zinc-800/60"
             }`}
             title={item.rel_path}
@@ -250,7 +250,7 @@ export function ProjectExplorerPanel({
   return (
     <div className="flex-1 flex flex-col min-h-0 text-xs">
       {/* Sub-tabs: File Tree / Full-text Search */}
-      <div className="h-9 shrink-0 px-2 border-b border-hairline bg-zinc-900 flex items-center justify-between gap-1">
+      <div className="h-9 shrink-0 px-2 bg-zinc-900 flex items-center justify-between gap-1">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -287,7 +287,7 @@ export function ProjectExplorerPanel({
       <div className="flex-1 flex flex-col min-h-0">
         {mode === "tree" ? (
           <div className="flex-1 flex flex-col min-h-0">
-            <div className="p-2 border-b border-hairline shrink-0 relative">
+            <div className="p-2 shrink-0 relative">
               <input
                 type="text"
                 value={nameQuery}
@@ -346,7 +346,7 @@ export function ProjectExplorerPanel({
           </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0">
-            <form onSubmit={(e) => void handleSearch(e)} className="p-2 border-b border-hairline flex gap-1.5 shrink-0">
+            <form onSubmit={(e) => void handleSearch(e)} className="p-2 flex gap-1.5 shrink-0">
               <input
                 type="text"
                 value={query}

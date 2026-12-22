@@ -40,7 +40,7 @@ export function FileTabStrip({
     }`;
 
   return (
-    <div className="h-10 shrink-0 px-1.5 border-b border-hairline flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+    <div className="h-10 shrink-0 px-1.5 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
       <button
         type="button"
         aria-pressed={activeId === null}

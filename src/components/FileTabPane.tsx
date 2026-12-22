@@ -533,14 +533,14 @@ export default function FileTabPane({
 
   const barButton = "px-2 py-0.5 rounded text-[11px] shrink-0 transition";
   const plainButton = `${barButton} bg-zinc-800 hover:bg-zinc-700 text-zinc-200`;
-  const mainButton = `${barButton} bg-blue-600 hover:bg-blue-500 text-white`;
+  const mainButton = "reynr-btn-primary reynr-btn-small";
 
   return (
     <div
       className={`absolute inset-0 flex flex-col bg-zinc-950 ${visible ? "" : "invisible pointer-events-none"}`}
       inert={!visible}
     >
-      <div className="h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline bg-zinc-900 flex items-center justify-between gap-2 text-xs">
+      <div className="h-10 shrink-0 pl-3.5 pr-2 bg-zinc-900 flex items-center justify-between gap-2 text-xs">
         <span className="font-mono text-[11px] text-zinc-400 truncate" title={path}>
           {path}
         </span>

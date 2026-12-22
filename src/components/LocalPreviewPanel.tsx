@@ -151,7 +151,7 @@ export function LocalPreviewPanel({
       {/* Address bar & Controls */}
       <form
         onSubmit={handleSubmit}
-        className="shrink-0 p-2 border-b border-hairline bg-zinc-900 space-y-1.5"
+        className="shrink-0 p-2 bg-zinc-900 space-y-1.5"
       >
         <div className="flex items-center gap-1.5">
           <input

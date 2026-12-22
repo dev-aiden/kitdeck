@@ -1711,7 +1711,7 @@ export default function App() {
                 }`}
               >
                 <div
-                  className="text-zinc-100 min-h-10 py-1.5 shrink-0 pl-3.5 pr-2 border-b border-hairline flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
+                  className="text-zinc-100 min-h-10 py-1.5 shrink-0 pl-3.5 pr-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest("button, select")) return;
                     e.currentTarget.parentElement
@@ -1972,7 +1972,7 @@ export default function App() {
           {/* Helpful right split placeholder when split is enabled with only 1 session */}
           {splitOpen && activeProject && activeProjectSessions.length === 1 && (
             <div className="order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-hairline text-zinc-100">
-              <div className="h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline flex items-center justify-between text-xs">
+              <div className="h-10 shrink-0 pl-3.5 pr-2 flex items-center justify-between text-xs">
                 <span className="text-zinc-400">{t(settings.language, "secondaryPane")}</span>
                 <button
                   type="button"
@@ -2082,7 +2082,7 @@ export default function App() {
               </div>
             )}
           </main>
-          {activeSessionId && activeWorkspaceId && (
+          {activeSessionId && activeWorkspaceId && !fileTabs.active && (
             <QuickPromptsBar
               lang={settings.language}
               prompts={quickPrompts}
@@ -2156,7 +2156,7 @@ export default function App() {
               >
                 {/* Top Mode Switcher: Explorer -> Changes -> Preview */}
                 <div
-                  className="h-10 shrink-0 px-2 border-b border-hairline flex items-center justify-between gap-1 text-xs"
+                  className="h-10 shrink-0 px-2 flex items-center justify-between gap-1 text-xs"
                 >
                   <div className="flex items-center gap-1 min-w-0">
                     <button
@@ -2181,7 +2181,7 @@ export default function App() {
                     >
                       {t(settings.language, "changes")}
                       {changedCount > 0 && (
-                        <span className="ml-1 px-1.5 rounded-full bg-zinc-700 text-zinc-100 text-[11px] font-semibold">
+                        <span className="ml-1.5 text-[11px] font-normal text-zinc-500">
                           {changedCount}
                         </span>
                       )}

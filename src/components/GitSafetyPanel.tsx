@@ -248,7 +248,7 @@ export function GitSafetyPanel({
             type="button"
             disabled={busy}
             onClick={() => void handleInitGit()}
-            className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-xs font-medium text-white transition"
+            className="reynr-btn-primary reynr-btn-small"
           >
             {isKo ? "Git 시작하기 (git init)" : "Initialize Git (git init)"}
           </button>
@@ -370,7 +370,7 @@ export function GitSafetyPanel({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleRevertFile(f.path)}
-                            className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition"
+                            className="reynr-btn-primary reynr-btn-small"
                           >
                             {f.status === "A" ? (isKo ? "삭제" : "Delete") : isKo ? "되돌리기" : "Revert"}
                           </button>
@@ -421,7 +421,7 @@ export function GitSafetyPanel({
                     onSendFeedback(formatReviewNotesPrompt(notes));
                     updateNotes(() => []);
                   }}
-                  className="w-full px-2.5 py-1.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-xs font-medium text-white transition"
+                  className="reynr-btn-primary reynr-btn-small w-full"
                 >
                   {hasActiveSession
                     ? isKo
@@ -435,7 +435,7 @@ export function GitSafetyPanel({
             )}
 
           {/* Footer Quick Actions: Commit & Push + GitHub PR + Cross-review + Checkpoint */}
-          <div className="p-2.5 border-t border-hairline space-y-1.5">
+          <div className="p-3 border-t border-hairline space-y-2 empty:hidden">
             {projectPath && (files.length > 0 || checkConfig) && (
               <CheckRow
                 lang={lang}
@@ -480,7 +480,7 @@ export function GitSafetyPanel({
                     type="button"
                     disabled={commitBusy || !commitMsg.trim()}
                     onClick={() => commit(true)}
-                    className="reynr-btn-primary"
+                    className="reynr-btn-primary reynr-btn-small"
                   >
                     {isKo ? "커밋하고 푸시" : "Commit & push"}
                   </button>
@@ -490,14 +490,15 @@ export function GitSafetyPanel({
             {ghStatus?.installed && ghStatus.authenticated && projectPath && (
               ghStatus.pr ? (
                 <>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 text-xs">
                   <button
                     type="button"
                     onClick={() => void openExternalUrl(ghStatus.pr!.url)}
-                    className="px-2 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-emerald-300 font-mono shrink-0 transition"
+                    className="flex-1 min-w-0 truncate text-left text-zinc-200 hover:underline"
                     title={ghStatus.pr.title}
                   >
                     PR #{ghStatus.pr.number}
+                    <span className="ml-1.5 text-zinc-500">{ghStatus.pr.title}</span>
                   </button>
                   {hasActiveSession && onSendFeedback && (
                     <button
@@ -513,7 +514,7 @@ export function GitSafetyPanel({
                           .catch((err) => setErrorMsg(String(err)))
                           .finally(() => setGhBusy(false));
                       }}
-                      className="flex-1 py-1.5 px-2.5 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-45 text-xs font-medium text-zinc-200 truncate transition"
+                      className="reynr-btn-soft"
                       title={
                         isKo
                           ? "PR 리뷰 코멘트를 불러와 현재 활성 에이전트에게 바로 전달합니다"
@@ -525,8 +526,8 @@ export function GitSafetyPanel({
                           ? "불러오는 중…"
                           : "Loading…"
                         : isKo
-                          ? "PR 리뷰를 에이전트에게"
-                          : "Send PR comments to agent"}
+                          ? "리뷰 맡기기"
+                          : "Send reviews"}
                     </button>
                   )}
                 </div>
@@ -550,6 +551,8 @@ export function GitSafetyPanel({
                 />
                 </>
               ) : projectBranch && projectBranch !== "main" && projectBranch !== "master" ? (
+                <div className="flex items-center gap-1.5 text-xs">
+                <span className="flex-1 min-w-0 truncate text-zinc-400">{projectBranch}</span>
                 <button
                   type="button"
                   disabled={ghBusy}
@@ -569,7 +572,7 @@ export function GitSafetyPanel({
                       .catch((err) => setErrorMsg(String(err)))
                       .finally(() => setGhBusy(false));
                   }}
-                  className="w-full py-1.5 px-3 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-45 text-xs font-medium text-zinc-200 transition"
+                  className="reynr-btn-soft"
                 >
                   {ghBusy
                     ? isKo
@@ -579,18 +582,21 @@ export function GitSafetyPanel({
                       ? "푸시하고 PR 만들기"
                       : "Push and create PR"}
                 </button>
+                </div>
               ) : null
             )}
             {files.length > 0 && crossReviewTargetLabel && onCrossReview && (
-              <button
-                type="button"
-                onClick={() => onCrossReview(formatCrossReviewPrompt(files))}
-                className="w-full py-1.5 px-3 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 transition"
-              >
-                {isKo
-                  ? `${crossReviewTargetLabel}로 교차 리뷰`
-                  : `Cross-review with ${crossReviewTargetLabel}`}
-              </button>
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="flex-1 min-w-0 truncate text-zinc-400">{isKo ? "교차 리뷰" : "Second opinion"}</span>
+                <button
+                  type="button"
+                  onClick={() => onCrossReview(formatCrossReviewPrompt(files))}
+                  className="reynr-btn-soft"
+                  title={isKo ? "다른 AI에게 이 변경을 검토해 달라고 합니다" : "Ask another AI to review these changes"}
+                >
+                  {isKo ? `${crossReviewTargetLabel}에 맡기기` : `Ask ${crossReviewTargetLabel}`}
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -609,7 +615,7 @@ function ReviewBox({ checked, label, onChange }: { checked: boolean; label: stri
       title={label}
       onClick={onChange}
       className={`w-4 h-4 shrink-0 rounded flex items-center justify-center border transition ${
-        checked ? "bg-blue-600 border-blue-600 text-white" : "border-zinc-600 hover:border-zinc-400"
+        checked ? "bg-zinc-700 border-zinc-700 text-zinc-50" : "border-zinc-600 hover:border-zinc-400"
       }`}
     >
       {checked && <LineIcon name="check" className="w-3 h-3" />}

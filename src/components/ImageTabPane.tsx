@@ -84,7 +84,7 @@ export function ImageTabPane({
       className={`absolute inset-0 flex flex-col bg-zinc-950 ${visible ? "" : "invisible pointer-events-none"}`}
       inert={!visible}
     >
-      <div className="h-10 shrink-0 pl-3.5 pr-2 border-b border-hairline bg-zinc-900 flex items-center justify-between gap-2 text-xs">
+      <div className="h-10 shrink-0 pl-3.5 pr-2 bg-zinc-900 flex items-center justify-between gap-2 text-xs">
         <span className="font-mono text-[11px] text-zinc-400 truncate" title={path}>
           {path}
         </span>
