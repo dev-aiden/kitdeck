@@ -115,9 +115,9 @@ export function NewSessionModal({
         <div className="px-4 py-3 border-b border-hairline flex items-center justify-between">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-zinc-100">
-              {isKo ? "새 작업 시작" : "Start New Task"}
+              {isKo ? `${project.name}에 새 작업` : `New task in ${project.name}`}
             </h2>
-            <p className="text-xs text-zinc-400 font-mono truncate mt-0.5">{project.name}</p>
+            <p className="text-xs text-zinc-400 font-mono truncate mt-0.5">{project.path}</p>
           </div>
           <button
             type="button"

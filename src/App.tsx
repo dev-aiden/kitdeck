@@ -1315,11 +1315,6 @@ export default function App() {
           clis={clis}
           newTaskShortcut={mac ? "⌘N" : "Ctrl+Shift+N"}
           notificationsEnabled={notificationsEnabled}
-          onNewTask={() => {
-            if (activeProject) setModalProjectId(activeProject.id);
-            else if (projects.length > 0) setModalProjectId(projects[0].id);
-            else void handleAddProject();
-          }}
           onToggleNotifications={() => setNotificationsEnabled((v) => !v)}
           onOpenSettings={() => setSettingsOpen(true)}
           onAddProject={() => void handleAddProject()}
