@@ -119,6 +119,11 @@ export async function pickProjectDirectory(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
+/** Whether the install commands in `clis.ts` can run on this computer. */
+export async function npmAvailable(): Promise<boolean> {
+  return isTauriRuntime() ? invoke<boolean>("npm_available") : true;
+}
+
 export async function detectClis(): Promise<DetectedCli[]> {
   if (!isTauriRuntime()) {
     return [
@@ -394,10 +399,43 @@ export async function probeLocalPort(port: number): Promise<boolean> {
   }
 }
 
+export type StepKind = "read" | "search" | "run" | "edit" | "web" | "agent" | "think" | "say" | "other";
+
+/** One thing an agent did or said on the way to its answer. */
+export interface Step {
+  kind: StepKind;
+  label: string;
+  detail: string | null;
+  at: string | null;
+  /** Null while it is still running. */
+  ended: string | null;
+  failed: boolean;
+}
+
+/** An agent started by the main one. */
+export interface Helper {
+  id: string;
+  name: string;
+  role: string | null;
+  model: string | null;
+  at: string | null;
+  /** When it last wrote something. */
+  ended: string | null;
+  done: boolean;
+  failed: boolean;
+  tools: number;
+  steps: Step[];
+}
+
 export interface ReplyTurn {
   prompt: string;
   reply: string;
   at: string | null;
+  ended: string | null;
+  tools: number;
+  steps: Step[];
+  /** Only filled in for the latest turn. */
+  helpers: Helper[];
 }
 
 export interface Replies {

@@ -84,15 +84,27 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 
 ## 답변 보기 (`RepliesPane.tsx`, `Markdown.tsx`, `replies.rs`)
 - 터미널 위의 `터미널 | 답변` 전환. 답변을 문서처럼 **읽기만** 한다. 입력칸을 넣지 않는다(질문과 확인은 터미널에서). 자체 채팅 화면이 아니다
-- `~/.claude/projects`, `~/.codex/sessions`, `~/.copilot/session-state`의 대화 기록만, 사용자가 답변 보기를 열었거나 일을 맡겼을 때만 읽는다. 저장·전송하지 않고 인증 파일은 읽지 않는다
+- `~/.claude/projects`, `~/.codex/sessions`, `~/.copilot/session-state`의 대화 기록만 읽는다. 읽는 때는 답변 보기나 진행 표시줄이 화면에 보일 때(진행 표시줄은 설정에서 끈다)와 일을 맡겼을 때뿐이다. 저장·전송하지 않고 인증 파일은 읽지 않는다
 - 기록 형식은 공개된 것이 아니다. 모르는 줄은 건너뛰고, 어느 대화인지 확실하지 않으면(터미널에 보이는 글과 60% 미만 일치) 추측하지 않고 터미널을 안내한다
+- 턴마다 거쳐 온 단계(읽기·찾기·실행·수정·생각)를 접어 둔 한 줄로 보여 준다. 바뀐 줄 수는 같은 턴의 작업 기록에서만 가져오고, 같은 폴더에서 다른 작업이 함께 돌았으면 보여 주지 않는다
+- 보조 에이전트: Claude는 `<대화>/subagents/agent-*.jsonl`, Codex는 부모 id가 적힌 별도 대화, Copilot은 같은 파일의 `agentId`
+- ` ```mermaid ` 블록은 그림으로 그린다(`Diagram.tsx`, 필요할 때만 불러옴). `securityLevel: "strict"`이고 링크는 동작하지 않는다. 못 그리면 글자로 남긴다
 - 답변 속 HTML은 글자로만, 그림은 링크로만 보여 준다(외부 서버에 접속하지 않게)
+
+## 진행 표시줄 (`Activity.tsx`, `lib/activity.ts`, `lib/useConversation.ts`)
+- 터미널 아래 한 줄에 지금 하는 일과 시간을, 보조 에이전트가 일할 때는 카드를 보여 준다. 누르면 한 일이 모두 펼쳐진다. 읽기 전용이다
+- 줄은 항상 같은 높이로 둔다. 나타났다 사라지면 터미널 크기가 바뀌어 화면이 흔들린다
+- 새 지시가 기록에 적히기 전에는 이전 지시의 단계를 보여 주지 않는다(`isCurrent`)
+
+## CLI 설치 (`InstallDialog.tsx`)
+- 설치 안 된 CLI를 누르면 공식 npm 명령을 보여 주고, 사용자가 누르면 보이는 터미널에서 실행한다. npm이 없으면 Node.js 안내. 관리자 권한을 요구하거나 숨어서 실행하지 않는다
 
 ## 테마 (`lib/themes.ts`)
 - 기본 `mint`는 `src/index.css`의 값, 나머지는 색상 두 개로 밝기 단계를 계산한다. 새 테마는 `PALETTES`에 한 줄 추가하고, 테스트가 글자 대비(4.5:1)를 확인한다. 터미널 배경·커서도 테마를 따른다
 
 ## 화면 디자인
 - 기준은 `docs/ko/design.md`. 색은 `src/index.css`의 토큰만 쓰고 컴포넌트에 `#색상값`을 넣지 않는다 (예외: `lib/themes.ts`). 이모지 대신 `LineIcon`
+- 팝업은 `reynr-overlay`+`reynr-dialog`, 버튼은 `reynr-btn`·`reynr-btn-soft`·`reynr-btn-primary`를 쓴다. 팝업에 배경 흐림(`backdrop-blur`)이나 `transform` 움직임을 넣지 않는다(macOS에서 글자가 번진다). 본문 13px, 보조 글 12px 이상
 - 화면 버전 표시는 `package.json`에서 읽는다
 
 ## 작업 방식

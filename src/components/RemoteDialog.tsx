@@ -47,7 +47,7 @@ export function RemoteDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
@@ -55,29 +55,29 @@ export function RemoteDialog({
         aria-modal="true"
         aria-label={isKo ? "다른 기기에서 이어 하기" : "Continue on another device"}
         onClick={(e) => e.stopPropagation()}
-        className="reynr-dialog w-full max-w-md rounded-2xl border border-hairline bg-zinc-900 text-zinc-100 shadow-2xl p-5 space-y-4"
+        className="reynr-dialog w-full max-w-md p-5 space-y-4"
       >
-        <h2 className="text-sm font-semibold">{isKo ? "다른 기기에서 이어 하기" : "Continue on another device"}</h2>
-        <ul className="space-y-2 text-xs text-zinc-300 leading-relaxed list-disc pl-4 marker:text-zinc-600">
+        <h2>{isKo ? "다른 기기에서 이어 하기" : "Continue on another device"}</h2>
+        <ul className="space-y-2 text-[13px] text-zinc-200 leading-relaxed list-disc pl-4 marker:text-zinc-500">
           {lines.map((l) => (
             <li key={l}>{l}</li>
           ))}
         </ul>
-        <p className="text-[11px] text-zinc-500 leading-relaxed">
+        <p className="text-xs text-zinc-400 leading-relaxed">
           {isKo
             ? `터미널에 ${remote.command}를 입력합니다. 연결 주소와 확인 질문은 터미널에 나옵니다.${claude ? " claude.ai 구독 로그인이 필요합니다." : ""}`
             : `This types ${remote.command} into the terminal, where the link and any question appear.${claude ? " It needs a claude.ai subscription login." : ""}`}
         </p>
         <div className="flex items-center justify-end gap-2">
           {busy && (
-            <span className="mr-auto text-[11px] text-zinc-500">
+            <span className="mr-auto text-xs text-zinc-400">
               {isKo ? "작업이 끝난 뒤에 켤 수 있습니다." : "Available when the task is free."}
             </span>
           )}
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 rounded-md text-xs text-zinc-300 hover:bg-zinc-800 transition"
+            className="reynr-btn"
           >
             {isKo ? "취소" : "Cancel"}
           </button>
@@ -89,7 +89,7 @@ export function RemoteDialog({
               void submitPrompt(session.id, remote.command);
               onClose();
             }}
-            className="px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-xs font-medium text-white transition"
+            className="reynr-btn-primary"
           >
             {isKo ? "원격 켜기" : "Turn on"}
           </button>

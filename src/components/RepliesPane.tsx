@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { LineIcon, StatusMark } from "./Icons";
+import { useEffect, useRef } from "react";
+import { WorkSummary } from "./Activity";
+import { LineIcon } from "./Icons";
 import { CopyButton, Markdown } from "./Markdown";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
-import { readReplies, type AgentStatus, type Replies } from "../lib/tauri";
-import { terminalText, type ReplyCli } from "../lib/terminalText";
+import type { AgentStatus } from "../lib/tauri";
+import type { ReplyCli } from "../lib/terminalText";
+import { useConversation } from "../lib/useConversation";
 
 const REFRESH_MS = 3000;
 
@@ -28,38 +30,7 @@ export default function RepliesPane({
   statusMessage,
   onShowTerminal,
 }: RepliesPaneProps) {
-  const [replies, setReplies] = useState<Replies | null | undefined>(undefined);
-  const known = useRef<string | null>(null);
-  const busy = useRef(false);
-
-  const refresh = useCallback(
-    async (quick: boolean) => {
-      if (busy.current) return;
-      busy.current = true;
-      try {
-        const next = await readReplies(cli, cwd, terminalText(sessionId), known.current, quick);
-        known.current = next?.id ?? known.current;
-        setReplies((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-      } catch {
-        setReplies((prev) => prev ?? null);
-      } finally {
-        busy.current = false;
-      }
-    },
-    [cli, cwd, sessionId]
-  );
-
-  // The CLI writes its record a moment after the status changes, so look again shortly after.
-  useEffect(() => {
-    void refresh(false);
-    const again = setTimeout(() => void refresh(false), 1000);
-    const timer = setInterval(() => void refresh(known.current !== null), REFRESH_MS);
-    return () => {
-      clearTimeout(again);
-      clearInterval(timer);
-    };
-  }, [refresh, status]);
-
+  const replies = useConversation({ sessionId, cli, cwd, status }, true, REFRESH_MS);
   const turns = replies?.turns ?? [];
   const lastRef = useRef<HTMLElement | null>(null);
   const lastPrompt = turns.length > 0 ? `${replies?.id}:${turns[turns.length - 1].at}` : null;
@@ -101,6 +72,13 @@ export default function RepliesPane({
                   <p className="mb-5 pl-3 border-l-2 border-blue-500 text-[13px] leading-relaxed text-zinc-400 whitespace-pre-wrap break-words line-clamp-4" title={turn.prompt}>
                     {turn.prompt}
                   </p>
+                  <WorkSummary
+                    lang={lang}
+                    cli={cli}
+                    cwd={cwd}
+                    turn={turn}
+                    working={last && (status === "working" || status === "blocked")}
+                  />
                   {turn.reply ? (
                     <>
                       <Markdown text={turn.reply} lang={lang} />
@@ -112,12 +90,6 @@ export default function RepliesPane({
                     !last && (
                       <p className="text-xs text-zinc-500">{tr(lang, "답변 없이 끝났습니다", "Ended without an answer")}</p>
                     )
-                  )}
-                  {last && status === "working" && (
-                    <div className="mt-4 flex items-center gap-2 text-xs text-zinc-400">
-                      <StatusMark status="working" lang={lang} />
-                      {tr(lang, "작업 중", "Working")}
-                    </div>
                   )}
                 </article>
               );

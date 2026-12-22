@@ -1,4 +1,4 @@
-import { AGENT_CLIS } from "../lib/clis";
+import { AGENT_CLIS, type CliId } from "../lib/clis";
 import { useEffect, useState } from "react";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./Icons";
 import { displaySessionTitle, t } from "../lib/i18n";
@@ -36,6 +36,7 @@ export interface ProjectSidebarProps {
   onCloseSession: (sessionId: string) => void;
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
+  onInstallCli: (id: CliId) => void;
   onOpenProjectWindow: (projectId: string, projectName: string) => void;
 }
 
@@ -64,6 +65,7 @@ export function ProjectSidebar({
   onCloseSession,
   onOpenNewSession,
   onLaunchQuickChat,
+  onInstallCli,
   onOpenProjectWindow,
 }: ProjectSidebarProps) {
   const isKo = lang === "ko";
@@ -254,7 +256,7 @@ export function ProjectSidebar({
             >
               {t(lang, "quickChat")}
             </button>
-            {AGENT_CLIS.map(({ id, short: label, install }) => {
+            {AGENT_CLIS.map(({ id, short: label }) => {
               const cli = clis.find((c) => c.id === id);
               const installed = Boolean(cli?.installed);
               const hint = installed
@@ -262,17 +264,17 @@ export function ProjectSidebar({
                   ? `${label}에게 바로 질문`
                   : `Ask ${label}`
                 : isKo
-                  ? `${label} 미설치. 터미널에서 설치: ${install}`
-                  : `${label} is not installed. Install it with: ${install}`;
+                  ? `${label} 설치하기`
+                  : `Install ${label}`;
               return (
                 <button
                   key={id}
                   type="button"
-                  aria-disabled={!installed}
                   aria-label={hint}
                   title={hint}
                   onClick={() => {
                     if (installed && cli) onLaunchQuickChat(label, cli.command);
+                    else onInstallCli(id);
                   }}
                   className={`reynr-icon-btn ${installed ? "" : "opacity-40"}`}
                 >

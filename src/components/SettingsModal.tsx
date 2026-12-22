@@ -1,6 +1,6 @@
-import { AGENT_CLIS } from "../lib/clis";
+import type { CliId } from "../lib/clis";
 import { useEffect } from "react";
-import { LineIcon } from "./Icons";
+import { LineIcon, SessionKindIcon } from "./Icons";
 import {
   resolveTheme,
   TERMINAL_FONT_PRESETS,
@@ -9,7 +9,7 @@ import {
   type UiLanguage,
 } from "../lib/settings";
 import { PALETTE_IDS, paletteName, paletteSwatch } from "../lib/themes";
-import { openExternalUrl, type DetectedCli } from "../lib/tauri";
+import { type DetectedCli } from "../lib/tauri";
 import { CURRENT_VERSION } from "../lib/update";
 
 export interface SettingsModalProps {
@@ -19,11 +19,11 @@ export interface SettingsModalProps {
   daemonSessionCount: number;
   onChange: (next: AppSettings) => void;
   onRefreshClis: () => void;
+  onInstallCli: (id: CliId) => void;
   onShutdownDaemon: () => void;
   onClose: () => void;
 }
 
-const CLI_DOCS: Record<string, string> = Object.fromEntries(AGENT_CLIS.map((c) => [c.id, c.docs]));
 
 export function SettingsModal({
   open,
@@ -32,6 +32,7 @@ export function SettingsModal({
   daemonSessionCount,
   onChange,
   onRefreshClis,
+  onInstallCli,
   onShutdownDaemon,
   onClose,
 }: SettingsModalProps) {
@@ -53,28 +54,29 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="reynr-dialog w-full max-w-md rounded-2xl bg-zinc-900 border border-hairline text-zinc-100 shadow-2xl overflow-hidden"
+        className="reynr-dialog w-full max-w-md"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-hairline flex items-center justify-between">
+        <div className="px-5 pt-4 pb-2 flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-semibold">{isKo ? "설정" : "Settings"}</h2>
+            <h2>{isKo ? "설정" : "Settings"}</h2>
             <p className="text-xs text-zinc-400 font-mono">Reynr v{CURRENT_VERSION}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-xs text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded"
+            aria-label={isKo ? "닫기" : "Close"}
+            className="reynr-icon-btn"
           >
             <LineIcon name="close" />
           </button>
         </div>
 
-        <div className="p-4 space-y-4 text-xs max-h-[calc(100vh-6rem)] overflow-y-auto">
+        <div className="p-5 pt-2 space-y-5 text-[13px] max-h-[calc(100vh-9rem)] overflow-y-auto">
           {/* Colour theme */}
           <div>
             <div className="mb-2 font-medium text-zinc-200">{isKo ? "테마" : "Theme"}</div>
@@ -89,7 +91,7 @@ export function SettingsModal({
                     type="button"
                     aria-pressed={on}
                     onClick={() => onChange({ ...settings, palette: id })}
-                    className={`rounded-lg pt-1.5 pb-1 text-[11px] transition ${
+                    className={`rounded-lg pt-1.5 pb-1 text-xs transition ${
                       on ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-100"
                     }`}
                   >
@@ -111,31 +113,16 @@ export function SettingsModal({
             <div>
               <div className="font-medium text-zinc-200">{isKo ? "밝기" : "Brightness"}</div>
             </div>
-            <div className="flex rounded-md border border-zinc-700 overflow-hidden">
-              {(["dark", "light", "system"] as ThemeMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setTheme(mode)}
-                  className={`px-2.5 py-1 transition ${
-                    settings.theme === mode
-                      ? "bg-blue-600 text-white font-medium"
-                      : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
-                  }`}
-                >
-                  {mode === "dark"
-                    ? isKo
-                      ? "다크"
-                      : "Dark"
-                    : mode === "light"
-                      ? isKo
-                        ? "라이트"
-                        : "Light"
-                      : isKo
-                        ? "시스템"
-                        : "System"}
-                </button>
-              ))}
+            <div className="reynr-segment shrink-0" role="group">
+              <button type="button" aria-pressed={settings.theme === "dark"} onClick={() => setTheme("dark")}>
+                {isKo ? "다크" : "Dark"}
+              </button>
+              <button type="button" aria-pressed={settings.theme === "light"} onClick={() => setTheme("light")}>
+                {isKo ? "라이트" : "Light"}
+              </button>
+              <button type="button" aria-pressed={settings.theme === "system"} onClick={() => setTheme("system")}>
+                {isKo ? "시스템" : "System"}
+              </button>
             </div>
           </div>
 
@@ -145,33 +132,17 @@ export function SettingsModal({
               <div className="font-medium text-zinc-200">
                 {isKo ? "터미널 배경" : "Terminal background"}
               </div>
-              <div className="text-zinc-400">
+              <div className="mt-0.5 text-xs text-zinc-400">
                 {isKo
                   ? "다크 배경이 Claude 로고에 최적화됩니다"
                   : "Dark canvas matches Claude mascot best"}
               </div>
             </div>
-            <div className="flex rounded-md border border-zinc-700 overflow-hidden shrink-0">
-              <button
-                type="button"
-                onClick={() => onChange({ ...settings, terminalTheme: "dark" })}
-                className={`px-2.5 py-1 transition ${
-                  settings.terminalTheme === "dark"
-                    ? "bg-blue-600 text-white font-medium"
-                    : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
-                }`}
-              >
+            <div className="reynr-segment shrink-0" role="group">
+              <button type="button" aria-pressed={settings.terminalTheme === "dark"} onClick={() => onChange({ ...settings, terminalTheme: "dark" })}>
                 {isKo ? "항상 다크" : "Always dark"}
               </button>
-              <button
-                type="button"
-                onClick={() => onChange({ ...settings, terminalTheme: "match" })}
-                className={`px-2.5 py-1 transition ${
-                  settings.terminalTheme === "match"
-                    ? "bg-blue-600 text-white font-medium"
-                    : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
-                }`}
-              >
+              <button type="button" aria-pressed={settings.terminalTheme === "match"} onClick={() => onChange({ ...settings, terminalTheme: "match" })}>
                 {isKo ? "테마 따라가기" : "Match theme"}
               </button>
             </div>
@@ -181,29 +152,12 @@ export function SettingsModal({
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="font-medium text-zinc-200">{isKo ? "언어" : "Language"}</div>
-              <div className="text-zinc-400">{isKo ? "인터페이스 표시 언어" : "UI display language"}</div>
             </div>
-            <div className="flex rounded-md border border-zinc-700 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setLanguage("ko")}
-                className={`px-2.5 py-1 transition ${
-                  settings.language === "ko"
-                    ? "bg-blue-600 text-white font-medium"
-                    : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
-                }`}
-              >
+            <div className="reynr-segment shrink-0" role="group">
+              <button type="button" aria-pressed={settings.language === "ko"} onClick={() => setLanguage("ko")}>
                 한국어
               </button>
-              <button
-                type="button"
-                onClick={() => setLanguage("en")}
-                className={`px-2.5 py-1 transition ${
-                  settings.language === "en"
-                    ? "bg-blue-600 text-white font-medium"
-                    : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800"
-                }`}
-              >
+              <button type="button" aria-pressed={settings.language === "en"} onClick={() => setLanguage("en")}>
                 English
               </button>
             </div>
@@ -215,7 +169,7 @@ export function SettingsModal({
               <div className="font-medium text-zinc-200">
                 {isKo ? "터미널 글꼴" : "Terminal font"}
               </div>
-              <div className="text-zinc-400">
+              <div className="mt-0.5 text-xs text-zinc-400">
                 {isKo ? "시스템에 설치된 모노스페이스 글꼴" : "Installed monospace font"}
               </div>
             </div>
@@ -256,7 +210,7 @@ export function SettingsModal({
               <div className="font-medium text-zinc-200">
                 {isKo ? "터미널 글꼴 크기" : "Terminal font size"}
               </div>
-              <div className="text-zinc-400 font-mono">{settings.fontSize}px</div>
+              <div className="mt-0.5 text-xs text-zinc-400 font-mono">{settings.fontSize}px</div>
             </div>
             <div className="flex items-center gap-2">
               <input
@@ -272,13 +226,33 @@ export function SettingsModal({
             </div>
           </div>
 
+          {/* Activity line */}
+          <label className="flex items-center justify-between gap-3 cursor-pointer">
+            <div>
+              <div className="font-medium text-zinc-200">
+                {isKo ? "터미널 아래에 진행 상황 보기" : "Show progress under the terminal"}
+              </div>
+              <div className="mt-0.5 text-xs text-zinc-400">
+                {isKo
+                  ? "CLI가 이 컴퓨터에 남긴 대화 기록을 읽어 보여 줍니다."
+                  : "Read from the conversation the CLI saves on this computer."}
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.showActivity}
+              onChange={(e) => onChange({ ...settings, showActivity: e.target.checked })}
+              className="w-4 h-4 accent-blue-500"
+            />
+          </label>
+
           {/* Update check */}
           <label className="flex items-center justify-between gap-3 cursor-pointer">
             <div>
               <div className="font-medium text-zinc-200">
                 {isKo ? "시작 시 새 버전 확인" : "Check for updates on launch"}
               </div>
-              <div className="text-zinc-400">
+              <div className="mt-0.5 text-xs text-zinc-400">
                 {isKo
                   ? "GitHub Releases 최신 버전만 확인합니다."
                   : "Queries GitHub Releases only. No telemetry."}
@@ -306,32 +280,19 @@ export function SettingsModal({
                 {isKo ? "다시 확인" : "Re-check"}
               </button>
             </div>
-            <div className="space-y-1.5">
+            <div>
               {clis.map((cli) => (
-                <div
-                  key={cli.id}
-                  className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-950 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-medium text-zinc-100">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          cli.installed ? "bg-emerald-400" : "bg-zinc-500"
-                        }`}
-                      />
-                      <span>{cli.name}</span>
-                    </div>
-                    <div className="text-[11px] text-zinc-500 font-mono truncate mt-0.5">
-                      {cli.installed ? cli.path : isKo ? "설치되지 않음" : "Not installed"}
-                    </div>
+                <div key={cli.id} className="min-h-11 flex items-center gap-3">
+                  <SessionKindIcon command={cli.id} className="w-4 h-4" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-zinc-100">{cli.name}</div>
+                    {cli.installed && <div className="text-xs text-zinc-400 font-mono truncate">{cli.path}</div>}
                   </div>
-                  {!cli.installed && CLI_DOCS[cli.id] && (
-                    <button
-                      type="button"
-                      onClick={() => void openExternalUrl(CLI_DOCS[cli.id])}
-                      className="px-2 py-1 rounded border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 text-zinc-300 shrink-0"
-                    >
-                      {isKo ? "설치 안내" : "Install"}
+                  {cli.installed ? (
+                    <LineIcon name="check" className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <button type="button" onClick={() => onInstallCli(cli.id as CliId)} className="reynr-btn-soft">
+                      {isKo ? "설치" : "Install"}
                     </button>
                   )}
                 </div>
@@ -346,7 +307,7 @@ export function SettingsModal({
                 <div className="font-medium text-zinc-200">
                   {isKo ? "백그라운드 세션 데몬" : "Background session daemon"}
                 </div>
-                <div className="text-zinc-400">
+                <div className="mt-0.5 text-xs text-zinc-400">
                   {isKo
                     ? `창을 닫아도 실행 중인 ${daemonSessionCount}개 세션이 유지됩니다.`
                     : `${daemonSessionCount} active session(s) stay alive even if you close the window.`}
@@ -355,7 +316,7 @@ export function SettingsModal({
               <button
                 type="button"
                 onClick={onShutdownDaemon}
-                className="px-2.5 py-1.5 rounded-md border border-rose-500/50 bg-rose-950/30 text-rose-300 hover:bg-rose-900/50 transition shrink-0"
+                className="px-3 h-8 rounded-lg text-rose-300 hover:bg-rose-950 transition shrink-0"
               >
                 {isKo ? "모든 세션·데몬 종료" : "Stop all & daemon"}
               </button>

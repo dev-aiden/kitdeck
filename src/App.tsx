@@ -27,7 +27,10 @@ import {
   saveProjects,
   type Project,
 } from "./lib/projects";
-import { remoteCommand } from "./lib/clis";
+import { AGENT_CLIS, installCommand, remoteCommand, type CliId } from "./lib/clis";
+import { ActivityStrip } from "./components/Activity";
+import { InstallDialog } from "./components/InstallDialog";
+import { forgetConversation } from "./lib/useConversation";
 import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
 import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
@@ -116,6 +119,9 @@ function loadPanelWidth(key: string, fallback: number, min: number): number {
 
 export default function App() {
   const [clis, setClis] = useState<DetectedCli[]>([]);
+  const [installDialog, setInstallDialog] = useState<CliId | null>(null);
+  /** CLIs being installed, each with the terminal that does it. */
+  const [installing, setInstalling] = useState<{ cli: CliId; sessionId: string }[]>([]);
   const [projects, setProjects] = useState<Project[]>(() => loadSavedProjects());
   const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
     const saved = loadSavedProjects();
@@ -218,14 +224,23 @@ export default function App() {
 
   const refreshClis = useCallback(() => {
     void detectClis()
-      .then(setClis)
+      .then((next) => setClis((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next)))
       .catch(() => setClis([]));
   }, []);
 
-  // Detect installed CLIs once on startup
+  // Also look again when the user comes back, perhaps from installing one in another terminal.
   useEffect(() => {
     refreshClis();
+    window.addEventListener("focus", refreshClis);
+    return () => window.removeEventListener("focus", refreshClis);
   }, [refreshClis]);
+
+  const isInstalling = installing.length > 0;
+  useEffect(() => {
+    if (!isInstalling) return;
+    const timer = setInterval(refreshClis, 2000);
+    return () => clearInterval(timer);
+  }, [isInstalling, refreshClis]);
 
   // Refresh Git branch metadata for registered projects
   const refreshProjectGit = useCallback((projectId: string, dirPath: string) => {
@@ -571,6 +586,7 @@ export default function App() {
 
   const closeSession = useCallback((sessionId: string) => {
     void killSession(sessionId);
+    forgetConversation(sessionId);
     setSessions((prev) => {
       const target = prev.find((s) => s.id === sessionId);
       const remaining = prev.filter((s) => s.id !== sessionId);
@@ -717,7 +733,7 @@ export default function App() {
   }, []);
 
   const launchQuickChat = useCallback(
-    async (title: string, command?: string) => {
+    async (title: string, command?: string, initialInput?: string) => {
       const homeCwd = await getDefaultCwd().catch(() => ".");
       const id = `sess-qc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const next: TerminalSession = {
@@ -726,6 +742,7 @@ export default function App() {
         title,
         cwd: homeCwd,
         command,
+        initialInput,
         status: "idle",
         statusMessage: null,
       };
@@ -738,9 +755,26 @@ export default function App() {
       } else {
         setActiveSessionByProject((prev) => ({ ...prev, [QUICK_CHAT_PROJECT_ID]: id }));
       }
+      return id;
     },
     [splitOpen, activeSessionByProject, secondarySessionByProject]
   );
+
+  // Say so once a CLI is ready, and stop looking when its terminal is closed.
+  useEffect(() => {
+    if (installing.length === 0) return;
+    const ready = installing.filter((i) => clis.some((c) => c.id === i.cli && c.installed));
+    const waiting = installing.filter((i) => !ready.includes(i) && sessions.some((s) => s.id === i.sessionId));
+    if (waiting.length === installing.length) return;
+    setInstalling(waiting);
+    for (const { cli } of ready) {
+      const name = AGENT_CLIS.find((a) => a.id === cli)!.name;
+      showNotice(
+        tr(langRef.current, `${name}를 쓸 수 있습니다`, `${name} is ready`),
+        tr(langRef.current, "처음 시작하면 로그인을 안내합니다.", "It asks you to sign in when you first start it.")
+      );
+    }
+  }, [installing, clis, sessions]);
 
   const isQuickChat = activeProjectId === QUICK_CHAT_PROJECT_ID;
   const activeProject = isQuickChat
@@ -837,7 +871,8 @@ export default function App() {
     });
     if (!on) setFocusTick((n) => n + 1);
   }, []);
-  const dialogOpen = settingsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
+  const dialogOpen =
+    installDialog !== null || settingsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -1316,6 +1351,7 @@ export default function App() {
           newTaskShortcut={mac ? "⌘N" : "Ctrl+Shift+N"}
           notificationsEnabled={notificationsEnabled}
           onToggleNotifications={() => setNotificationsEnabled((v) => !v)}
+          onInstallCli={setInstallDialog}
           onOpenSettings={() => setSettingsOpen(true)}
           onAddProject={() => void handleAddProject()}
           onRemoveProject={handleRemoveProject}
@@ -1367,7 +1403,7 @@ export default function App() {
           )}
           <main className="flex-1 flex min-w-0 min-h-0 relative">
           {!activeWorkspaceId ? (
-            <div className="flex-1 flex items-center justify-center p-6 text-zinc-100">
+            <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-zinc-100">
               <div className="max-w-md w-full space-y-5">
                 <div className="text-center space-y-2">
                   <img src={logoUrl} alt="" className="w-24 h-24 mx-auto" />
@@ -1383,53 +1419,27 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* CLI Readiness Check */}
-                <div className="rounded-xl bg-zinc-950 border border-hairline p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-zinc-200">
-                      {settings.language === "ko" ? "1. AI 코딩 CLI 확인" : "1. Check installed CLIs"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={refreshClis}
-                      className="text-blue-400 hover:underline"
-                    >
-                      {settings.language === "ko" ? "다시 확인" : "Re-check"}
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {clis.map((cli) => (
-                      <div
-                        key={cli.id}
-                        className="p-2.5 rounded-lg bg-zinc-900 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              cli.installed ? "bg-emerald-400" : "bg-zinc-500"
-                            }`}
-                          />
-                          <span className="truncate font-medium">{cli.name}</span>
-                        </div>
-                        {!cli.installed && (
-                          <button
-                            type="button"
-                            onClick={() => setSettingsOpen(true)}
-                            className="text-[11px] text-blue-400 hover:underline shrink-0"
-                          >
-                            {settings.language === "ko" ? "설치" : "Install"}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <ul className="mx-auto max-w-72">
+                  {clis.map((cli) => (
+                    <li key={cli.id} className="h-10 flex items-center gap-3 text-[13px]">
+                      <SessionKindIcon command={cli.id} className="w-4 h-4" />
+                      <span className="flex-1 truncate text-zinc-200">{cli.name}</span>
+                      {cli.installed ? (
+                        <LineIcon name="check" className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <button type="button" onClick={() => setInstallDialog(cli.id as CliId)} className="reynr-btn-soft">
+                          {tr(settings.language, "설치", "Install")}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
 
                 <div className="flex items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleAddProject()}
-                    className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                    className="reynr-btn-primary"
                   >
                     {settings.language === "ko"
                       ? "+ 첫 프로젝트 폴더 선택"
@@ -1442,7 +1452,7 @@ export default function App() {
                         const firstCli = clis.find((c) => c.installed)!;
                         void launchQuickChat(firstCli.name, firstCli.command);
                       }}
-                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs text-zinc-200 transition"
+                      className="reynr-btn-soft"
                     >
                       {t(settings.language, "quickChat")}
                     </button>
@@ -1451,7 +1461,7 @@ export default function App() {
               </div>
             </div>
           ) : activeProjectSessions.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center p-6 text-center text-zinc-100">
+            <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-center text-zinc-100">
               <div className="max-w-sm space-y-3">
                 <h2 className="text-sm font-semibold text-zinc-100">
                   {isQuickChat ? t(settings.language, "quickChat") : activeProject?.name}
@@ -1473,7 +1483,7 @@ export default function App() {
                           key={cli.id}
                           type="button"
                           onClick={() => void launchQuickChat(cli.name, cli.command)}
-                          className="px-3.5 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                          className="reynr-btn-soft"
                         >
                           + {cli.name}
                         </button>
@@ -1481,7 +1491,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void launchQuickChat(t(settings.language, "plainShell"))}
-                      className="px-3.5 py-2 rounded-md border border-zinc-700 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs text-zinc-200 transition"
+                      className="reynr-btn-soft"
                     >
                       + {t(settings.language, "plainShell")}
                     </button>
@@ -1491,7 +1501,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setModalProjectId(activeProject.id)}
-                      className="px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
+                      className="reynr-btn-primary"
                     >
                       {t(settings.language, "startNewTask")}
                     </button>
@@ -1751,6 +1761,18 @@ export default function App() {
                   </Suspense>
                 )}
                 </div>
+                {cli && settings.showActivity && (
+                  <ActivityStrip
+                    lang={settings.language}
+                    sessionId={s.id}
+                    cli={cli}
+                    cwd={s.cwd}
+                    status={s.status}
+                    visible={isVisible}
+                    answers={answers}
+                    onDone={focusTerminal}
+                  />
+                )}
               </div>
             );
           })}
@@ -1768,7 +1790,7 @@ export default function App() {
                   {t(settings.language, "closeSplit")}
                 </button>
               </div>
-              <div className="flex-1 flex items-center justify-center p-6 text-center">
+              <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-center">
                 <div className="max-w-xs space-y-3">
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     {t(settings.language, "pickSecondaryHint")}
@@ -2096,6 +2118,10 @@ export default function App() {
         customPresets={
           modalProject ? customPresets.filter((cp) => cp.projectId === modalProject.id) : []
         }
+        onInstallCli={(id) => {
+          setModalProjectId(null);
+          setInstallDialog(id);
+        }}
         onClose={() => setModalProjectId(null)}
         onLaunch={(title, command, initialInput, options) => {
           if (modalProject) {
@@ -2140,6 +2166,25 @@ export default function App() {
         <RemoteDialog lang={settings.language} session={dialogSession} onClose={closeSessionDialog} />
       )}
 
+      {installDialog && (
+        <InstallDialog
+          lang={settings.language}
+          cli={installDialog}
+          command={installCommand(installDialog, navigator.userAgent.includes("Windows"))}
+          onInstall={(name, command) => {
+            const cli = installDialog;
+            setInstallDialog(null);
+            showTerminal();
+            void launchQuickChat(
+              tr(settings.language, `${name} 설치`, `Install ${name}`),
+              undefined,
+              `${command}\r`
+            ).then((sessionId) => setInstalling((prev) => [...prev.filter((i) => i.cli !== cli), { cli, sessionId }]));
+          }}
+          onClose={() => setInstallDialog(null)}
+        />
+      )}
+
       {/* Command Palette (⌘K / Ctrl+K) */}
       <CommandPalette
         open={paletteOpen}
@@ -2156,6 +2201,10 @@ export default function App() {
         daemonSessionCount={sessions.length}
         onChange={setSettings}
         onRefreshClis={refreshClis}
+        onInstallCli={(id) => {
+          setSettingsOpen(false);
+          setInstallDialog(id);
+        }}
         onShutdownDaemon={handleShutdownDaemon}
         onClose={() => setSettingsOpen(false)}
       />

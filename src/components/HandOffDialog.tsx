@@ -98,7 +98,7 @@ export function HandOffDialog({
       role="radio"
       aria-checked={target === id}
       onClick={() => setTarget(id)}
-      className={`w-full h-9 px-3 rounded-lg flex items-center gap-2 text-xs text-left transition ${
+      className={`w-full h-9 px-3 rounded-lg flex items-center gap-2 text-[13px] text-left transition ${
         target === id ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50"
       }`}
     >
@@ -110,7 +110,7 @@ export function HandOffDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
@@ -118,11 +118,11 @@ export function HandOffDialog({
         aria-modal="true"
         aria-label={isKo ? "다른 작업에 맡기기" : "Hand over to another task"}
         onClick={(e) => e.stopPropagation()}
-        className="reynr-dialog w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-hairline bg-zinc-900 text-zinc-100 shadow-2xl p-5 space-y-4"
+        className="reynr-dialog w-full max-w-md max-h-full overflow-y-auto p-5 space-y-4"
       >
         <div>
-          <h2 className="text-sm font-semibold">{isKo ? "다른 작업에 맡기기" : "Hand over to another task"}</h2>
-          <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
+          <h2>{isKo ? "다른 작업에 맡기기" : "Hand over to another task"}</h2>
+          <p className="mt-1.5 text-[13px] text-zinc-300 leading-relaxed">
             {isKo
               ? "받는 쪽이 쉬고 있을 때 전달하고, 끝나면 답변을 이 작업으로 가져옵니다."
               : "Delivered when the other agent is free. Its answer comes back to this task."}
@@ -143,7 +143,7 @@ export function HandOffDialog({
               `new:${c.id}`,
               <SessionKindIcon command={c.id} />,
               isKo ? `새 ${c.name}` : `New ${c.name}`,
-              <span className="text-[11px] text-zinc-500">{isKo ? "새로 시작" : "Start"}</span>
+              <span className="text-xs text-zinc-400">{isKo ? "새로 시작" : "Start"}</span>
             )
           )}
         </div>
@@ -160,7 +160,7 @@ export function HandOffDialog({
           className="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700 text-[13px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 resize-none focus:outline-none focus:border-blue-500"
         />
 
-        <label className="flex items-start gap-2 text-xs text-zinc-300">
+        <label className="flex items-start gap-2 text-[13px] text-zinc-200">
           <input
             type="checkbox"
             checked={attach && answer !== null}
@@ -171,7 +171,7 @@ export function HandOffDialog({
           <span>
             {isKo ? "이 작업의 마지막 답변도 함께 보내기" : "Include this task's last answer"}
             {answer === null && (
-              <span className="block text-[11px] text-zinc-500">
+              <span className="block text-xs text-zinc-400">
                 {isKo ? "아직 읽을 수 있는 답변이 없습니다." : "There is no readable answer yet."}
               </span>
             )}
@@ -179,7 +179,7 @@ export function HandOffDialog({
         </label>
 
         <div className="pt-3 border-t border-hairline space-y-2">
-          <label className="flex items-start gap-2 text-xs text-zinc-300">
+          <label className="flex items-start gap-2 text-[13px] text-zinc-200">
             <input
               type="checkbox"
               checked={collab}
@@ -188,7 +188,7 @@ export function HandOffDialog({
             />
             <span>
               {isKo ? "에이전트끼리도 서로 맡길 수 있게 하기" : "Let agents hand work to each other too"}
-              <span className="block text-[11px] text-zinc-500 leading-relaxed">
+              <span className="block text-xs text-zinc-400 leading-relaxed">
                 {isKo
                   ? "이 프로젝트에만 적용됩니다. 구독 사용량이 더 빨리 줄어들 수 있습니다."
                   : "Only for this project. It can use up your subscription faster."}
@@ -216,7 +216,7 @@ export function HandOffDialog({
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 rounded-md text-xs text-zinc-300 hover:bg-zinc-800 transition"
+            className="reynr-btn"
           >
             {isKo ? "취소" : "Cancel"}
           </button>
@@ -224,7 +224,7 @@ export function HandOffDialog({
             type="button"
             disabled={!text.trim() || busy || answer === undefined || target === "new:"}
             onClick={() => void send()}
-            className="px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-45 text-xs font-medium text-white transition"
+            className="reynr-btn-primary"
           >
             {isKo ? "맡기기" : "Hand over"}
           </button>

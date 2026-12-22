@@ -29,6 +29,12 @@ export const DEFAULT_QUICK_PROMPTS: QuickPrompt[] = [
     prompt: "현재 변경사항(git diff)을 바탕으로 깔끔한 한국어 커밋 메시지를 제안해줘.",
   },
   {
+    id: "qp-diagram",
+    label: "그림으로 설명",
+    prompt:
+      "방금 다룬 내용의 흐름과 구조를 Mermaid 다이어그램으로 그려서 설명해줘. 답변에 ```mermaid 코드 블록으로 넣고, 관련된 것끼리 subgraph로 묶어줘.",
+  },
+  {
     id: "qp-review",
     label: "버그·엣지케이스 점검",
     prompt: "현재 변경된 코드에서 잠재적인 버그나 놓친 엣지케이스가 있는지 점검해줘.",
@@ -41,7 +47,7 @@ export function loadQuickPrompts(): QuickPrompt[] {
     if (!raw) return DEFAULT_QUICK_PROMPTS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_QUICK_PROMPTS;
-    return parsed
+    const saved = parsed
       .filter(
         (item): item is QuickPrompt =>
           Boolean(item && typeof item.id === "string" && typeof item.label === "string" && typeof item.prompt === "string")
@@ -51,6 +57,9 @@ export function loadQuickPrompts(): QuickPrompt[] {
         const builtIn = item.custom ? undefined : DEFAULT_QUICK_PROMPTS.find((d) => d.id === item.id);
         return builtIn ? { ...item, label: builtIn.label } : item;
       });
+    // Built-in prompts can't be removed, so one that is missing is new in this version.
+    const added = DEFAULT_QUICK_PROMPTS.filter((d) => !saved.some((s) => s.id === d.id));
+    return [...saved.filter((s) => !s.custom), ...added, ...saved.filter((s) => s.custom)];
   } catch {
     return DEFAULT_QUICK_PROMPTS;
   }

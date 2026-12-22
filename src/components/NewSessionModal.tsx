@@ -1,5 +1,5 @@
 import { AGENT_CLIS, type CliId } from "../lib/clis";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import type { CustomPreset } from "../lib/presets";
 import type { Project } from "../lib/projects";
@@ -24,6 +24,7 @@ export interface NewSessionModalProps {
   clis: DetectedCli[];
   customPresets?: CustomPreset[];
   onClose: () => void;
+  onInstallCli: (id: CliId) => void;
   onLaunch: (
     title: string,
     command?: string,
@@ -42,6 +43,7 @@ export function NewSessionModal({
   clis,
   customPresets = [],
   onClose,
+  onInstallCli,
   onLaunch,
   onLaunchPreset,
   onAddCustomPreset,
@@ -99,52 +101,86 @@ export function NewSessionModal({
     finishClose();
   };
 
-  const selectedLabel =
-    AGENT_CLIS.find((a) => a.id === selectedSingle)?.name ??
-    (isKo ? "일반 터미널 (Shell)" : "Terminal (Shell)");
+  const row = (id: CliId | "shell", icon: ReactNode, name: string, desc: string, installed: boolean) => {
+    const selected = installed && selectedSingle === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        role="radio"
+        aria-checked={selected}
+        onClick={() => (installed ? setSelectedSingle(id) : onInstallCli(id as CliId))}
+        className={`w-full px-2.5 py-2 rounded-lg flex items-center gap-3 text-left transition ${
+          selected ? "bg-zinc-800" : "hover:bg-zinc-800/50"
+        }`}
+      >
+        <span className={installed ? undefined : "opacity-50"}>{icon}</span>
+        <span className="min-w-0 flex-1">
+          <span className={`block text-[13px] font-medium ${installed ? "text-zinc-100" : "text-zinc-400"}`}>{name}</span>
+          <span className="block text-xs text-zinc-400 truncate">{desc}</span>
+        </span>
+        {installed ? (
+          selected && <LineIcon name="check" className="w-3.5 h-3.5 text-blue-300" />
+        ) : (
+          <span className="shrink-0 text-xs text-zinc-200">{isKo ? "설치" : "Install"}</span>
+        )}
+      </button>
+    );
+  };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={finishClose}
     >
       <div
-        className="reynr-dialog w-full max-w-md rounded-2xl bg-zinc-900 border border-hairline text-zinc-100 shadow-2xl overflow-hidden"
+        className="reynr-dialog w-full max-w-md"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-hairline flex items-center justify-between">
+        <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-zinc-100">
-              {isKo ? `${project.name}에 새 작업` : `New task in ${project.name}`}
-            </h2>
-            <p className="text-xs text-zinc-400 font-mono truncate mt-0.5">{project.path}</p>
+            <h2>{isKo ? `${project.name}에 새 작업` : `New task in ${project.name}`}</h2>
+            <p className="mt-1 text-xs text-zinc-400 font-mono truncate">{project.path}</p>
           </div>
-          <button
-            type="button"
-            onClick={finishClose}
-            className="text-xs text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded"
-          >
+          <button type="button" onClick={finishClose} aria-label={isKo ? "닫기" : "Close"} className="reynr-icon-btn">
             <LineIcon name="close" />
           </button>
         </div>
 
-        <div className="p-4 space-y-4 max-h-[80vh] overflow-y-auto">
-          {/* Isolated Git Worktree Toggle */}
+        <div className="px-3 pb-4 space-y-4 max-h-[70vh] overflow-y-auto">
+          <div role="radiogroup" aria-label={isKo ? "도구" : "Tool"} className="space-y-0.5">
+            {AGENT_CLIS.map((agent) => {
+              const installed = clis.some((c) => c.id === agent.id && c.installed);
+              return row(
+                agent.id,
+                <SessionKindIcon command={agent.id} title={agent.name} className="w-4 h-4" />,
+                agent.name,
+                installed ? agent.desc[lang] : isKo ? "아직 설치되지 않았습니다" : "Not installed yet",
+                installed
+              );
+            })}
+            {row(
+              "shell",
+              <SessionKindIcon title="Shell" className="w-4 h-4" />,
+              isKo ? "일반 터미널 (Shell)" : "Terminal (Shell)",
+              isKo ? "서버 실행이나 직접 명령어 입력용" : "For servers and your own commands",
+              true
+            )}
+          </div>
+
           {project.isGitRepo && (
-            <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 space-y-2">
-              <label className="flex items-start justify-between gap-2 cursor-pointer">
-                <div>
-                  <div className="text-xs font-semibold text-zinc-100">
+            <div className="px-2.5 space-y-2.5">
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <span>
+                  <span className="block text-[13px] text-zinc-100">
+                    {isKo ? "독립 작업 공간에서 시작" : "Start in an isolated workspace"}
+                  </span>
+                  <span className="block mt-0.5 text-xs text-zinc-400">
                     {isKo
-                      ? "독립 작업 공간으로 시작 (Git Worktree)"
-                      : "Start in isolated workspace (Git Worktree)"}
-                  </div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {isKo
-                      ? "다른 에이전트와 파일이 충돌하지 않게 별도 브랜치에서 병렬 작업합니다."
-                      : "Work on a separate branch in parallel without file conflicts."}
-                  </div>
-                </div>
+                      ? "별도 브랜치에서 작업해 다른 에이전트와 파일이 겹치지 않습니다."
+                      : "Works on its own branch, so files never clash with other agents."}
+                  </span>
+                </span>
                 <input
                   type="checkbox"
                   checked={isolated}
@@ -153,7 +189,7 @@ export function NewSessionModal({
                 />
               </label>
               {isolated && (
-                <div className="space-y-2 pt-1">
+                <>
                   <input
                     type="text"
                     value={taskName}
@@ -163,7 +199,7 @@ export function NewSessionModal({
                         ? "작업 이름 (예: login-ui, 비워두면 자동 생성)"
                         : "Task name (e.g. login-ui, optional)"
                     }
-                    className="w-full px-2.5 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                    className="reynr-input w-full"
                   />
                   <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
                     <input
@@ -172,158 +208,50 @@ export function NewSessionModal({
                       onChange={(e) => setCopyEnv(e.target.checked)}
                       className="w-3.5 h-3.5 accent-blue-500 shrink-0"
                     />
-                    <span>
-                      {isKo
-                        ? "프로젝트 루트의 .env 파일 자동 복사 (Dev 서버 바로 실행용)"
-                        : "Auto-copy root .env files (ready for dev server)"}
-                    </span>
+                    {isKo ? ".env 파일도 복사하기" : "Copy .env files too"}
                   </label>
-                </div>
+                </>
               )}
             </div>
           )}
 
-          {/* Single session selector */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-                {isKo ? "단일 작업" : "Single Session"}
-              </div>
-              <span className="text-[11px] text-zinc-500">
-                {isKo ? "도구 선택 후 하단에서 시작" : "Select a tool, then click Start"}
+          <div className="px-2.5 pt-4 border-t border-hairline space-y-2">
+            <div className="text-xs text-zinc-400">{isKo ? "나란히 열기" : "Open side by side"}</div>
+            <div className="flex items-center gap-2">
+              <span className="shrink-0 text-[13px] text-zinc-200">
+                {claude?.installed ? "Claude Code" : isKo ? "셸" : "Shell"} +
               </span>
+              <input
+                type="text"
+                value={devCommand}
+                onChange={(e) => setDevCommand(e.target.value)}
+                aria-label={isKo ? "서버 명령" : "Server command"}
+                placeholder="npm run dev"
+                className="reynr-input flex-1 min-w-0 font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = devCommand.trim();
+                  onLaunchPreset({
+                    primary: claude?.installed
+                      ? { title: "Claude Code", command: claude.command }
+                      : { title: isKo ? "기본 셸" : "Shell" },
+                    secondary: {
+                      title: isKo ? "Dev 서버" : "Dev Server",
+                      initialInput: trimmed ? `${trimmed}\r` : undefined,
+                    },
+                  });
+                  finishClose();
+                }}
+                className="reynr-btn-soft"
+              >
+                {isKo ? "열기" : "Open"}
+              </button>
             </div>
-
-            {AGENT_CLIS.map((agent) => {
-              const installed = clis.some((c) => c.id === agent.id && c.installed);
-              const selected = selectedSingle === agent.id;
-              return (
-                <button
-                  key={agent.id}
-                  type="button"
-                  disabled={!installed}
-                  aria-pressed={selected}
-                  onClick={() => setSelectedSingle(agent.id)}
-                  className={`w-full text-left p-3 rounded-lg border disabled:cursor-not-allowed transition flex items-center justify-between gap-2 ${
-                    selected
-                      ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/60"
-                      : "border-zinc-800 bg-zinc-950/70 enabled:hover:border-zinc-600"
-                  }`}
-                >
-                  <div className={`flex items-start gap-2.5 min-w-0 ${installed ? "" : "opacity-60"}`}>
-                    <div className="mt-0.5">
-                      <SessionKindIcon command={agent.id} title={agent.name} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-zinc-100">{agent.name}</div>
-                      <div className="text-xs text-zinc-400 mt-0.5 select-text">
-                        {installed ? agent.desc[lang] : <code>{agent.install}</code>}
-                      </div>
-                    </div>
-                  </div>
-                  {!installed ? (
-                    <span className="text-xs text-zinc-500 shrink-0">{isKo ? "미설치" : "Not installed"}</span>
-                  ) : selected ? (
-                    <span className="text-xs px-2 py-0.5 rounded bg-blue-600 text-white font-medium shrink-0">
-                      {isKo ? "선택됨" : "Selected"}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={() => setSelectedSingle("shell")}
-              className={`w-full text-left p-3 rounded-lg border transition flex items-center justify-between gap-2 ${
-                selectedSingle === "shell"
-                  ? "border-blue-500 bg-blue-950/35 ring-1 ring-blue-500/60"
-                  : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-600"
-              }`}
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <div className="mt-0.5">
-                  <SessionKindIcon title="Shell" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-zinc-100">
-                    {isKo ? "일반 터미널 (Shell)" : "Terminal (Shell)"}
-                  </div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {isKo ? "Dev 서버 실행이나 직접 명령어 입력용" : "Run dev servers or custom shell commands"}
-                  </div>
-                </div>
-              </div>
-              {selectedSingle === "shell" && (
-                <span className="text-xs px-2 py-0.5 rounded bg-blue-600 text-white font-medium shrink-0">
-                  {isKo ? "선택됨" : "Selected"}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {/* One-click 2-pane split presets */}
-          <div className="pt-3 border-t border-hairline space-y-2.5">
-            <div className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-              {isKo ? "원클릭 2분할 프리셋" : "One-Click Split Presets"}
-            </div>
-
-            <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold text-zinc-100">
-                    {isKo ? "웹 개발 프리셋 (2분할)" : "Web Dev Preset (2-Pane)"}
-                  </div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {isKo
-                      ? `왼쪽 ${claude?.installed ? "Claude Code" : "기본 셸"} + 오른쪽 Dev 서버 동시 실행`
-                      : `Left ${claude?.installed ? "Claude Code" : "Shell"} + Right Dev Server`}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const trimmed = devCommand.trim();
-                    onLaunchPreset({
-                      primary: claude?.installed
-                        ? { title: "Claude Code", command: claude.command }
-                        : { title: isKo ? "기본 셸" : "Shell" },
-                      secondary: {
-                        title: isKo ? "Dev 서버" : "Dev Server",
-                        initialInput: trimmed ? `${trimmed}\r` : undefined,
-                      },
-                    });
-                    finishClose();
-                  }}
-                  className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0 transition"
-                >
-                  {isKo ? "실행" : "Launch"}
-                </button>
-              </div>
-              <label className="flex items-center gap-2 text-xs text-zinc-400">
-                <span className="shrink-0">{isKo ? "서버 명령" : "Dev cmd"}</span>
-                <input
-                  type="text"
-                  value={devCommand}
-                  onChange={(e) => setDevCommand(e.target.value)}
-                  placeholder={isKo ? "예: npm run dev (비워두면 셸만 열기)" : "e.g. npm run dev (optional)"}
-                  className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 font-mono text-xs focus:outline-none focus:border-blue-500"
-                />
-              </label>
-            </div>
-
             {claude?.installed && codex?.installed && (
-              <div className="w-full p-3 rounded-lg border border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-semibold text-zinc-100">
-                    {isKo ? "병렬 에이전트 프리셋 (2분할)" : "Dual Agents Preset (2-Pane)"}
-                  </div>
-                  <div className="text-xs text-zinc-400 mt-0.5">
-                    {isKo
-                      ? "Claude Code와 Codex CLI를 좌우로 나란히 실행"
-                      : "Run Claude Code and Codex CLI side by side"}
-                  </div>
-                </div>
+              <div className="flex items-center gap-2">
+                <span className="flex-1 text-[13px] text-zinc-200">Claude Code + Codex CLI</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -333,32 +261,29 @@ export function NewSessionModal({
                     });
                     finishClose();
                   }}
-                  className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shrink-0 transition"
+                  className="reynr-btn-soft"
                 >
-                  {isKo ? "실행" : "Launch"}
+                  {isKo ? "열기" : "Open"}
                 </button>
               </div>
             )}
 
-            {/* Per-Project Custom Presets */}
-            <div className="pt-2.5 border-t border-zinc-800/80 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">
-                  {isKo ? "내 프로젝트 프리셋" : "My Project Presets"}
-                </span>
+            {/* Combinations saved for this project */}
+            <div className="space-y-2">
+              <div className="flex items-center">
                 {onAddCustomPreset && (
                   <button
                     type="button"
                     onClick={() => setAddingPreset((v) => !v)}
-                    className="text-xs text-blue-400 hover:underline"
+                    className="text-xs text-zinc-400 hover:text-zinc-100 transition"
                   >
                     {addingPreset
                       ? isKo
                         ? "취소"
                         : "Cancel"
                       : isKo
-                        ? "+ 프리셋 저장"
-                        : "+ Save Preset"}
+                        ? "+ 내 조합 저장"
+                        : "+ Save your own"}
                   </button>
                 )}
               </div>
@@ -385,14 +310,14 @@ export function NewSessionModal({
                     setPresetName("");
                     setAddingPreset(false);
                   }}
-                  className="rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 space-y-2 text-xs"
+                  className="space-y-2 text-xs"
                 >
                   <input
                     type="text"
                     value={presetName}
                     onChange={(e) => setPresetName(e.target.value)}
                     placeholder={isKo ? "프리셋 이름 (예: 백엔드 + 프론트)" : "Preset name (e.g. API + Web)"}
-                    className="w-full px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                    className="reynr-input w-full"
                   />
                   <div className="flex items-center gap-2">
                     <span className="text-zinc-400 shrink-0">{isKo ? "왼쪽 도구" : "Left"}</span>
@@ -401,7 +326,7 @@ export function NewSessionModal({
                       onChange={(e) =>
                         setPresetPrimaryTool(e.target.value as CliId | "shell")
                       }
-                      className="flex-1 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 focus:outline-none focus:border-blue-500"
+                      className="reynr-input flex-1"
                     >
                       {AGENT_CLIS.map((a) => (
                         <option key={a.id} value={a.id}>
@@ -420,15 +345,15 @@ export function NewSessionModal({
                       placeholder={
                         isKo ? "예: npm run dev (비우면 단일 실행)" : "e.g. npm run dev (empty = single)"
                       }
-                      className="flex-1 min-w-0 px-2 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 font-mono placeholder:text-zinc-500 focus:outline-none focus:border-blue-500"
+                      className="reynr-input flex-1 min-w-0 font-mono"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={!presetName.trim()}
-                    className="w-full py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium"
+                    className="reynr-btn-soft w-full"
                   >
-                    {isKo ? "이 프로젝트에 프리셋 저장" : "Save Preset for Project"}
+                    {isKo ? "이 프로젝트에 저장" : "Save for this project"}
                   </button>
                 </form>
               )}
@@ -438,11 +363,11 @@ export function NewSessionModal({
                   {customPresets.map((cp) => (
                     <div
                       key={cp.id}
-                      className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                      className="flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="font-semibold text-zinc-100 truncate">{cp.name}</div>
-                        <div className="text-[11px] text-zinc-400 truncate">
+                        <div className="text-[13px] text-zinc-200 truncate">{cp.name}</div>
+                        <div className="text-xs text-zinc-400 truncate">
                           {cp.primary.title}
                           {cp.secondary
                             ? ` + ${cp.secondary.initialInput?.trim() || cp.secondary.title}`
@@ -460,9 +385,9 @@ export function NewSessionModal({
                             }
                             finishClose();
                           }}
-                          className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium transition"
+                          className="reynr-btn-soft"
                         >
-                          {isKo ? "실행" : "Run"}
+                          {isKo ? "열기" : "Open"}
                         </button>
                         {onRemoveCustomPreset && (
                           <button
@@ -483,36 +408,13 @@ export function NewSessionModal({
           </div>
         </div>
 
-        {/* Sticky Footer: Confirm & Launch selected single session */}
-        <div className="px-4 py-3 border-t border-hairline bg-zinc-950/80 flex items-center justify-between gap-3">
-          <div className="min-w-0 flex items-center gap-1.5 text-xs text-zinc-300 truncate">
-            <SessionKindIcon
-              command={selectedSingle === "shell" ? undefined : selectedSingle}
-              title={selectedLabel}
-            />
-            <span className="font-medium truncate">{selectedLabel}</span>
-            {isolated && project.isGitRepo && (
-              <span className="text-[11px] px-1.5 py-0.5 rounded bg-violet-950/60 border border-violet-500/40 text-violet-300 shrink-0">
-                {isKo ? "독립 공간" : "Worktree"}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={finishClose}
-              className="px-3 py-1.5 rounded-md border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800 transition"
-            >
-              {isKo ? "취소" : "Cancel"}
-            </button>
-            <button
-              type="button"
-              onClick={handleLaunchSelectedSingle}
-              className="px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white transition"
-            >
-              {isKo ? "작업 시작" : "Start Task"}
-            </button>
-          </div>
+        <div className="px-5 py-3.5 border-t border-hairline flex items-center justify-end gap-2">
+          <button type="button" onClick={finishClose} className="reynr-btn">
+            {isKo ? "취소" : "Cancel"}
+          </button>
+          <button type="button" onClick={handleLaunchSelectedSingle} className="reynr-btn-primary">
+            {isKo ? "작업 시작" : "Start Task"}
+          </button>
         </div>
       </div>
     </div>

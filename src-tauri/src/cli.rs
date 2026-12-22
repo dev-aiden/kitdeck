@@ -175,6 +175,17 @@ pub async fn detect_clis() -> Vec<DetectedCli> {
     .unwrap_or_default()
 }
 
+/// Whether the install commands shown for the CLIs can run at all.
+#[tauri::command]
+pub async fn npm_available() -> bool {
+    tauri::async_runtime::spawn_blocking(|| {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        which::which_in("npm", Some(resolved_path()), &cwd).is_ok()
+    })
+    .await
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

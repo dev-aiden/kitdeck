@@ -382,7 +382,6 @@ export function TerminalPane({
             if (attached.data) {
               term.write(attached.data);
             }
-            term.writeln(`\r\n\x1b[90m[${tr(langRef.current, "백그라운드 세션에 다시 연결되었습니다", "Reconnected to background session")}]\x1b[0m`);
             void resizeSession(sessionId, term.cols || 80, term.rows || 24);
           }
         } else {
@@ -572,7 +571,7 @@ export function TerminalPane({
 
       {/* Keep padding on outer wrapper so FitAddon measures containerRef's exact inner height without clipping the bottom row */}
       <div
-        className="flex-1 min-h-0 min-w-0 pl-4 pr-2 pt-3 pb-2 flex flex-col"
+        className="flex-1 min-h-0 min-w-0 pl-5 pr-3 pt-4 pb-2 flex flex-col"
         onClick={() => termRef.current?.focus()}
       >
         <div ref={containerRef} className="flex-1 min-h-0 min-w-0 overflow-hidden" />

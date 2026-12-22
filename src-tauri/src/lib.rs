@@ -194,6 +194,7 @@ pub fn run() {
             open_project_window,
             probe_local_port,
             cli::detect_clis,
+            cli::npm_available,
             git::git_status,
             git::git_file_base,
             git::git_revert_file,

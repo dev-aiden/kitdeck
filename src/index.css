@@ -183,15 +183,110 @@ button:disabled {
   color: var(--color-blue-300);
 }
 
-.reynr-dialog {
-  animation: reynr-rise 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+/*
+ * Popups. No blur behind and no transform: macOS then draws the text at a lower resolution,
+ * which leaves it smeared.
+ */
+.reynr-overlay {
+  background: rgb(0 0 0 / 0.6);
+  animation: reynr-fade 0.14s ease-out;
 }
 
-@keyframes reynr-rise {
+.reynr-dialog,
+.reynr-popover {
+  border: 1px solid var(--color-zinc-700);
+  background: var(--color-zinc-900);
+  color: var(--color-zinc-100);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.reynr-dialog {
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.45);
+}
+
+.reynr-popover {
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.35);
+  animation: reynr-fade 0.12s ease-out;
+}
+
+.reynr-dialog h2 {
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+@keyframes reynr-fade {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
   }
+}
+
+:is(.reynr-btn, .reynr-btn-soft, .reynr-btn-primary) {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--color-zinc-200);
+  transition: background-color 0.15s;
+}
+
+:is(.reynr-btn, .reynr-btn-soft):hover {
+  background: var(--color-zinc-700);
+}
+
+.reynr-btn-soft {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
+  background: var(--color-zinc-800);
+}
+
+.reynr-btn-primary {
+  font-weight: 550;
+  background: var(--color-blue-600);
+  color: white;
+}
+
+.reynr-btn-primary:hover {
+  background: var(--color-blue-500);
+}
+
+:is(.reynr-btn, .reynr-btn-soft, .reynr-btn-primary):disabled {
+  opacity: 0.45;
+}
+
+.reynr-input {
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--color-zinc-700);
+  border-radius: 8px;
+  background: var(--color-zinc-950);
+  font-size: 13px;
+  color: var(--color-zinc-100);
+}
+
+.reynr-input::placeholder {
+  color: var(--color-zinc-500);
+}
+
+.reynr-input:focus {
+  outline: none;
+  border-color: var(--color-blue-500);
+}
+
+/* An empty page has a little of the accent behind it. */
+.reynr-glow {
+  background: radial-gradient(
+    ellipse 60% 50% at 50% 42%,
+    color-mix(in srgb, var(--color-blue-500) 11%, transparent),
+    transparent
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -516,4 +611,57 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
 
 .reynr-code .tok-comment {
   color: var(--color-zinc-500);
+}
+
+/* A Mermaid diagram inside an answer (Diagram.tsx). */
+.reynr-diagram {
+  position: relative;
+  border: 1px solid var(--color-hairline);
+  border-radius: 11px;
+  background: var(--color-zinc-950);
+  overflow: hidden;
+}
+
+.reynr-diagram figcaption {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 6px 0;
+}
+
+.reynr-diagram pre {
+  padding: 6px 15px 14px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.reynr-diagram > .reynr-diagram-art {
+  padding: 6px 18px 20px;
+  overflow-x: auto;
+}
+
+.reynr-diagram-art svg {
+  display: block;
+  margin: 0 auto;
+  min-width: var(--least);
+  height: auto;
+}
+
+.reynr-diagram-art .node rect {
+  rx: 7px;
+}
+
+.reynr-diagram-art .cluster rect {
+  rx: 10px;
+}
+
+/* Enlarged, the picture fills the width it is given instead of its own. */
+.reynr-dialog .reynr-diagram-art svg {
+  width: 100%;
+  max-width: none !important;
+}
+
+.reynr-diagram-art a {
+  cursor: default;
 }
