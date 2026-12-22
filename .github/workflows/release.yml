@@ -89,7 +89,7 @@ jobs:
           tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: "Reynr ${{ inputs.tag || github.ref_name }}"
           releaseBody: |
-            See [README.md](https://github.com/dev-aiden/reynr#install) for installation notes.
+            See [README.md](https://github.com/reynrhq/reynr#install) for installation notes.
 
             > Note: Beta builds are not code-signed yet. On macOS, run `xattr -cr /Applications/Reynr.app` once after installing (via Homebrew or `.dmg`); on Windows choose **More info → Run anyway**.
           releaseDraft: true

@@ -40,6 +40,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
   - `collab.rs`: 작업끼리 맡기기와 `reynr task` 명령(아래)
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
+- **저장소**: `reynrhq/reynr`(2026-12에 `dev-aiden`에서 옮김). `dev-aiden/reynr`를 다시 만들면 예전 버전의 새 버전 확인과 Homebrew 연결이 끊기므로 만들지 않는다. 앱 식별자 `dev.aiden.reynr`는 저장된 데이터 위치라 바꾸지 않는다
 - **CI (`.github/workflows/desktop.yml`)**: macOS + Windows 동시 타입체크·Rust 테스트·빌드 검증
 
 ## Kitdeck 시절 데이터 (지우지 말 것)
