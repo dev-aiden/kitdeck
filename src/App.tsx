@@ -37,7 +37,9 @@ import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
 import {
+  loadQuickFolder,
   QUICK_CHAT_PROJECT_ID,
+  saveQuickFolder,
   sessionsFromMetas,
   STATUS_BADGE,
   withResumeArgs,
@@ -55,6 +57,8 @@ import {
   createGitWorktree,
   detectClis,
   getDefaultCwd,
+  isDirectory,
+  pickQuickDirectory,
   getGitStatus,
   isMacOS,
   killSession,
@@ -799,15 +803,30 @@ export default function App() {
     });
   }, []);
 
+  const [quickFolder, setQuickFolder] = useState<string | null>(loadQuickFolder);
+  useEffect(() => saveQuickFolder(quickFolder), [quickFolder]);
+  const chooseQuickFolder = useCallback(async () => {
+    const picked = await pickQuickDirectory(langRef.current);
+    if (picked) setQuickFolder(picked);
+  }, []);
+
+  /** `folder` is null for the home folder. */
   const launchQuickChat = useCallback(
-    async (title: string, command?: string, initialInput?: string) => {
-      const homeCwd = await getDefaultCwd().catch(() => ".");
+    async (title: string, command?: string, initialInput?: string, folder: string | null = quickFolder) => {
+      if (folder && !(await isDirectory(folder))) {
+        showNotice(
+          tr(langRef.current, "빠른 질문 폴더를 찾을 수 없습니다", "The Quick Chat folder is missing"),
+          tr(langRef.current, "옮겼거나 지운 폴더입니다. 왼쪽에서 다시 골라 주세요.", "It was moved or deleted. Choose it again on the left.")
+        );
+        return null;
+      }
+      const cwd = folder ?? (await getDefaultCwd().catch(() => "."));
       const id = `sess-qc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const next: TerminalSession = {
         id,
         projectId: QUICK_CHAT_PROJECT_ID,
         title,
-        cwd: homeCwd,
+        cwd,
         command,
         initialInput,
         status: "idle",
@@ -824,7 +843,7 @@ export default function App() {
       }
       return id;
     },
-    [splitOpen, activeSessionByProject, secondarySessionByProject]
+    [splitOpen, activeSessionByProject, secondarySessionByProject, quickFolder]
   );
 
   // Say so once a CLI is ready, and stop looking when its terminal is closed.
@@ -1534,6 +1553,9 @@ export default function App() {
           onCloseSession={closeSession}
           onOpenNewSession={(projectId) => setModalProjectId(projectId)}
           onLaunchQuickChat={(title, command) => void launchQuickChat(title, command)}
+          quickFolder={quickFolder}
+          onChooseQuickFolder={() => void chooseQuickFolder()}
+          onResetQuickFolder={() => setQuickFolder(null)}
           onOpenProjectWindow={(projectId, projectName) => {
             void openProjectWindow(projectId, projectName);
           }}
@@ -1636,8 +1658,8 @@ export default function App() {
                 <h2 className="text-sm font-semibold text-zinc-100">
                   {isQuickChat ? t(settings.language, "quickChat") : activeProject?.name}
                 </h2>
-                {activeProject && (
-                  <p className="text-xs text-zinc-400 font-mono truncate">{activeProject.path}</p>
+                {(activeProject || quickFolder) && (
+                  <p className="text-xs text-zinc-400 font-mono truncate">{activeProject?.path ?? quickFolder}</p>
                 )}
                 <p className="text-xs text-zinc-400">
                   {isQuickChat
@@ -2420,8 +2442,9 @@ export default function App() {
             void launchQuickChat(
               tr(settings.language, `${name} 설치`, `Install ${name}`),
               undefined,
-              `${command}\r`
-            ).then((sessionId) => setInstalling((prev) => [...prev.filter((i) => i.cli !== cli), { cli, sessionId }]));
+              `${command}\r`,
+              null
+            ).then((sessionId) => sessionId && setInstalling((prev) => [...prev.filter((i) => i.cli !== cli), { cli, sessionId }]));
           }}
           onClose={() => setInstallDialog(null)}
         />

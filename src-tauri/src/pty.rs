@@ -62,6 +62,11 @@ pub fn drain_valid_utf8(pending: &mut Vec<u8>) -> String {
 }
 
 #[tauri::command]
+pub fn is_directory(path: String) -> bool {
+    std::path::Path::new(&path).is_dir()
+}
+
+#[tauri::command]
 pub fn get_default_cwd() -> String {
     #[cfg(target_os = "windows")]
     let home = std::env::var("USERPROFILE").ok();

@@ -243,6 +243,7 @@ pub fn run() {
             git::git_image_base,
             replies::read_replies,
             pty::get_default_cwd,
+            pty::is_directory,
             daemon_client::list_sessions,
             daemon_client::list_interrupted_sessions,
             daemon_client::take_interrupted_sessions,

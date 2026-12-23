@@ -42,6 +42,10 @@ export interface ProjectSidebarProps {
   onCloseSession: (sessionId: string) => void;
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
+  /** Where Quick Chat starts; null is the home folder. */
+  quickFolder: string | null;
+  onChooseQuickFolder: () => void;
+  onResetQuickFolder: () => void;
   onInstallCli: (id: CliId) => void;
   onOpenProjectWindow: (projectId: string, projectName: string) => void;
 }
@@ -74,6 +78,9 @@ export function ProjectSidebar({
   onCloseSession,
   onOpenNewSession,
   onLaunchQuickChat,
+  quickFolder,
+  onChooseQuickFolder,
+  onResetQuickFolder,
   onInstallCli,
   onOpenProjectWindow,
 }: ProjectSidebarProps) {
@@ -136,7 +143,9 @@ export function ProjectSidebar({
           type="button"
           onClick={() => onSelectSession(projectId, s.id)}
           aria-current={s.id === activeSessionId || undefined}
-          title={s.worktreeBranch ? `${name} (${s.worktreeBranch})` : name}
+          title={
+            projectId === QUICK_CHAT_PROJECT_ID ? `${name}\n${s.cwd}` : s.worktreeBranch ? `${name} (${s.worktreeBranch})` : name
+          }
           className="w-full px-2.5 py-1.5 text-left"
         >
           <span className="flex items-center gap-2 min-w-0">
@@ -263,7 +272,7 @@ export function ProjectSidebar({
 
         {/* Quick questions without a project. A CLI that is not installed says how to install it. */}
         <section>
-          <div className="flex items-center gap-0.5 mb-1">
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => onSelectProject(QUICK_CHAT_PROJECT_ID)}
@@ -309,6 +318,34 @@ export function ProjectSidebar({
             >
               <SessionKindIcon />
             </button>
+          </div>
+          <div className="flex items-center mb-1">
+            <button
+              type="button"
+              onClick={onChooseQuickFolder}
+              title={
+                quickFolder ??
+                (isKo ? "빠른 질문과 터미널을 시작할 폴더를 고릅니다" : "Choose the folder Quick Chat and its terminals start in")
+              }
+              aria-label={isKo ? "빠른 질문을 시작할 폴더 바꾸기" : "Change the Quick Chat folder"}
+              className="min-w-0 h-6 px-2.5 rounded-md flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 transition"
+            >
+              <LineIcon name="folder" className="w-3 h-3 shrink-0" />
+              <span className="truncate">
+                {quickFolder ? folderNameFromPath(quickFolder) : isKo ? "홈 폴더" : "Home folder"}
+              </span>
+            </button>
+            {quickFolder && (
+              <button
+                type="button"
+                onClick={onResetQuickFolder}
+                className="reynr-icon-btn shrink-0"
+                aria-label={isKo ? "홈 폴더로 되돌리기" : "Back to the home folder"}
+                title={isKo ? "홈 폴더로 되돌리기" : "Back to the home folder"}
+              >
+                <LineIcon name="close" />
+              </button>
+            )}
           </div>
           <div className="space-y-0.5">
             {quickChatSessions.map((s) => renderSessionCard(s, QUICK_CHAT_PROJECT_ID))}

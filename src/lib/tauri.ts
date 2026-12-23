@@ -116,10 +116,24 @@ export async function getDefaultCwd(): Promise<string> {
   return invoke<string>("get_default_cwd");
 }
 
-export async function pickProjectDirectory(lang: UiLanguage): Promise<string | null> {
+/** Whether a saved folder is still there. */
+export async function isDirectory(path: string): Promise<boolean> {
+  return isTauriRuntime() ? invoke<boolean>("is_directory", { path }) : true;
+}
+
+/** The folder Quick Chat starts in. */
+export function pickQuickDirectory(lang: UiLanguage): Promise<string | null> {
+  return pickDirectory(tr(lang, "빠른 질문을 시작할 폴더 선택", "Choose the folder Quick Chat starts in"));
+}
+
+export function pickProjectDirectory(lang: UiLanguage): Promise<string | null> {
+  return pickDirectory(tr(lang, "프로젝트 폴더 선택", "Choose a project folder"));
+}
+
+async function pickDirectory(title: string): Promise<string | null> {
   if (!isTauriRuntime()) {
     const entered = window.prompt(
-      tr(lang, "추가할 프로젝트 폴더 경로를 입력하세요 (브라우저 미리보기):", "Path of the project folder to add (browser preview):"),
+      title,
       "/Users/me/projects/my-app"
     );
     return entered ? entered.trim() : null;
@@ -127,7 +141,7 @@ export async function pickProjectDirectory(lang: UiLanguage): Promise<string | n
   const selected = await open({
     directory: true,
     multiple: false,
-    title: tr(lang, "프로젝트 폴더 선택", "Choose a project folder"),
+    title,
   });
   return typeof selected === "string" ? selected : null;
 }
