@@ -256,6 +256,7 @@ const seed = () =>
     localStorage.setItem("reynr.settings.v1", JSON.stringify({ theme: "dark", language: "ko", palette: "mint" }));
     localStorage.setItem("reynr.projects.v1", JSON.stringify([{ id: "p1", name: "데모 앱", path }]));
     localStorage.setItem("reynr.activeProject.v1", "p1");
+    localStorage.setItem("reynr.firstRun.v1", JSON.stringify({ startedAt: 0, ended: true }));
   }, PROJECT);
 
 const ids = {};
@@ -304,6 +305,7 @@ async function main() {
       const now = JSON.parse(readFileSync(join(HOME, ".reynr", "daemon.json"), "utf8"));
       console.log("daemon before", before.version, before.pid, "after", now.version, now.pid);
       ok("projects are kept", await side().getByText("데모 앱").first().isVisible());
+      ok("no first run guide after an update", (await page.locator("[data-first-run]").count()) === 0);
       const live = await sessions().catch((e) => e.message);
       console.log("sessions after the update", JSON.stringify(live).slice(0, 400));
       await picture("after the update");
@@ -340,6 +342,7 @@ async function main() {
     install(installer);
     await open();
     ok("starts", await side().isVisible());
+    ok("a new computer gets the guide", await page.locator("[data-first-run]").isVisible());
     await seed();
     await page.reload();
     await sleep(3000);
