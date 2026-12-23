@@ -50,6 +50,7 @@ async function picture(name) {
   }
 }
 async function step(name, run, show = false) {
+  if (!page && failed.length) return;
   console.log(`--- ${name}`);
   const before = failed.length;
   try {
@@ -103,6 +104,12 @@ function install(file) {
   const r = spawnSync(file, ["/S"], { timeout: 180000 });
   if (r.status !== 0) throw new Error(`installer ended with ${r.status} ${r.error ?? ""}`);
 }
+/** The runner is an administrator, for whom WebView2 only listens to the policy, not to the variable. */
+function allowDriving() {
+  const args = "--remote-debugging-port=9222";
+  for (const hive of ["HKLM", "HKCU"])
+    execFileSync("reg", ["add", `${hive}\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`, "/v", "reynr.exe", "/d", args, "/f"]);
+}
 let app;
 async function open() {
   app = spawn(exe(), [], {
@@ -112,7 +119,10 @@ async function open() {
   });
   app.unref();
   const up = await until(async () => (await fetch("http://127.0.0.1:9222/json/version")).ok, 40);
-  if (!up) throw new Error("the window did not open");
+  if (!up) {
+    const running = ps("(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' or Name='reynr.exe'\").CommandLine");
+    throw new Error("the window cannot be driven: " + running.slice(0, 800));
+  }
   const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
   page = await until(() => browser.contexts()[0].pages()[0], 10);
   page.setDefaultTimeout(8000);
@@ -262,6 +272,7 @@ async function startAgents() {
 
 async function main() {
   prepare();
+  allowDriving();
   const server = await startFakeModels(MODELS, LOG);
   const web = http
     .createServer((_, res) => res.writeHead(200, { "content-type": "text/html" }).end("<h1>미리보기 화면</h1>"))
