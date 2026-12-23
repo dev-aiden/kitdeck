@@ -3,6 +3,7 @@ import { AGENT_CLIS, type CliId } from "../lib/clis";
 import { isStatusUnknown } from "../lib/customClis";
 import { useEffect, useState } from "react";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./Icons";
+import { QuickFolderPicker } from "./QuickFolderPicker";
 import { displaySessionTitle, t } from "../lib/i18n";
 import { folderNameFromPath, type Project } from "../lib/projects";
 import {
@@ -273,41 +274,16 @@ export function ProjectSidebar({
         {/* Quick questions without a project. A CLI that is not installed says how to install it. */}
         <section>
           <div className="flex items-center gap-0.5 mb-1">
-            {/* The folder sits under the name, where a project shows its branch. */}
-            <div className="flex-1 min-w-0 pl-2.5">
-              <button
-                type="button"
-                onClick={() => onSelectProject(QUICK_CHAT_PROJECT_ID)}
-                title={t(lang, "quickChatDesc")}
-                className={`block max-w-full text-left text-xs font-medium truncate hover:text-zinc-200 transition ${
-                  activeProjectId === QUICK_CHAT_PROJECT_ID ? "text-zinc-200" : "text-zinc-500"
-                }`}
-              >
-                {t(lang, "quickChat")}
-              </button>
-              <div className="flex items-center gap-1 text-[11px] leading-tight text-zinc-500">
-                <button
-                  type="button"
-                  onClick={onChooseQuickFolder}
-                  title={`${quickFolder ?? (isKo ? "홈 폴더" : "Home folder")}\n${isKo ? "누르면 시작할 폴더를 바꿉니다" : "Click to start in another folder"}`}
-                  aria-label={isKo ? "빠른 질문을 시작할 폴더 바꾸기" : "Change the Quick Chat folder"}
-                  className="min-w-0 py-0.5 truncate hover:text-zinc-100 hover:underline underline-offset-2 transition"
-                >
-                  {quickFolder ? folderNameFromPath(quickFolder) : isKo ? "홈 폴더" : "Home folder"}
-                </button>
-                {quickFolder && (
-                  <button
-                    type="button"
-                    onClick={onResetQuickFolder}
-                    className="shrink-0 p-0.5 hover:text-zinc-100 transition"
-                    aria-label={isKo ? "홈 폴더로 되돌리기" : "Back to the home folder"}
-                    title={isKo ? "홈 폴더로 되돌리기" : "Back to the home folder"}
-                  >
-                    <LineIcon name="close" className="w-2.5 h-2.5" />
-                  </button>
-                )}
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => onSelectProject(QUICK_CHAT_PROJECT_ID)}
+              title={t(lang, "quickChatDesc")}
+              className={`flex-1 min-w-0 pl-2.5 text-left text-xs font-medium truncate hover:text-zinc-200 transition ${
+                activeProjectId === QUICK_CHAT_PROJECT_ID ? "text-zinc-200" : "text-zinc-500"
+              }`}
+            >
+              {t(lang, "quickChat")}
+            </button>
             {AGENT_CLIS.map(({ id, short: label }) => {
               const cli = clis.find((c) => c.id === id);
               const installed = Boolean(cli?.installed);
@@ -344,6 +320,7 @@ export function ProjectSidebar({
               <SessionKindIcon />
             </button>
           </div>
+          <QuickFolderPicker lang={lang} folder={quickFolder} onChoose={onChooseQuickFolder} onReset={onResetQuickFolder} />
           <div className="space-y-0.5">
             {quickChatSessions.map((s) => renderSessionCard(s, QUICK_CHAT_PROJECT_ID))}
           </div>
