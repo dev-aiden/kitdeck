@@ -108,7 +108,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 경로만 넣고 Enter는 누르지 않는다. 제어 문자가 든 경로는 넣지 않는다
 - 놓은 위치는 Windows만 실제 픽셀이라 배율로 나눈다. Windows에서는 페이지 안의 HTML5 끌기가 되지 않아 파일 트리는 포인터 이벤트로 끈다
 
-## 역할 (`lib/roles.ts`, `RolesEditor.tsx`)
+## 역할 (`lib/roles.ts`, `RolesDialog.tsx`)
 - 역할 = 이름 + CLI + 모델 + 생각 깊이. 새 작업, 맡기기, 교차 리뷰(`review` 역할), `reynr task start <역할>`에서 쓴다. CLI가 공개한 옵션만 넘기고 CLI의 설정 파일은 바꾸지 않는다
 - 모델 목록은 설치된 CLI에 묻는다(`cli_models`). 앱에 모델 이름을 적어 두지 않는다. 예외: Claude Code의 별칭(`opus` 등)
 - 모델 이름은 명령줄에 들어가므로 `isModelName`을 통과한 것만 쓴다

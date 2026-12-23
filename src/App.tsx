@@ -1,6 +1,7 @@
 import logoUrl from "./assets/reynr-logo.png";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
+import { RolesDialog } from "./components/RolesDialog";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { matchShortcut, shortcutLabel, shortcutText, useShortcuts, withShortcut, type ShortcutId } from "./lib/shortcuts";
 import { FileTabStrip } from "./components/FileTabStrip";
@@ -180,7 +181,7 @@ export default function App() {
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsAtRoles, setSettingsAtRoles] = useState(false);
+  const [rolesOpen, setRolesOpen] = useState(false);
   const [ownRoles, setOwnRoles] = useState<Role[] | null>(loadRoles);
   useEffect(() => saveRoles(ownRoles), [ownRoles]);
   // 콜백 안에서도 지금 언어를 쓰도록 ref 로 들고 있는다.
@@ -983,7 +984,7 @@ export default function App() {
     if (!on) setFocusTick((n) => n + 1);
   }, []);
   const dialogOpen =
-    installDialog !== null || renewing || settingsOpen || shortcutsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
+    installDialog !== null || renewing || settingsOpen || shortcutsOpen || rolesOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -2480,11 +2481,7 @@ export default function App() {
         clis={clis}
         customClis={customClis}
         roles={startRoles}
-        onEditRoles={() => {
-          setModalProjectId(null);
-          setSettingsAtRoles(true);
-          setSettingsOpen(true);
-        }}
+        onEditRoles={() => setRolesOpen(true)}
         customPresets={
           modalProject ? customPresets.filter((cp) => cp.projectId === modalProject.id) : []
         }
@@ -2579,20 +2576,28 @@ export default function App() {
         }}
         customClis={customClis}
         onCustomClis={setCustomClis}
-        roles={roles}
-        onRoles={setOwnRoles}
-        atRoles={settingsAtRoles}
+        onRoles={() => {
+          setSettingsOpen(false);
+          setRolesOpen(true);
+        }}
         onShortcuts={() => {
           setSettingsOpen(false);
           setShortcutsOpen(true);
         }}
         onShutdownDaemon={handleShutdownDaemon}
         onRenew={() => setRenewing(true)}
-        onClose={() => {
-          setSettingsOpen(false);
-          setSettingsAtRoles(false);
-        }}
+        onClose={() => setSettingsOpen(false)}
       />
+      {rolesOpen && (
+        <RolesDialog
+          lang={settings.language}
+          roles={roles}
+          own={ownRoles !== null}
+          clis={clis}
+          onChange={setOwnRoles}
+          onClose={() => setRolesOpen(false)}
+        />
+      )}
       {renewing && (
         <RenewDialog
           lang={settings.language}

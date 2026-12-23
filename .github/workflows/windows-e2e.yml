@@ -60,7 +60,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v0.9.3 -p '*-setup.exe' -O old.exe
+        run: gh release download v0.9.6 -p '*-setup.exe' -O old.exe
       - name: Use it
         shell: bash
         run: |
