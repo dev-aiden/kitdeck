@@ -4,6 +4,8 @@
 
 **A lightweight, friendly terminal workspace for running AI coding CLIs side by side — without opening an IDE.**
 
+**[reynr.dev](https://reynr.dev)** · [Docs](https://reynr.dev/docs/)
+
 Reynr is a free, open-source desktop app (**macOS · Windows**) built with **Tauri v2**, **Rust**, **React**, and **xterm.js**. It runs your existing AI coding CLIs (**Claude Code**, **Codex CLI**, **Copilot CLI**, and your shell) across multiple projects at once, keeps sessions alive in a local background daemon even when you close the window, and wraps everything with an approachable Git safety net and in-app `localhost` preview.
 
 Reynr never calls an AI API and never touches your CLI logins or tokens. It pairs naturally with **[Kitroom](https://github.com/dev-aiden/kitroom)** (configure agents, skills, rules, MCP, and permissions in Kitroom; run them every day in Reynr).
