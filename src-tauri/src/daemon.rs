@@ -110,6 +110,12 @@ pub enum DaemonRequest {
         #[serde(default)]
         roles: Vec<AgentRole>,
     },
+    /// Type text into the program running in a terminal and press Enter. Refused when only the
+    /// shell is there, which would run the text as a command.
+    Submit {
+        session_id: String,
+        data: String,
+    },
     /// Type the user's text into an agent, only when its input box is free.
     Prompt {
         session_id: String,
@@ -236,6 +242,9 @@ pub(crate) struct LiveSession {
     master: Box<dyn MasterPty + Send>,
     pub(crate) writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// The shell a CLI is started from, or the CLI itself on Windows.
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    first_pid: Option<u32>,
     pub(crate) replay: ReplayBuffer,
     pub(crate) mail: Mailbox,
     /// Tells this session apart from a later one with the same id.
@@ -249,6 +258,25 @@ pub(crate) struct LiveSession {
 const ASK_CURSOR: &str = "\x1b[6n";
 
 impl LiveSession {
+    /// Whether nothing but the shell would read what is typed now, because no program was started
+    /// in it or the last one has ended.
+    #[cfg(unix)]
+    pub(crate) fn at_shell(&self) -> bool {
+        let front = self.master.process_group_leader().and_then(|p| u32::try_from(p).ok());
+        front.is_some() && front == self.first_pid
+    }
+
+    /// A CLI runs without a shell here, and its session ends with it.
+    #[cfg(not(unix))]
+    pub(crate) fn at_shell(&self) -> bool {
+        self.meta.command.is_none() && !self.meta.status.as_ref().is_some_and(|s| s.source == StatusSource::Osc)
+    }
+
+    fn type_in(&mut self, data: &str) -> Result<(), String> {
+        self.writer.write_all(typed_bytes(data).as_bytes()).map_err(|e| e.to_string())?;
+        self.writer.flush().map_err(|e| e.to_string())
+    }
+
     /// End its program. Never call this with the state locked: closing a Windows console waits
     /// until its last output has been read, and the reader needs the state for that.
     /// Returns the thread that is still writing the last task record.
@@ -535,6 +563,7 @@ pub(crate) fn spawn_in_daemon(
         .spawn_command(cmd)
         .map_err(|e| format!("Failed to spawn session: {e}"))?;
     let killer = child.clone_killer();
+    let first_pid = child.process_id();
 
     let mut reader = pair
         .master
@@ -581,6 +610,7 @@ pub(crate) fn spawn_in_daemon(
                 master: pair.master,
                 writer,
                 killer,
+                first_pid,
                 replay: ReplayBuffer::new(),
                 mail,
                 run: Arc::clone(&run),
@@ -688,6 +718,7 @@ pub(crate) fn spawn_in_daemon(
         let mut buf = [0u8; 4096];
         let mut pending = Vec::with_capacity(4096);
         let mut saw_osc = false;
+        let mut program_ran = false;
         let mut osc = OscScanner::default();
         let mut last_url: Option<String> = None;
         #[cfg(target_os = "windows")]
@@ -803,6 +834,28 @@ pub(crate) fn spawn_in_daemon(
                                     update,
                                 });
                             }
+                        }
+                    }
+                    // A CLI that ended without taking its status back: the shell shows its prompt again.
+                    if let Ok(mut guard) = state_ref.lock() {
+                        let at_shell = guard
+                            .sessions
+                            .get(&session_id)
+                            .is_some_and(|s| s.meta.command.is_some() && s.at_shell());
+                        if !at_shell {
+                            program_ran = true;
+                        } else if std::mem::take(&mut program_ran) {
+                            saw_osc = false;
+                            turn_ended(&mut guard, &state_ref, &session_id);
+                            let update = StatusUpdate {
+                                status: AgentStatus::Idle,
+                                message: None,
+                                source: StatusSource::Heuristic,
+                            };
+                            if let Some(sess) = guard.sessions.get_mut(&session_id) {
+                                sess.meta.status = Some(update.clone());
+                            }
+                            guard.broadcast(DaemonResponse::Status { session_id: session_id.clone(), update });
                         }
                     }
                     let _ = tx.send(chunk);
@@ -927,6 +980,30 @@ fn turn_ended(state: &mut DaemonState, shared: &Arc<Mutex<DaemonState>>, session
     if !waiting.is_empty() {
         collab::report_back(Arc::clone(shared), session_id.to_string(), waiting);
     }
+}
+
+/// Enter goes separately because CLIs treat text that arrives together with it as a paste and
+/// leave the prompt unsent.
+fn submit(state: &Mutex<DaemonState>, session_id: &str, data: &str) -> Result<(), String> {
+    for (part, wait) in [(data, 0), ("\r", 150)] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let sess = guard
+            .sessions
+            .get_mut(session_id)
+            .ok_or_else(|| format!("Session not found: {session_id}"))?;
+        if sess.at_shell() {
+            return Err("reynr:prompt-shell".into());
+        }
+        let blocked = sess.meta.status.as_ref().is_some_and(|s| s.status == AgentStatus::Blocked);
+        let by_user = sess.mail.typed(part, blocked);
+        sess.type_in(part)?;
+        let project = sess.meta.project_id.clone();
+        if by_user {
+            guard.agent_requests.remove(&project);
+        }
+    }
+    Ok(())
 }
 
 fn handle_client(
@@ -1097,11 +1174,7 @@ fn handle_client(
                                     let project = sess.meta.project_id.clone();
                                     g.agent_requests.remove(&project);
                                 }
-                                let sess = g.sessions.get_mut(&session_id).ok_or("gone")?;
-                                sess.writer
-                                    .write_all(typed_bytes(&data).as_bytes())
-                                    .map_err(|e| e.to_string())?;
-                                sess.writer.flush().map_err(|e| e.to_string())
+                                g.sessions.get_mut(&session_id).ok_or("gone")?.type_in(&data)
                             });
                         if let Err(e) = res {
                             let _ = sub_tx.send(DaemonResponse::Error { error: e });
@@ -1135,6 +1208,12 @@ fn handle_client(
                             sess.end();
                         }
                         let _ = sub_tx.send(DaemonResponse::Ok { message: None });
+                    }
+                    DaemonRequest::Submit { session_id, data } => {
+                        let _ = sub_tx.send(match submit(&state, &session_id, &data) {
+                            Ok(()) => DaemonResponse::Ok { message: None },
+                            Err(error) => DaemonResponse::Error { error },
+                        });
                     }
                     DaemonRequest::Prompt { session_id, text, guide, after_draft } => {
                         let result = state
@@ -1405,6 +1484,55 @@ mod tests {
             .unwrap();
             s2.write_all(format!("{kill}\n").as_bytes()).unwrap();
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_is_not_typed_into_the_shell_once_the_program_has_ended() {
+        let state = Arc::new(Mutex::new(DaemonState::default()));
+        let meta = SessionMeta {
+            session_id: "s".into(),
+            project_id: "p".into(),
+            title: "cat".into(),
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            command: Some("cat".into()),
+            model_args: Vec::new(),
+            worktree_path: None,
+            worktree_branch: None,
+            detected_url: None,
+            status: None,
+        };
+        spawn_in_daemon(Arc::clone(&state), meta, &[], None, 80, 24).unwrap();
+        let wait_for = |what: &str, ok: &dyn Fn(&mut LiveSession) -> bool| {
+            for _ in 0..200 {
+                if ok(state.lock().unwrap().sessions.get_mut("s").unwrap()) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("{what}: {:?}", state.lock().unwrap().sessions["s"].replay.snapshot());
+        };
+        // `cat` repeats what it was sent, after the terminal's own echo.
+        wait_for("cat never answered", &|s| {
+            s.replay.snapshot().matches("hello-cat").count() >= 2 || {
+                if s.replay.snapshot().contains("cat") && !s.at_shell() && !s.replay.snapshot().contains("hello-cat") {
+                    s.type_in("hello-cat\r").unwrap();
+                }
+                false
+            }
+        });
+        submit(&state, "s", "for-the-program").unwrap();
+        wait_for("not sent", &|s| s.replay.snapshot().matches("for-the-program").count() >= 2);
+
+        state.lock().unwrap().sessions.get_mut("s").unwrap().type_in("\x04").unwrap();
+        wait_for("still not idle", &|s| {
+            s.at_shell() && s.meta.status.as_ref().is_some_and(|u| u.status == AgentStatus::Idle)
+        });
+        assert_eq!(submit(&state, "s", "echo for-the-shell").unwrap_err(), "reynr:prompt-shell");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let gone = state.lock().unwrap().remove("s").unwrap();
+        assert!(!gone.replay.snapshot().contains("for-the-shell"));
+        gone.end();
     }
 
     #[test]

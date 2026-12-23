@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useDialog } from "../lib/useDialog";
 import { LineIcon } from "./Icons";
 
 export interface CommandPaletteItem {
@@ -34,11 +35,14 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
     });
   }, [items, query]);
 
+  // Before the effect below, so that it knows where the cursor was.
+  const overlay = useDialog(open, onClose);
+
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setSelectedIndex(0);
-    requestAnimationFrame(() => inputRef.current?.focus());
+    inputRef.current?.focus();
   }, [open]);
 
   useEffect(() => {
@@ -63,6 +67,7 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
 
   return (
     <div
+      ref={overlay}
       className="reynr-overlay fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4"
       onClick={onClose}
     >
@@ -93,9 +98,6 @@ export function CommandPalette({ open, isKo, items, onClose }: CommandPalettePro
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 execute(filtered[selectedIndex]);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                onClose();
               }
             }}
             placeholder={

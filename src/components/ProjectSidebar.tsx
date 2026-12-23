@@ -128,7 +128,6 @@ export function ProjectSidebar({
 
   const renderSessionCard = (s: TerminalSession, projectId: string) => {
     const name = displaySessionTitle(lang, s.title);
-    const changed = s.changedFilesCount ?? 0;
     return (
       <div
         key={s.id}
@@ -153,11 +152,6 @@ export function ProjectSidebar({
             <SessionKindIcon command={s.command} title={s.title} hasWorktree={Boolean(s.worktreePath)} />
             <span className="flex-1 text-[13px] truncate">{name}</span>
             <span className="flex items-center gap-1.5 transition group-hover:opacity-0">
-              {changed > 0 && (
-                <span className="text-[11px] text-zinc-500" title={`${changed} ${t(lang, "changedFilesBadge")}`}>
-                  {changed}
-                </span>
-              )}
               <StatusMark status={s.status} lang={lang} unknown={isStatusUnknown(s)} />
             </span>
           </span>

@@ -25,7 +25,8 @@ import {
   openExternalUrl,
   resizeSession,
   spawnSession,
-  submitPrompt,
+  runInShell,
+  submitFirstPrompt,
   writeSession,
   type StatusUpdate,
 } from "../lib/tauri";
@@ -267,7 +268,11 @@ export function TerminalPane({
       }, 3500);
     };
 
+    // Old output holds questions programs asked the terminal. Answering them again would type the
+    // answers into whatever runs now.
+    let replaying = false;
     const dataDisposable = term.onData((data) => {
+      if (replaying) return;
       if (data === "\r") markEntered(sessionId);
       // When user answers a heuristic blocked prompt, clear blocked state back to working.
       if (!oscSupported && heuristicState === "blocked" && (data.includes("\r") || data.length > 0)) {
@@ -399,7 +404,10 @@ export function TerminalPane({
           if (attached && !disposed) {
             if (attached.meta.status?.source === "osc") oscSupported = true;
             if (attached.data) {
-              term.write(attached.data);
+              replaying = true;
+              term.write(attached.data, () => {
+                replaying = false;
+              });
             }
             void resizeSession(sessionId, term.cols || 80, term.rows || 24);
           }
@@ -422,12 +430,14 @@ export function TerminalPane({
           if (initialInput && !disposed) {
             const delayMs = command ? 1500 : 250;
             setTimeout(() => {
-              if (!disposed) {
-                // A trailing Enter must be typed on its own to submit (see submitPrompt).
-                void (initialInput.endsWith("\r")
-                  ? submitPrompt(sessionId, initialInput.slice(0, -1))
-                  : writeSession(sessionId, initialInput));
-              }
+              if (disposed) return;
+              // A trailing Enter must be typed on its own to submit.
+              if (!initialInput.endsWith("\r")) return void writeSession(sessionId, initialInput);
+              const text = initialInput.slice(0, -1);
+              if (!command) return void runInShell(sessionId, text);
+              submitFirstPrompt(sessionId, text).catch((err) => {
+                if (!disposed) term.writeln(`\r\n\x1b[31m${String(err)}\x1b[0m`);
+              });
             }, delayMs);
           }
         }

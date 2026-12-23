@@ -80,6 +80,14 @@ export function NewSessionModal({
     setSelectedSingle(firstInstalled ?? "shell");
   }, [open, firstInstalled]);
 
+  // Choices for one task do not carry over to the next.
+  useEffect(() => {
+    if (!open) return;
+    setIsolated(false);
+    setTaskName("");
+  }, [open]);
+
+  const checking = clis.length === 0;
   const overlay = useDialog(open && project !== null, onClose);
 
   if (!open || !project) return null;
@@ -88,11 +96,6 @@ export function NewSessionModal({
     isolated && project.isGitRepo
       ? { isolated: true, taskName: taskName.trim() || undefined, copyEnv }
       : undefined;
-
-  const finishClose = () => {
-    setTaskName("");
-    onClose();
-  };
 
   const selectedRole = roles.find((r) => `role:${r.id}` === selectedSingle);
 
@@ -103,7 +106,7 @@ export function NewSessionModal({
         ...launchOpts(),
         modelArgs: modelArgs(selectedRole),
       });
-      finishClose();
+      onClose();
       return;
     }
     const agent = AGENT_CLIS.find((a) => a.id === selectedSingle);
@@ -116,7 +119,7 @@ export function NewSessionModal({
     } else {
       onLaunch(isKo ? "일반 셸" : "Shell", undefined, undefined, launchOpts());
     }
-    finishClose();
+    onClose();
   };
 
   const row = (id: string, icon: ReactNode, name: string, desc: string, installed: boolean) => {
@@ -127,6 +130,7 @@ export function NewSessionModal({
         type="button"
         role="radio"
         aria-checked={selected}
+        disabled={!installed && checking}
         onClick={() => (installed ? setSelectedSingle(id) : onInstallCli(id as CliId))}
         className={`w-full px-2.5 py-2 rounded-lg flex items-center gap-3 text-left transition ${
           selected ? "bg-zinc-800" : "hover:bg-zinc-800/50"
@@ -140,7 +144,7 @@ export function NewSessionModal({
         {installed ? (
           selected && <LineIcon name="check" className="w-3.5 h-3.5 text-blue-300" />
         ) : (
-          <span className="shrink-0 text-xs text-zinc-200">{isKo ? "설치" : "Install"}</span>
+          !checking && <span className="shrink-0 text-xs text-zinc-200">{isKo ? "설치" : "Install"}</span>
         )}
       </button>
     );
@@ -150,7 +154,7 @@ export function NewSessionModal({
     <div
       ref={overlay}
       className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
-      onClick={finishClose}
+      onClick={onClose}
     >
       <div
         className="reynr-dialog w-full max-w-md"
@@ -161,7 +165,7 @@ export function NewSessionModal({
             <h2>{isKo ? `${project.name}에 새 작업` : `New task in ${project.name}`}</h2>
             <p className="mt-1 text-xs text-zinc-400 font-mono truncate">{project.path}</p>
           </div>
-          <button type="button" onClick={finishClose} aria-label={isKo ? "닫기" : "Close"} className="reynr-icon-btn">
+          <button type="button" onClick={onClose} aria-label={isKo ? "닫기" : "Close"} className="reynr-icon-btn">
             <LineIcon name="close" />
           </button>
         </div>
@@ -208,7 +212,11 @@ export function NewSessionModal({
                 agent.id,
                 <SessionKindIcon command={agent.id} title={agent.name} className="w-4 h-4" />,
                 agent.name,
-                installed ? agent.desc[lang] : isKo ? "아직 설치되지 않았습니다" : "Not installed yet",
+                installed
+                  ? agent.desc[lang]
+                  : checking
+                    ? isKo ? "설치됐는지 확인하는 중" : "Checking whether it is installed"
+                    : isKo ? "아직 설치되지 않았습니다" : "Not installed yet",
                 installed
               );
             })}
@@ -298,7 +306,7 @@ export function NewSessionModal({
                       initialInput: trimmed ? `${trimmed}\r` : undefined,
                     },
                   });
-                  finishClose();
+                  onClose();
                 }}
                 className="reynr-btn-soft"
               >
@@ -315,7 +323,7 @@ export function NewSessionModal({
                       primary: { title: "Claude Code", command: claude.command },
                       secondary: { title: "Codex CLI", command: codex.command },
                     });
-                    finishClose();
+                    onClose();
                   }}
                   className="reynr-btn-soft"
                 >
@@ -439,7 +447,7 @@ export function NewSessionModal({
                             } else {
                               onLaunch(cp.primary.title, cp.primary.command, cp.primary.initialInput);
                             }
-                            finishClose();
+                            onClose();
                           }}
                           className="reynr-btn-soft"
                         >
@@ -465,7 +473,7 @@ export function NewSessionModal({
         </div>
 
         <div className="px-5 py-3.5 border-t border-hairline flex items-center justify-end gap-2">
-          <button type="button" onClick={finishClose} className="reynr-btn">
+          <button type="button" onClick={onClose} className="reynr-btn">
             {isKo ? "취소" : "Cancel"}
           </button>
           <button type="button" onClick={handleLaunchSelectedSingle} className="reynr-btn-primary">

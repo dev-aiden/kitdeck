@@ -10,10 +10,12 @@ export function RemoteDialog({
   lang,
   session,
   onClose,
+  onFailed,
 }: {
   lang: UiLanguage;
   session: TerminalSession;
   onClose: () => void;
+  onFailed: (error: string) => void;
 }) {
   const isKo = lang === "ko";
   const remote = remoteCommand(replyCli(session.command));
@@ -83,7 +85,7 @@ export function RemoteDialog({
             autoFocus
             disabled={busy}
             onClick={() => {
-              void submitPrompt(session.id, remote.command);
+              submitPrompt(session.id, remote.command).catch((err) => onFailed(String(err)));
               onClose();
             }}
             className="reynr-btn-primary"
