@@ -86,6 +86,7 @@ import {
   type DetectedCli,
   type SessionMeta,
   type StatusUpdate,
+  findSymbol,
 } from "./lib/tauri";
 import { applyTheme } from "./lib/themes";
 import { isFullScreen, jumpToEntered, replyCli } from "./lib/terminalText";
@@ -98,7 +99,8 @@ import { listenForDroppedFiles } from "./lib/drop";
 import { hasPreview, isImage } from "./lib/preview";
 import { ImageTabPane } from "./components/ImageTabPane";
 import { TeamPanel } from "./components/TeamPanel";
-import type { FileTab } from "./lib/fileTabs";
+import type { FileTab, Place } from "./lib/fileTabs";
+import { definitionFor, type NameAt, type SymbolResults } from "./lib/symbols";
 import { useFileTabs } from "./lib/useFileTabs";
 import { useGitStatus } from "./lib/useGitStatus";
 import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
@@ -197,6 +199,7 @@ export default function App() {
   const ownShortcuts = useShortcuts();
   /** Put the cursor in the file name search once the panel is there. */
   const [findFile, setFindFile] = useState(false);
+  const [foundName, setFoundName] = useState<SymbolResults | null>(null);
   const [quickPrompts, setQuickPrompts] = useState<QuickPrompt[]>(() => loadQuickPrompts());
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => loadCustomPresets());
   const [customClis, setCustomClis] = useState<CustomCli[]>(loadCustomClis);
@@ -967,6 +970,8 @@ export default function App() {
         }
       : activeProject;
   const inspectedPath = inspectedProject?.path ?? null;
+  const inspectedPathRef = useRef(inspectedPath);
+  inspectedPathRef.current = inspectedPath;
   const fileTabs = useFileTabs(inspectedPath);
   const { showTerminal: hideFiles } = fileTabs;
   // Each request puts the keyboard in the active terminal, even if it was already on screen.
@@ -1030,6 +1035,21 @@ export default function App() {
 
   const taskFiles = work.seenFiles;
   const inTask = (path: string) => (taskFiles?.includes(path) ? 0 : 1);
+  /** Go to where a name is defined, or list every place in the project search. */
+  const followName = async (at: NameAt, from: Place) => {
+    if (!inspectedPath) return;
+    try {
+      const found = await findSymbol(inspectedPath, at.name);
+      if (inspectedPathRef.current !== inspectedPath) return;
+      const target = definitionFor(at, from.path, found.matches);
+      if (target) return fileTabs.jump(target.rel_path, target.line_number, from);
+      setFoundName({ ...found, name: at.name, from });
+      setRightTab("explorer");
+      setRightOpen(true);
+    } catch (err) {
+      showNotice(tr(langRef.current, "찾지 못했습니다", "Could not search"), String(err));
+    }
+  };
   /** Mark a file from its comparison, then go on to the next one or to the commit form. */
   const reviewFile = async (path: string, on: boolean) => {
     try {
@@ -1197,6 +1217,7 @@ export default function App() {
       setRightOpen(true);
       setFindFile(true);
     },
+    back: () => fileTabs.back(),
     nextWaiting: () => openNextWaitingRef.current(),
     prevTask: () => stepTask(-1),
     nextTask: () => stepTask(1),
@@ -2214,6 +2235,9 @@ export default function App() {
                         tab={tab}
                         checkpoint={tab.checkpoint}
                         visible={tab.id === fileTabs.active?.id}
+                        onName={(at, from) => void followName(at, from)}
+                        backTo={fileTabs.backTo}
+                        onBack={fileTabs.back}
                       />
                     ) : isImage(tab.path) ? (
                       <ImageTabPane
@@ -2233,6 +2257,9 @@ export default function App() {
                       hasActiveSession={Boolean(activeSessionId)}
                       review={reviewOf(tab)}
                       onOpenFile={(path) => fileTabs.open(path, hasPreview(path) ? "preview" : "edit")}
+                      onName={(at, from) => void followName(at, from)}
+                      backTo={fileTabs.backTo}
+                      onBack={fileTabs.back}
                       onPatch={fileTabs.patch}
                       onCancelClose={() => fileTabs.setConfirmCloseId(null)}
                       onClose={fileTabs.forceClose}
@@ -2442,6 +2469,9 @@ export default function App() {
                   hasActiveSession={Boolean(activeSessionId)}
                   findFile={findFile}
                   onFindFile={() => setFindFile(false)}
+                  foundName={foundName}
+                  onFoundName={() => setFoundName(null)}
+                  onJump={fileTabs.jump}
                   onSendToAgent={(prompt) =>
                     sendToActiveAgent(prompt, tr(settings.language, "에이전트에 전달됨", "Sent to agent"))
                   }

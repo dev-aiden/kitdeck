@@ -19,7 +19,9 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { LineEnding } from "./fileTabs";
+import { nameLinks } from "./nameLinks";
 import type { UiLanguage } from "./settings";
+import type { NameAt } from "./symbols";
 
 /** Colours come from the tokens in index.css, so both themes follow without rebuilding the editor. */
 const theme = EditorView.theme({
@@ -70,6 +72,12 @@ const theme = EditorView.theme({
     borderRadius: "6px",
     fontSize: "11px",
     padding: "4px 8px",
+  },
+  ".cm-name-link, .cm-name-link *": {
+    color: "var(--color-blue-300) !important",
+    textDecoration: "underline",
+    textUnderlineOffset: "3px",
+    cursor: "pointer",
   },
   // Comparison
   "&.cm-merge-a .cm-changedLine": {
@@ -143,10 +151,12 @@ export interface EditorOptions {
   readOnly: boolean;
   onSave: () => void;
   onLineClick: (view: EditorView, line: number) => void;
+  /** The user asked where a name is defined or used. */
+  onName: (at: NameAt) => void;
 }
 
 /** Everything an editor pane needs except its language, which loads on demand. */
-export function editorExtensions({ lang, eol, readOnly, onSave, onLineClick }: EditorOptions): Extension {
+export function editorExtensions({ lang, eol, readOnly, onSave, onLineClick, onName }: EditorOptions): Extension {
   return [
     theme,
     syntaxHighlighting(highlight),
@@ -166,6 +176,7 @@ export function editorExtensions({ lang, eol, readOnly, onSave, onLineClick }: E
     highlightActiveLine(),
     highlightActiveLineGutter(),
     highlightSelectionMatches(),
+    nameLinks(onName),
     search({ top: true }),
     keymap.of([
       { key: "Mod-s", preventDefault: true, run: () => (onSave(), true) },

@@ -28,6 +28,35 @@ export interface FileTab {
 
 export const MAX_FILE_TABS = 10;
 
+/** A line of a file as it was on screen. */
+export interface Place {
+  path: string;
+  view: FileView;
+  line: number;
+  checkpoint?: CheckpointCompare;
+}
+
+/** A jump from a name to another place, so that the user can go back. */
+export interface Step {
+  root: string;
+  from: Place;
+  /** Tab the jump led to. */
+  to: string;
+}
+
+const MAX_STEPS = 50;
+
+/** Trying several results of one search is one step: going back leads to where it started. */
+export function addStep(steps: Step[], step: Step): Step[] {
+  const rest = steps.filter((s) => s.from !== step.from);
+  return [...rest, step].slice(-MAX_STEPS);
+}
+
+/** The jump that led to the tab on screen. After opening something else there is none. */
+export function stepBack(steps: Step[], activeId: string | null): Step | null {
+  return steps.filter((s) => s.to === activeId).pop() ?? null;
+}
+
 export function fileTabId(root: string, path: string, checkpoint?: CheckpointCompare): string {
   const of = checkpoint ? `\n${checkpoint.refName}\n${checkpoint.since}` : "";
   return `${root}\n${path}${of}`;

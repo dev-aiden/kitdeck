@@ -23,6 +23,7 @@ const define = (group: ShortcutGroup, ko: string, en: string, mac: string, other
 export const SHORTCUTS = {
   palette: define("go", "모두 찾기", "Search everything", "Mod+K", "Mod+K"),
   goToFile: define("go", "파일 이름으로 열기", "Open a file by name", "Mod+P", "Mod+Shift+O"),
+  back: define("go", "이동하기 전 코드로", "Back to the code before a jump", "Mod+Shift+B", "Mod+Shift+B"),
   nextWaiting: define("go", "다음 확인할 작업", "Next task to review", "Mod+Shift+U", "Mod+Shift+U"),
   prevTask: define("go", "이전 작업", "Previous task", "Mod+Shift+[", "Mod+Shift+["),
   nextTask: define("go", "다음 작업", "Next task", "Mod+Shift+]", "Mod+Shift+]"),
@@ -52,6 +53,7 @@ export const SHORTCUT_IDS = Object.keys(SHORTCUTS) as ShortcutId[];
 /** Keys that stay as they are: the system menu or the terminal handles them, or they are a range. */
 export const FIXED_SHORTCUTS: { group: ShortcutGroup; label: Text; mac: string; other: string }[] = [
   define("go", "이 프로젝트의 1~9번째 작업", "Task 1 to 9 of this project", "Mod+1–9", "Mod+1–9"),
+  define("go", "이름의 정의나 쓰는 곳 (F12)", "Definition or uses of a name (F12)", "Mod+Click", "Mod+Click"),
   define("view", "글자 크게 · 작게 · 원래대로", "Larger, smaller, normal text", "Mod+= - 0", "Mod+= - 0"),
   define("do", "화면에서 찾기", "Find on screen", "Mod+F", "Mod+Shift+F"),
   define("do", "보고 있는 탭 닫기", "Close the current tab", "Mod+W", "Mod+Shift+W"),

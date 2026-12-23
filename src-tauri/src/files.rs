@@ -26,6 +26,7 @@ const MAX_READ_BYTES: usize = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_SEARCH_MATCHES: usize = 100;
 const MAX_SEARCH_FILE_BYTES: u64 = 512 * 1024;
+pub(crate) const MAX_LINE_CHARS: usize = 180;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FileEntry {
@@ -53,7 +54,7 @@ fn is_ignored_dir(name: &str) -> bool {
     IGNORED_DIRS.iter().any(|ignored| ignored == &name)
 }
 
-fn resolve_safe_path(project_dir: &str, rel_path: Option<&str>) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn resolve_safe_path(project_dir: &str, rel_path: Option<&str>) -> Result<(PathBuf, PathBuf), String> {
     let root = Path::new(project_dir);
     if !root.is_dir() {
         return Err("reynr:project-not-found".to_string());
@@ -207,39 +208,40 @@ fn try_rg_search(root: &Path, query: &str) -> Option<Vec<SearchMatch>> {
         results.push(SearchMatch {
             rel_path,
             line_number,
-            line_text: text.trim().chars().take(180).collect(),
+            line_text: text.trim().chars().take(MAX_LINE_CHARS).collect(),
         });
     }
     Some(results)
 }
 
-fn fallback_walk_search(
-    root: &Path,
-    dir: &Path,
-    query_lower: &str,
-    out: &mut Vec<SearchMatch>,
-) {
-    if out.len() >= MAX_SEARCH_MATCHES {
-        return;
-    }
+/// Every line of the project's text files, in the order of their names.
+/// Ignored folders, binary files and very large files are left out.
+pub(crate) fn for_each_text_line(root: &Path, visit: &mut dyn FnMut(&str, usize, &str)) {
+    walk_text_files(root, root, &mut |rel_path, text| {
+        for (idx, line) in text.lines().enumerate() {
+            visit(rel_path, idx + 1, line);
+        }
+        true
+    });
+}
+
+/// Stops as soon as `visit` answers false.
+fn walk_text_files(root: &Path, dir: &Path, visit: &mut dyn FnMut(&str, &str) -> bool) -> bool {
     let Ok(read_dir) = fs::read_dir(dir) else {
-        return;
+        return true;
     };
     let mut entries: Vec<_> = read_dir.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
 
     for entry in entries {
-        if out.len() >= MAX_SEARCH_MATCHES {
-            break;
-        }
         let Ok(meta) = entry.metadata() else {
             continue;
         };
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = entry.path();
         if meta.is_dir() {
-            if !is_ignored_dir(&name) {
-                fallback_walk_search(root, &path, query_lower, out);
+            if !is_ignored_dir(&name) && !walk_text_files(root, &path, visit) {
+                return false;
             }
             continue;
         }
@@ -252,23 +254,30 @@ fn fallback_walk_search(
         if bytes[..bytes.len().min(2048)].contains(&0) {
             continue;
         }
-        let text = String::from_utf8_lossy(&bytes);
-        let rel_path = normalize_rel(root, &path);
-        let mut per_file = 0usize;
-        for (idx, line) in text.lines().enumerate() {
-            if line.to_lowercase().contains(query_lower) {
-                out.push(SearchMatch {
-                    rel_path: rel_path.clone(),
-                    line_number: idx + 1,
-                    line_text: line.trim().chars().take(180).collect(),
-                });
-                per_file += 1;
-                if out.len() >= MAX_SEARCH_MATCHES || per_file >= 20 {
-                    break;
-                }
-            }
+        if !visit(&normalize_rel(root, &path), &String::from_utf8_lossy(&bytes)) {
+            return false;
         }
     }
+    true
+}
+
+fn fallback_walk_search(root: &Path, query_lower: &str) -> Vec<SearchMatch> {
+    let mut out = Vec::new();
+    walk_text_files(root, root, &mut |rel_path, text| {
+        let found = text
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.to_lowercase().contains(query_lower))
+            .take(20.min(MAX_SEARCH_MATCHES - out.len()))
+            .map(|(idx, line)| SearchMatch {
+                rel_path: rel_path.to_string(),
+                line_number: idx + 1,
+                line_text: line.trim().chars().take(MAX_LINE_CHARS).collect(),
+            });
+        out.extend(found.collect::<Vec<_>>());
+        out.len() < MAX_SEARCH_MATCHES
+    });
+    out
 }
 
 fn search_project_text_sync(
@@ -283,9 +292,7 @@ fn search_project_text_sync(
     if let Some(rg_matches) = try_rg_search(&root, trimmed) {
         return Ok(rg_matches);
     }
-    let mut matches = Vec::new();
-    fallback_walk_search(&root, &root, &trimmed.to_lowercase(), &mut matches);
-    Ok(matches)
+    Ok(fallback_walk_search(&root, &trimmed.to_lowercase()))
 }
 
 const MAX_NAME_MATCHES: usize = 200;
