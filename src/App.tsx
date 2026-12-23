@@ -31,7 +31,8 @@ import { AGENT_CLIS, installCommand, remoteCommand, type CliId } from "./lib/cli
 import { ActivityStrip } from "./components/Activity";
 import { InstallDialog } from "./components/InstallDialog";
 import { forgetConversation } from "./lib/useConversation";
-import { loadCollabProjects, onBoardChanged, saveCollabProjects, setCollab, teamBoard } from "./lib/collab";
+import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
+import { defaultRoles, loadRoles, modelArgs, REVIEW_ROLE, saveRoles, usableRoles, type Role } from "./lib/roles";
 import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
@@ -155,8 +156,6 @@ export default function App() {
 
   const [splitOpen, setSplitOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(true);
-  /** Projects whose tasks have worked together, or were allowed to. */
-  const [teamIds, setTeamIds] = useState<ReadonlySet<string>>(() => new Set(loadCollabProjects()));
   const [rightTab, setRightTab] = useState<"explorer" | "git" | "history" | "preview" | "team">("explorer");
   const [historyFocus, setHistoryFocus] = useState<{ refName: string } | null>(null);
   /** Open dialog about one session. */
@@ -173,6 +172,9 @@ export default function App() {
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsAtRoles, setSettingsAtRoles] = useState(false);
+  const [ownRoles, setOwnRoles] = useState<Role[] | null>(loadRoles);
+  useEffect(() => saveRoles(ownRoles), [ownRoles]);
   // 콜백 안에서도 지금 언어를 쓰도록 ref 로 들고 있는다.
   const langRef = useRef(settings.language);
   langRef.current = settings.language;
@@ -382,30 +384,18 @@ export default function App() {
       const rest = prev.filter((id) => id !== projectId);
       return on ? [...rest, projectId] : rest;
     });
-    // Turning it off must not take the panel away while it is being looked at.
-    setTeamIds((prev) => new Set(prev).add(projectId));
   }, []);
-  // Requests and notes from before this window was opened count too.
-  useEffect(() => {
-    const look = (projectId: string) =>
-      void teamBoard(projectId)
-        .then((b) => {
-          if (b.requests.length + b.notes.length > 0) setTeamIds((prev) => new Set(prev).add(projectId));
-        })
-        .catch(() => {});
-    if (activeProjectId) look(activeProjectId);
-    const stop = onBoardChanged(look);
-    return () => void stop.then((f) => f()).catch(() => {});
-  }, [activeProjectId]);
-
   useEffect(() => listenForDroppedFiles(), []);
 
   // The daemon forgets this when it restarts, so it is told again whenever sessions change.
   const sessionCount = sessions.length;
+  const roles = useMemo(() => ownRoles ?? defaultRoles(settings.language, clis), [ownRoles, settings.language, clis]);
+  const startRoles = useMemo(() => usableRoles(roles, clis), [roles, clis]);
+
   useEffect(() => {
     saveCollabProjects(collabIds);
-    if (sessionCount > 0) void setCollab(collabIds, settings.language === "ko").catch(() => {});
-  }, [collabIds, sessionCount, settings.language]);
+    if (sessionCount > 0) void setCollab(collabIds, settings.language === "ko", startRoles).catch(() => {});
+  }, [collabIds, sessionCount, settings.language, startRoles]);
 
   const resumeInterrupted = useCallback(
     async (sessionIds: string[]) => {
@@ -589,6 +579,7 @@ export default function App() {
         title: displayTitle,
         cwd,
         command,
+        modelArgs: options?.modelArgs,
         initialInput,
         worktreePath,
         worktreeBranch,
@@ -1012,7 +1003,7 @@ export default function App() {
   // 다른 작업을 고르면 파일 대신 그 작업의 터미널을 보여 준다.
   useEffect(() => showTerminal(), [activeSessionId, showTerminal]);
 
-  const teamShown = Boolean(activeProjectId && teamIds.has(activeProjectId));
+  const teamShown = Boolean(activeProject);
   useEffect(() => {
     if (rightTab === "team" && !teamShown) setRightTab("explorer");
   }, [rightTab, teamShown]);
@@ -1918,6 +1909,7 @@ export default function App() {
                   cwd={s.cwd}
                   command={s.command}
                   args={s.args}
+                  modelArgs={s.modelArgs}
                   initialInput={s.initialInput}
                   worktreePath={s.worktreePath}
                   worktreeBranch={s.worktreeBranch}
@@ -1949,6 +1941,7 @@ export default function App() {
                       status={s.status}
                       statusMessage={s.statusMessage ?? undefined}
                       jump={jump?.sessionId === s.id ? jump : null}
+                      focusRequest={s.id === activeSessionId && !fileTabs.active && !dialogOpen ? focusTick : null}
                       onShowTerminal={() => showAnswers(s.id, false)}
                     />
                   </Suspense>
@@ -2127,7 +2120,10 @@ export default function App() {
         {/* Right Panel: Git Safety, Project File Explorer & Search, Localhost Mini Preview */}
         {rightOpen && (() => {
           const installedClis = clis.filter((c) => c.installed);
+          // The user's choice for reviews, unless it would be the same agent judging its own work.
+          const reviewRole = startRoles.find((r) => r.id === REVIEW_ROLE && (r.model || r.cli !== activeSession?.command));
           const reviewerCli =
+            installedClis.find((c) => c.id === reviewRole?.cli) ??
             installedClis.find((c) => c.command !== activeSession?.command) ??
             installedClis[0] ??
             null;
@@ -2318,7 +2314,10 @@ export default function App() {
                   onCrossReview={(prompt) => {
                     if (!activeProject || !reviewerCli) return;
                     const existingReviewer = activeProjectSessions.find(
-                      (s) => s.command === reviewerCli.command && s.id !== activeSessionId
+                      (s) =>
+                        s.command === reviewerCli.command &&
+                        s.id !== activeSessionId &&
+                        (!reviewRole?.model || s.modelArgs?.includes(reviewRole.model))
                     );
                     if (existingReviewer) {
                       setSecondarySessionByProject((prev) => ({
@@ -2333,7 +2332,8 @@ export default function App() {
                         activeProject.id,
                         `${reviewerCli.name} (${tr(langRef.current, "리뷰", "Review")})`,
                         reviewerCli.command,
-                        `${prompt}\r`
+                        `${prompt}\r`,
+                        reviewRole && { modelArgs: modelArgs(reviewRole) }
                       );
                     }
                   }}
@@ -2353,6 +2353,12 @@ export default function App() {
         project={modalProject}
         clis={clis}
         customClis={customClis}
+        roles={startRoles}
+        onEditRoles={() => {
+          setModalProjectId(null);
+          setSettingsAtRoles(true);
+          setSettingsOpen(true);
+        }}
         customPresets={
           modalProject ? customPresets.filter((cp) => cp.projectId === modalProject.id) : []
         }
@@ -2389,16 +2395,12 @@ export default function App() {
           from={dialogSession}
           sessions={sessions.filter((s) => s.projectId === dialogSession.projectId)}
           clis={clis}
-          collab={collabIds.includes(dialogSession.projectId)}
+          roles={startRoles}
           canIsolate={
             !dialogSession.worktreePath &&
             Boolean(projects.find((p) => p.id === dialogSession.projectId)?.isGitRepo)
           }
-          onCollab={(on) => setProjectCollab(dialogSession.projectId, on)}
-          onDone={(title, body) => {
-            setTeamIds((prev) => new Set(prev).add(dialogSession.projectId));
-            showNotice(title, body);
-          }}
+          onDone={showNotice}
           onClose={closeSessionDialog}
         />
       )}
@@ -2447,8 +2449,14 @@ export default function App() {
         }}
         customClis={customClis}
         onCustomClis={setCustomClis}
+        roles={roles}
+        onRoles={setOwnRoles}
+        atRoles={settingsAtRoles}
         onShutdownDaemon={handleShutdownDaemon}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsAtRoles(false);
+        }}
       />
 
       {/* Clickable In-App Toasts for Background Agent Status Changes */}

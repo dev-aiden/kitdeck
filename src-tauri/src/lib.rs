@@ -252,6 +252,8 @@ pub fn run() {
             daemon_client::resize_session,
             daemon_client::kill_session,
             daemon_client::set_collab,
+            daemon_client::prompt_session,
+            cli::cli_models,
             daemon_client::collab_request,
             daemon_client::team_board,
             usage::read_usage,

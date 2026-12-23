@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { SessionKindIcon, StatusMark } from "./Icons";
 import { AGENT_CLIS } from "../lib/clis";
-import { collabGuide, collabRequest, withContext, type CollabAction } from "../lib/collab";
+import { collabRequest, withContext, type CollabAction } from "../lib/collab";
 import { displaySessionTitle } from "../lib/i18n";
 import type { TerminalSession } from "../lib/sessions";
+import { roleSummary, type Role } from "../lib/roles";
 import type { UiLanguage } from "../lib/settings";
-import { isWindows, readReplies, submitPrompt, type DetectedCli } from "../lib/tauri";
+import { readReplies, withOldDaemon, type DetectedCli } from "../lib/tauri";
 import { replyCli, terminalText } from "../lib/terminalText";
 import { useDialog } from "../lib/useDialog";
 
@@ -15,10 +16,10 @@ export interface HandOffDialogProps {
   /** Every task of the project. */
   sessions: TerminalSession[];
   clis: DetectedCli[];
+  /** Those that can start now. */
+  roles: Role[];
   /** The project has a commit to copy, and this task is not in a workspace of its own. */
   canIsolate: boolean;
-  collab: boolean;
-  onCollab: (on: boolean) => void;
   onDone: (title: string, body: string) => void;
   onClose: () => void;
 }
@@ -36,9 +37,8 @@ export function HandOffDialog({
   from,
   sessions,
   clis,
+  roles,
   canIsolate,
-  collab,
-  onCollab,
   onDone,
   onClose,
 }: HandOffDialogProps) {
@@ -80,14 +80,7 @@ export function HandOffDialog({
       );
       onClose();
     } catch (err) {
-      // A daemon left running by an older version does not know this request.
-      setError(
-        String(err).includes("unknown variant")
-          ? isKo
-            ? "이전 버전의 백그라운드가 아직 실행 중입니다. 설정에서 모든 세션·데몬 종료를 누른 뒤 다시 해 주세요."
-            : "An older background process is still running. Stop all sessions and the daemon in Settings, then try again."
-          : String(err)
-      );
+      setError(withOldDaemon(lang, err));
       setBusy(false);
     }
   };
@@ -138,6 +131,14 @@ export function HandOffDialog({
               <SessionKindIcon command={s.command} title={s.title} />,
               displaySessionTitle(lang, s.title),
               <StatusMark status={s.status} lang={lang} />
+            )
+          )}
+          {roles.map((r) =>
+            option(
+              `new:${r.name.trim()}`,
+              <SessionKindIcon command={r.cli} />,
+              isKo ? `새 작업: ${r.name}` : `New task: ${r.name}`,
+              <span className="shrink-0 text-xs text-zinc-400">{roleSummary(r)}</span>
             )
           )}
           {installed.map((c) =>
@@ -198,38 +199,6 @@ export function HandOffDialog({
             </span>
           </label>
         )}
-
-        <div className="pt-3 border-t border-hairline space-y-2">
-          <label className="flex items-start gap-2 text-[13px] text-zinc-200">
-            <input
-              type="checkbox"
-              checked={collab}
-              onChange={(e) => onCollab(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span>
-              {isKo ? "에이전트끼리도 서로 맡길 수 있게 하기" : "Let agents hand work to each other too"}
-              <span className="block text-xs text-zinc-400 leading-relaxed">
-                {isKo
-                  ? "이 프로젝트에만 적용됩니다. 구독 사용량이 더 빨리 줄어들 수 있습니다."
-                  : "Only for this project. It can use up your subscription faster."}
-              </span>
-            </span>
-          </label>
-          {collab && (
-            <button
-              type="button"
-              disabled={from.status === "working" || from.status === "blocked"}
-              onClick={() => {
-                void submitPrompt(from.id, collabGuide(lang, isWindows()));
-                onClose();
-              }}
-              className="ml-5 px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 disabled:opacity-45 text-xs text-zinc-200 transition"
-            >
-              {isKo ? "이미 켜져 있던 이 에이전트에게 알려 주기" : "Tell this agent, which was already running"}
-            </button>
-          )}
-        </div>
 
         {error && <p className="text-xs text-rose-300 leading-relaxed">{error}</p>}
 

@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import type { CustomPreset } from "../lib/presets";
 import type { Project } from "../lib/projects";
+import { modelArgs, roleSummary, type Role } from "../lib/roles";
 import type { UiLanguage } from "../lib/settings";
 import type { DetectedCli } from "../lib/tauri";
 import { useDialog } from "../lib/useDialog";
@@ -17,6 +18,7 @@ export interface LaunchOptions {
   isolated?: boolean;
   taskName?: string;
   copyEnv?: boolean;
+  modelArgs?: string[];
 }
 
 export interface NewSessionModalProps {
@@ -25,6 +27,9 @@ export interface NewSessionModalProps {
   project: Project | null;
   clis: DetectedCli[];
   customPresets?: CustomPreset[];
+  /** Those that can start now. */
+  roles: Role[];
+  onEditRoles: () => void;
   onClose: () => void;
   customClis: CustomCli[];
   onInstallCli: (id: CliId) => void;
@@ -46,6 +51,8 @@ export function NewSessionModal({
   clis,
   customClis,
   customPresets = [],
+  roles,
+  onEditRoles,
   onClose,
   onInstallCli,
   onLaunch,
@@ -87,7 +94,18 @@ export function NewSessionModal({
     onClose();
   };
 
+  const selectedRole = roles.find((r) => `role:${r.id}` === selectedSingle);
+
   const handleLaunchSelectedSingle = () => {
+    if (selectedRole) {
+      const command = clis.find((c) => c.id === selectedRole.cli)?.command;
+      onLaunch(selectedRole.name.trim(), command, undefined, {
+        ...launchOpts(),
+        modelArgs: modelArgs(selectedRole),
+      });
+      finishClose();
+      return;
+    }
     const agent = AGENT_CLIS.find((a) => a.id === selectedSingle);
     const cli = clis.find((c) => c.id === selectedSingle && c.installed);
     const custom = customClis.find((c) => c.id === selectedSingle);
@@ -149,6 +167,36 @@ export function NewSessionModal({
         </div>
 
         <div className="px-3 pb-4 space-y-4 max-h-[70vh] overflow-y-auto">
+          <div className="px-2.5 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-zinc-400">
+              <span className="min-w-0 truncate">
+                {isKo ? "역할로 시작" : "Start by role"}
+                {selectedRole && <span className="ml-2 text-zinc-200">{roleSummary(selectedRole)}</span>}
+              </span>
+              <button type="button" onClick={onEditRoles} className="shrink-0 hover:text-zinc-100 transition">
+                {isKo ? "역할 설정" : "Edit roles"}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {roles.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  aria-pressed={selectedRole?.id === r.id}
+                  title={roleSummary(r)}
+                  onClick={() => setSelectedSingle(`role:${r.id}`)}
+                  className={`h-8 px-3 rounded-lg text-[13px] transition ${
+                    selectedRole?.id === r.id
+                      ? "bg-zinc-700 text-zinc-50"
+                      : "bg-zinc-800/60 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
+                  }`}
+                >
+                  {r.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div role="radiogroup" aria-label={isKo ? "도구" : "Tool"} className="space-y-0.5">
             {AGENT_CLIS.map((agent) => {
               const installed = clis.some((c) => c.id === agent.id && c.installed);

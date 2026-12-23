@@ -1,7 +1,7 @@
 #[cfg(target_os = "windows")]
 use crate::cli::resolve_command;
 use crate::cli::resolved_path;
-use crate::collab::{self, Ask, Board, BoardAction, CollabAction, HandedOver, Mailbox, Note};
+use crate::collab::{self, AgentRole, Ask, Board, BoardAction, CollabAction, HandedOver, Mailbox, Note};
 use crate::launch;
 use crate::history::{self, RunningTurns, TurnEvent};
 use crate::osc::{detect_heuristic_prompt, extract_local_url, AgentStatus, OscEvent, OscScanner, StatusSource, StatusUpdate,
@@ -45,6 +45,9 @@ pub struct SessionMeta {
     pub worktree_branch: Option<String>,
     pub detected_url: Option<String>,
     pub status: Option<StatusUpdate>,
+    /// Options that chose its model, used again when the session is resumed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +67,9 @@ pub enum DaemonRequest {
         /// Extra arguments for this start only (e.g. `--continue`), never saved with the session.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         args: Vec<String>,
+        /// The part of `args` that chose the model, saved with the session.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        model_args: Vec<String>,
         worktree_path: Option<String>,
         worktree_branch: Option<String>,
         cols: u16,
@@ -101,6 +107,16 @@ pub enum DaemonRequest {
     SetCollab {
         project_ids: Vec<String>,
         korean: bool,
+        #[serde(default)]
+        roles: Vec<AgentRole>,
+    },
+    /// Type the user's text into an agent, only when its input box is free.
+    Prompt {
+        session_id: String,
+        text: String,
+        /// The text tells it how to work with the other agents.
+        #[serde(default)]
+        guide: bool,
     },
     /// `from` is the session the request comes from; `by_user` when it was made in the app.
     Collab {
@@ -166,6 +182,9 @@ pub enum DaemonResponse {
     Board {
         requests: Vec<HandedOver>,
         notes: Vec<Note>,
+        /// Sessions that were told how to work with the others.
+        #[serde(default)]
+        guided: Vec<String>,
     },
     BoardChanged {
         project_id: String,
@@ -245,6 +264,7 @@ pub(crate) struct DaemonState {
     running_turns: RunningTurns,
     pub(crate) collab: HashSet<String>,
     pub(crate) korean: bool,
+    pub(crate) roles: Vec<AgentRole>,
     pub(crate) board: Board,
     usage: bool,
     /// Requests made by agents since the user last typed, by project.
@@ -444,6 +464,17 @@ fn build_session_command(command: Option<&str>, args: &[String]) -> (CommandBuil
     }
 }
 
+/// One word for the shell line that starts a CLI, e.g. a model name like `opus[1m]`.
+#[cfg(not(target_os = "windows"))]
+fn shell_word(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_=.,:/@+".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 pub(crate) fn spawn_in_daemon(
     state: Arc<Mutex<DaemonState>>,
     req: SessionMeta,
@@ -469,6 +500,8 @@ pub(crate) fn spawn_in_daemon(
         (guard.collab.contains(&req.project_id), guard.usage)
     };
     let extras = launch::extras(req.command.as_deref(), collab, usage);
+    #[cfg(not(target_os = "windows"))]
+    let args = &args.iter().map(|a| shell_word(a)).collect::<Vec<_>>()[..];
     #[cfg_attr(target_os = "windows", allow(unused_mut))]
     let mut args = [&extras.args, args].concat();
     #[cfg(not(target_os = "windows"))]
@@ -510,14 +543,15 @@ pub(crate) fn spawn_in_daemon(
         .map_err(|e| format!("Failed to acquire PTY writer: {e}"))?;
 
     #[cfg(not(target_os = "windows"))]
-    let mail = Mailbox::new(ask);
+    let mut mail = Mailbox::new(ask);
     // npm's .cmd launchers pass arguments through cmd.exe, which would run parts of the text as
     // commands. It is typed in instead, once the CLI is ready for it.
     #[cfg(target_os = "windows")]
-    let mail = match prompt {
+    let mut mail = match prompt {
         Some(prompt) => Mailbox::with_request(prompt, ask),
         None => Mailbox::new(ask),
     };
+    mail.guided = extras.guided;
 
     let session_id = req.session_id.clone();
     let run = Arc::new(());
@@ -932,6 +966,7 @@ fn handle_client(
                         cwd,
                         command,
                         args,
+                        model_args,
                         worktree_path,
                         worktree_branch,
                         cols,
@@ -955,6 +990,7 @@ fn handle_client(
                             worktree_branch,
                             detected_url: None,
                             status: None,
+                            model_args,
                         };
                         match spawn_in_daemon(Arc::clone(&state), meta, &args, None, cols, rows) {
                             Ok(()) => {
@@ -1033,8 +1069,19 @@ fn handle_client(
                         }
                         let _ = sub_tx.send(DaemonResponse::Ok { message: None });
                     }
-                    DaemonRequest::SetCollab { project_ids, korean } => {
+                    DaemonRequest::Prompt { session_id, text, guide } => {
+                        let result = state
+                            .lock()
+                            .map_err(|e| e.to_string())
+                            .and_then(|mut g| collab::prompt(&mut g, &session_id, &text, guide));
+                        let _ = sub_tx.send(match result {
+                            Ok(()) => DaemonResponse::Ok { message: None },
+                            Err(error) => DaemonResponse::Error { error },
+                        });
+                    }
+                    DaemonRequest::SetCollab { project_ids, korean, roles } => {
                         if let Ok(mut g) = state.lock() {
+                            g.roles = roles;
                             g.collab = project_ids.into_iter().collect();
                             g.korean = korean;
                         }
@@ -1050,9 +1097,14 @@ fn handle_client(
                         let result = state
                             .lock()
                             .map_err(|e| e.to_string())
-                            .and_then(|mut g| collab::board(&mut g, &project_id, action));
+                            .and_then(|mut g| {
+                                let (requests, notes) = collab::board(&mut g, &project_id, action)?;
+                                let here = g.sessions.values().filter(|s| s.meta.project_id == project_id);
+                                let guided = here.filter(|s| s.mail.guided).map(|s| s.meta.session_id.clone()).collect();
+                                Ok((requests, notes, guided))
+                            });
                         let _ = sub_tx.send(match result {
-                            Ok((requests, notes)) => DaemonResponse::Board { requests, notes },
+                            Ok((requests, notes, guided)) => DaemonResponse::Board { requests, notes, guided },
                             Err(error) => DaemonResponse::Error { error },
                         });
                     }
@@ -1164,6 +1216,14 @@ pub fn run_daemon() {
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn options_reach_the_cli_as_they_are() {
+        assert_eq!(shell_word("--model"), "--model");
+        assert_eq!(shell_word("opus[1m]"), "'opus[1m]'");
+        assert_eq!(shell_word("a'; rm x"), r"'a'\''; rm x'");
+    }
+
     #[test]
     fn replay_buffer_trims_oldest_chunks_to_cap() {
         let mut buf = ReplayBuffer::new();
@@ -1217,6 +1277,7 @@ mod tests {
                 cwd: std::env::temp_dir().to_string_lossy().into_owned(),
                 command: Some("/bin/sh".into()),
                 args: Vec::new(),
+                model_args: Vec::new(),
                 worktree_path: None,
                 worktree_branch: None,
                 cols: 80,
@@ -1333,6 +1394,7 @@ process.stdout.write('\x1b]7501;?\x1b\\HELLO \ud55c\uae00\x1b]7501;state=idle:ap
                 worktree_branch: None,
                 detected_url: None,
                 status: None,
+            model_args: Vec::new(),
             };
             let args: Vec<String> = if stay { vec!["stay".into()] } else { Vec::new() };
             spawn_in_daemon(Arc::clone(&state), meta, &args, Some((request.into(), Ask { reply_to: "x".into(), request: 1 })), 100, 30).unwrap();
@@ -1392,6 +1454,7 @@ process.stdout.write('\x1b]7501;?\x1b\\HELLO \ud55c\uae00\x1b]7501;state=idle:ap
             worktree_branch: None,
             detected_url: None,
             status: None,
+            model_args: Vec::new(),
         };
         let before = DaemonState {
             interrupted: vec![meta("a", &dir), meta("b", &dir), meta("gone", &dir.join("x"))],

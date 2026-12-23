@@ -8,6 +8,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
 import { markEntered, registerTerminal } from "../lib/terminalText";
+import { assumeSent, outputMeansWork } from "../lib/workGuess";
 import { tr } from "../lib/i18n";
 import { loadCollabProjects } from "../lib/collab";
 import { loadSettings, type UiLanguage } from "../lib/settings";
@@ -35,6 +36,7 @@ export interface TerminalPaneProps {
   cwd: string;
   command?: string;
   args?: string[];
+  modelArgs?: string[];
   initialInput?: string;
   worktreePath?: string;
   worktreeBranch?: string;
@@ -74,6 +76,7 @@ export function TerminalPane({
   cwd,
   command,
   args,
+  modelArgs,
   initialInput,
   worktreePath,
   worktreeBranch,
@@ -346,6 +349,7 @@ export function TerminalPane({
           !oscSupported &&
           !suppressed &&
           heuristicState !== "blocked" &&
+          (heuristicState === "working" || outputMeansWork(sessionId)) &&
           hasVisibleTerminalText(payload.data)
         ) {
           if (heuristicState !== "working") {
@@ -398,6 +402,7 @@ export function TerminalPane({
 
       try {
         if (reattached) {
+          assumeSent(sessionId);
           const attached = await attachSession(sessionId);
           if (attached && !disposed) {
             if (attached.meta.status?.source === "osc") oscSupported = true;
@@ -413,7 +418,8 @@ export function TerminalPane({
             title,
             cwd,
             command,
-            args,
+            args: [...(modelArgs ?? []), ...(args ?? [])],
+            modelArgs,
             worktreePath,
             worktreeBranch,
             cols: term.cols || 80,

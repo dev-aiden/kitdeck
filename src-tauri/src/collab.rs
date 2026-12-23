@@ -221,9 +221,13 @@ pub struct Mailbox {
     had_turn: bool,
     /// Typed in, but the agent has not started on it yet.
     delivering: Option<Instant>,
+    /// Enter was pressed for what is being delivered.
+    entered: bool,
     waiting_for_start: Vec<Ask>,
     waiting_for_end: Vec<Ask>,
     started: Instant,
+    /// It was told how to work with the other agents.
+    pub guided: bool,
 }
 
 impl Mailbox {
@@ -233,9 +237,11 @@ impl Mailbox {
             draft: 0,
             had_turn: false,
             delivering: None,
+            entered: false,
             waiting_for_start: ask.into_iter().collect(),
             waiting_for_end: Vec::new(),
             started: Instant::now(),
+            guided: false,
         }
     }
 
@@ -293,28 +299,78 @@ impl Mailbox {
 
     /// Requests waiting for the answer of the turn that just ended.
     pub fn turn_ended(&mut self) -> Vec<Ask> {
+        // Commands like /clear go back to idle without a turn.
+        if self.entered {
+            self.delivering = None;
+        }
         std::mem::take(&mut self.waiting_for_end)
     }
 
-    /// Whether typing now would land in an empty input box. Never while the CLI asks something:
-    /// Enter would answer the question.
-    fn ready(&self, status: Option<(&AgentStatus, &StatusSource)>, screen: impl Fn() -> String) -> bool {
-        if self.inbox.is_empty() || self.draft > 0 {
-            return false;
+    /// Whether typing now would land in an empty input box, or why not. Never while the CLI asks
+    /// something: Enter would answer the question.
+    fn free(
+        &self,
+        status: Option<(&AgentStatus, &StatusSource)>,
+        screen: impl Fn() -> String,
+    ) -> Result<(), &'static str> {
+        match status {
+            Some((AgentStatus::Blocked, _)) => return Err("reynr:prompt-question"),
+            Some((AgentStatus::Working, _)) => return Err("reynr:prompt-busy"),
+            Some((_, StatusSource::Osc)) => {}
+            _ => return Err("reynr:prompt-unknown"),
         }
         if self.delivering.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
-            return false;
+            return Err("reynr:prompt-busy");
         }
-        match status {
-            Some((AgentStatus::Done | AgentStatus::Idle, StatusSource::Osc)) => {
-                // Asking whether to trust the folder also counts as idle for the CLIs.
-                self.had_turn
-                    || (self.started.elapsed() > FIRST_SCREEN
-                        && !strip_ansi(&screen()).to_lowercase().contains("trust"))
-            }
-            _ => false,
+        if self.draft > 0 {
+            return Err("reynr:prompt-draft");
         }
+        if self.had_turn {
+            return Ok(());
+        }
+        if self.started.elapsed() <= FIRST_SCREEN {
+            return Err("reynr:prompt-busy");
+        }
+        // Asking whether to trust the folder also counts as idle for the CLIs.
+        if strip_ansi(&screen()).to_lowercase().contains("trust") {
+            return Err("reynr:prompt-question");
+        }
+        Ok(())
     }
+
+    fn ready(&self, status: Option<(&AgentStatus, &StatusSource)>, screen: impl Fn() -> String) -> bool {
+        !self.inbox.is_empty() && self.free(status, screen).is_ok()
+    }
+}
+
+/// A name for a kind of work, with the CLI and the model options that do it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentRole {
+    pub name: String,
+    pub cli: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+}
+
+fn find_role(roles: &[AgentRole], name: &str) -> Option<AgentRole> {
+    roles.iter().find(|r| r.name.to_lowercase() == name.trim().to_lowercase()).cloned()
+}
+
+/// Type what the user wrote in the app into an agent. Refused, never queued, when it is not free:
+/// the user sees the reason and still has the text.
+pub fn prompt(state: &mut DaemonState, session_id: &str, text: &str, guide: bool) -> Result<(), String> {
+    let text = printable(text);
+    let sess = state.sessions.get_mut(session_id).filter(|s| is_agent(&s.meta)).ok_or("reynr:prompt-unknown")?;
+    if text.is_empty() {
+        return Ok(());
+    }
+    let status = sess.meta.status.as_ref().map(|s| (&s.status, &s.source));
+    sess.mail.free(status, || sess.replay.snapshot())?;
+    sess.mail.inbox.push_back(Mail { ask: None, text });
+    sess.mail.guided |= guide;
+    let project = sess.meta.project_id.clone();
+    state.agent_requests.remove(&project);
+    Ok(())
 }
 
 fn is_agent(meta: &SessionMeta) -> bool {
@@ -335,19 +391,23 @@ fn clip(text: &str, max: usize) -> String {
 
 /// Escape sequences in a message could press keys in the other terminal.
 fn clean(text: &str) -> Result<String, String> {
-    let text: String = text
-        .replace("\r\n", "\n")
-        .chars()
-        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
-        .collect();
-    let text = text.trim();
+    let text = printable(text);
     if text.is_empty() {
         return Err("The message is empty.".into());
     }
     if text.chars().count() > MAX_MESSAGE_CHARS {
         return Err(format!("The message is longer than {MAX_MESSAGE_CHARS} characters."));
     }
-    Ok(text.to_string())
+    Ok(text)
+}
+
+fn printable(text: &str) -> String {
+    let text: String = text
+        .replace("\r\n", "\n")
+        .chars()
+        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+        .collect();
+    text.trim().to_string()
 }
 
 fn request_text(ko: bool, from: Option<&SessionMeta>, by_user: bool, text: &str) -> String {
@@ -437,6 +497,10 @@ pub fn handle(
                 })
                 .collect();
             lines.sort();
+            if !guard.roles.is_empty() {
+                lines.push("\nRoles for `reynr task start`:".into());
+                lines.extend(guard.roles.iter().map(|r| format!("{}  ({})", r.name, r.cli)));
+            }
             if guard.board.notes_text(&project).is_some() {
                 lines.push("\nThere are shared notes. Read them with `reynr task notes`.".into());
             }
@@ -479,8 +543,13 @@ pub fn handle(
         }
         CollabAction::Start { cli, text, isolated } => {
             let text = clean(&text)?;
+            // The user's roles come first, so that one may be called "codex".
+            let role = find_role(&guard.roles, &cli);
+            let cli = role.as_ref().map_or(cli, |r| r.cli.clone());
             if !AGENT_CLIS.contains(&cli.as_str()) {
-                return Err(format!("Unknown CLI \"{cli}\". Use one of: {}.", AGENT_CLIS.join(", ")));
+                let known: Vec<&str> =
+                    AGENT_CLIS.iter().copied().chain(guard.roles.iter().map(|r| r.name.as_str())).collect();
+                return Err(format!("Unknown CLI or role \"{cli}\". Use one of: {}.", known.join(", ")));
             }
             let running = guard.sessions.values().filter(|s| s.meta.project_id == project).count();
             if running >= MAX_PROJECT_TASKS {
@@ -503,11 +572,13 @@ pub fn handle(
             } else {
                 (me.cwd.clone(), me.worktree_path.clone(), me.worktree_branch.clone())
             };
-            let name = match cli.as_str() {
-                "claude" => "Claude Code",
-                "codex" => "Codex CLI",
+            let name = match (&role, cli.as_str()) {
+                (Some(role), _) => role.name.as_str(),
+                (None, "claude") => "Claude Code",
+                (None, "codex") => "Codex CLI",
                 _ => "Copilot CLI",
             };
+            let model_args = role.as_ref().map(|r| r.args.clone()).unwrap_or_default();
             let meta = SessionMeta {
                 session_id: format!("s-{}", uuid::Uuid::new_v4().simple()),
                 title: format!("{name} ({})", if ko { "맡긴 일" } else { "handed over" }),
@@ -518,6 +589,7 @@ pub fn handle(
                 worktree_path,
                 worktree_branch,
                 project_id: project.clone(),
+                model_args: model_args.clone(),
             };
             let mut prompt = request_text(ko, Some(&me), by_user, &text);
             if let Some(notes) = notes {
@@ -529,7 +601,7 @@ pub fn handle(
                 Err(e) => return Err(e.to_string()),
             };
             let ask = Ask { reply_to: from.to_string(), request };
-            let started = spawn_in_daemon(Arc::clone(state), meta.clone(), &[], Some((prompt, ask)), 120, 32);
+            let started = spawn_in_daemon(Arc::clone(state), meta.clone(), &model_args, Some((prompt, ask)), 120, 32);
             if let Ok(mut guard) = state.lock() {
                 if started.is_err() {
                     guard.board.set_state(&project, request, RequestState::Closed, None);
@@ -664,6 +736,7 @@ pub fn deliver(state: &Arc<Mutex<DaemonState>>) {
         let _ = sess.writer.write_all(format!("\x1b[200~{text}\x1b[201~").as_bytes());
         let _ = sess.writer.flush();
         sess.mail.delivering = Some(Instant::now());
+        sess.mail.entered = false;
         sess.mail.waiting_for_start.extend(mails.into_iter().filter_map(|m| m.ask));
         let (state, id) = (Arc::clone(state), id.clone());
         std::thread::spawn(move || {
@@ -674,6 +747,7 @@ pub fn deliver(state: &Arc<Mutex<DaemonState>>) {
                     if !matches!(sess.meta.status.as_ref().map(|s| &s.status), Some(AgentStatus::Blocked)) {
                         let _ = sess.writer.write_all(b"\r");
                         let _ = sess.writer.flush();
+                        sess.mail.entered = true;
                     }
                 }
             }
@@ -688,8 +762,9 @@ const USAGE: &str = "Work with the other agents of this project in Reynr.
   reynr task list                    Agents in this project and what they are doing
   reynr task read <id> [count]       Last answers of another agent
   reynr task send <id> <message>     Ask another agent; its answer comes back to you as a message
-  reynr task start <cli> <message>   Start a new agent (claude, codex or copilot) with this request
-  reynr task start --isolated <cli> <message>
+  reynr task start <who> <message>   Start a new agent with this request. <who> is claude, codex,
+                                     copilot or a role shown by `list`
+  reynr task start --isolated <who> <message>
                                      The same, on its own copy of the last commit
   reynr task notes                   Shared notes of this project
   reynr task note <text>             Add a shared note
@@ -825,6 +900,35 @@ mod tests {
         assert!(!m.ready(Some((&AgentStatus::Done, &StatusSource::Heuristic)), blank));
         m.typed("draft");
         assert!(!m.ready(Some((&AgentStatus::Done, &osc)), blank));
+    }
+
+    #[test]
+    fn says_why_the_users_text_cannot_be_typed_now() {
+        let mut m = Mailbox::new(None);
+        let osc = StatusSource::Osc;
+        let blank = String::new;
+        assert_eq!(m.free(None, blank), Err("reynr:prompt-unknown"));
+        assert_eq!(m.free(Some((&AgentStatus::Done, &StatusSource::Heuristic)), blank), Err("reynr:prompt-unknown"));
+        m.turn_began();
+        assert_eq!(m.free(Some((&AgentStatus::Blocked, &osc)), blank), Err("reynr:prompt-question"));
+        assert_eq!(m.free(Some((&AgentStatus::Working, &osc)), blank), Err("reynr:prompt-busy"));
+        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank), Ok(()));
+        // Between pasting and Enter an idle report means nothing; after it, the command is done.
+        m.delivering = Some(Instant::now());
+        m.turn_ended();
+        assert_eq!(m.free(Some((&AgentStatus::Idle, &osc)), blank), Err("reynr:prompt-busy"));
+        m.entered = true;
+        m.turn_ended();
+        assert_eq!(m.free(Some((&AgentStatus::Idle, &osc)), blank), Ok(()));
+        m.typed("draft");
+        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank), Err("reynr:prompt-draft"));
+    }
+
+    #[test]
+    fn finds_a_role_by_its_name() {
+        let roles = [AgentRole { name: "Review".into(), cli: "codex".into(), args: vec!["-m".into(), "x".into()] }];
+        assert_eq!(find_role(&roles, " review").unwrap().args, ["-m", "x"]);
+        assert!(find_role(&roles, "claude").is_none());
     }
 
     #[test]

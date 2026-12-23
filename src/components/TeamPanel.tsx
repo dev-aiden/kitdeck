@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { LineIcon } from "./Icons";
-import { onBoardChanged, teamBoard, type BoardAction, type HandedOver, type TeamBoard } from "../lib/collab";
+import { LineIcon, SessionKindIcon } from "./Icons";
+import { collabGuide, onBoardChanged, teamBoard, type BoardAction, type HandedOver, type TeamBoard } from "../lib/collab";
 import { displaySessionTitle } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import type { TerminalSession } from "../lib/sessions";
+import { isWindows, promptSession, withOldDaemon } from "../lib/tauri";
+import { replyCli } from "../lib/terminalText";
 import { Markdown } from "./Markdown";
 
 export interface TeamPanelProps {
@@ -25,7 +27,7 @@ const STATES: Record<HandedOver["state"], { ko: string; en: string; tone: string
 /** Who asked whom for what, and what every agent of the project should know. */
 export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenSession }: TeamPanelProps) {
   const isKo = lang === "ko";
-  const [board, setBoard] = useState<TeamBoard>({ requests: [], notes: [] });
+  const [board, setBoard] = useState<TeamBoard>({ requests: [], notes: [], guided: [] });
   const [open, setOpen] = useState<number | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -37,17 +39,11 @@ export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenS
         setError(null);
         return true;
       } catch (err) {
-        setError(
-          String(err).includes("unknown variant")
-            ? isKo
-              ? "이전 버전의 백그라운드가 아직 실행 중입니다. 설정에서 모든 세션·데몬 종료를 누르면 새 버전으로 바뀝니다."
-              : "An older background process is still running. Stop all sessions and the daemon in Settings to update it."
-            : String(err)
-        );
+        setError(withOldDaemon(lang, err));
         return false;
       }
     },
-    [projectId, isKo]
+    [projectId, lang]
   );
 
   useEffect(() => {
@@ -55,6 +51,23 @@ export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenS
     const stop = onBoardChanged((id) => id === projectId && void act());
     return () => void stop.then((f) => f()).catch(() => {});
   }, [act, projectId]);
+
+  // A task is told as it starts, a moment after it appears here.
+  const agents = sessions.filter((s) => replyCli(s.command));
+  const agentIds = agents.map((s) => s.id).join();
+  useEffect(() => {
+    const timer = setTimeout(() => void act(), 1500);
+    return () => clearTimeout(timer);
+  }, [act, agentIds]);
+
+  const tell = async (sessionId: string) => {
+    try {
+      await promptSession(sessionId, collabGuide(lang, isWindows()), lang, true);
+      await act();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
 
   const task = (id: string, title: string) => {
     const label = displaySessionTitle(lang, title);
@@ -87,6 +100,49 @@ export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenS
           className="mt-0.5 w-4 h-4 accent-blue-500 shrink-0"
         />
       </label>
+
+      {collab && (
+        <section className="px-3.5 py-3 border-b border-hairline">
+          <h3 className="text-zinc-400">{isKo ? "함께 일하는 에이전트" : "Agents working together"}</h3>
+          {agents.length === 0 ? (
+            <p className="mt-2 text-zinc-500 leading-relaxed">
+              {isKo ? "새로 시작한 에이전트가 여기에 나옵니다." : "Agents you start appear here."}
+            </p>
+          ) : (
+            <ul className="mt-1">
+              {agents.map((s) => (
+                <li key={s.id} className="h-8 flex items-center gap-2">
+                  <SessionKindIcon command={s.command} className="w-3.5 h-3.5" />
+                  <span className="flex-1 min-w-0 flex">{task(s.id, s.title)}</span>
+                  {board.guided.includes(s.id) ? (
+                    <span className="shrink-0 text-emerald-300">{isKo ? "참여 중" : "Joined"}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void tell(s.id)}
+                      title={
+                        isKo
+                          ? "켜기 전에 시작한 에이전트입니다. 함께 일하는 방법을 터미널에 입력해 알려 줍니다."
+                          : "This agent hasn't been told yet. Types the instructions into its terminal."
+                      }
+                      className="reynr-btn-soft reynr-btn-small shrink-0"
+                    >
+                      {isKo ? "참여시키기" : "Let it join"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {agents.some((s) => board.guided.includes(s.id)) && (
+            <p className="mt-2 text-zinc-400 leading-relaxed">
+              {isKo
+                ? "이렇게 시켜 보세요: “Codex에게 이 변경의 리뷰를 맡겨줘”"
+                : "Try asking: “Have Codex review this change”"}
+            </p>
+          )}
+        </section>
+      )}
 
       {error && <p role="alert" className="px-3.5 py-2 text-rose-300 leading-relaxed">{error}</p>}
 
