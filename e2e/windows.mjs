@@ -153,7 +153,7 @@ async function escape() {
 }
 async function newTask(label, isolated = null) {
   await side().getByRole("button", { name: /^데모 앱: / }).click();
-  const dialog = page.locator(".reynr-dialog");
+  const dialog = page.locator(".reynr-overlay .reynr-dialog");
   await dialog.getByRole("radio", { name: label }).click();
   if (isolated !== null) {
     await dialog.getByRole("checkbox").first().check();
@@ -680,6 +680,8 @@ async function main() {
     await page.keyboard.press("Control+,");
     await sleep(500);
     await page.getByRole("button", { name: "모든 세션·데몬 종료" }).click();
+    ok("asks first", await until(() => page.getByRole("alertdialog").isVisible(), 3));
+    await page.getByRole("alertdialog").getByRole("button", { name: "모두 종료" }).click();
     await sleep(6000);
     const left = ps("(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'codex|copilot|claude|reynr.*--daemon' -and $_.CommandLine -notmatch 'e2e|powershell' }).CommandLine");
     ok("nothing is left running", left === "", left);
