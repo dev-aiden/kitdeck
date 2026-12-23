@@ -234,6 +234,13 @@ pages.forEach((page, i) => {
 <title>${page.slug ? `${page.en} · Reynr` : "Reynr Docs"}</title>
 <meta name="description" content="${page.den}">
 <link rel="icon" href="@/../img/icon.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Reynr">
+<meta property="og:url" content="https://reynr.dev/docs/${page.slug ? `${page.slug}/` : ""}">
+<meta property="og:title" content="${page.slug ? `${page.en} · Reynr` : "Reynr Docs"}">
+<meta property="og:description" content="${page.den}">
+<meta property="og:image" content="https://reynr.dev/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/jetbrains-mono@5.2.8/index.min.css">
 <link rel="stylesheet" href="@/docs.css">

@@ -9,6 +9,11 @@
 6. 초안의 파일 이름에 새 버전이 있는지 보고 공개한다 (pre-release 끔, latest 켬)
 7. Update Homebrew Cask가 끝나면 `brew upgrade --cask reynr`로 확인한다
 
+### macOS 서명
+- 저장소 Secrets에 다섯 값이 모두 있으면 서명과 공증까지 하고, 하나도 없으면 서명 없이 빌드한다. 일부만 있으면 빌드 전에 멈춘다: `APPLE_CERTIFICATE`(`.p12`를 base64로), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY`(Key ID), `APPLE_API_ISSUER`, `APPLE_API_KEY_P8`(`.p8` 파일 내용)
+- `Check that macOS accepts the app`이 실패하면 초안을 공개하지 않는다
+- 인증서에는 만료일이 있다. 만료되면 새로 만들어 앞의 두 값을 바꾼다. `.p12`, `.p8`, 암호는 저장소에 넣지 않는다
+
 공개한 파일은 바꾸지 않는다. 잘못 냈으면 다음 버전으로 고친다. AI는 사용자가 시킬 때만 PR·머지·릴리스를 한다.
 
 버전: 오류 수정과 작은 개선은 끝자리(0.7.x), 로드맵 단계는 가운데 자리(0.x.0).
@@ -42,7 +47,9 @@ Windows의 기본 동작은 `windows-e2e.yml`이 실제 설치와 진짜 CLI로 
 
 ## 홈페이지
 - `site/`가 홈페이지와 사용 설명서다. `main`에 머지하면 `.github/workflows/pages.yml`이 GitHub Pages에 올린다 (저장소 Settings → Pages → Source가 GitHub Actions여야 한다)
+- 주소는 https://reynr.dev 다. 도메인과 DNS는 Cloudflare에 있고 프록시는 끈다. DNS의 `_github-pages-challenge-reynrhq` TXT는 소유 확인용이라 지우지 않는다
 - 첫 화면은 `site/index.html`을 직접 고친다
+- 링크 미리보기 이미지는 `site/img/share.png`(1200×630)다. 첫 화면의 문구를 바꾸면 이 그림도 다시 만든다
 - 설명서(`site/docs/`)의 HTML과 `search.js`는 만들어진 파일이다. 내용은 `scripts/build-docs.mjs`에서 고치고 `node scripts/build-docs.mjs`를 실행한다. 단축키 표는 `src/lib/shortcuts.ts`에서 읽는다
 - 화면의 버튼 이름이나 단축키를 바꾸면 설명서도 같은 PR에서 고친다
 - 서명된 버전을 배포하면 홈페이지와 설명서에서 `xattr` 줄과 Windows 경고 안내를 지운다

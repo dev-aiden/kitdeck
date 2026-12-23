@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       published: ${{ steps.release.outputs.published }}
+      signed: ${{ steps.apple.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +43,30 @@ jobs:
             echo "published=false" >> "$GITHUB_OUTPUT"
           else
             echo "$out" >&2
+            exit 1
+          fi
+
+      # With all five secrets the macOS app is signed and notarised, with none it is built as before.
+      # Some of them is a mistake that would otherwise only show after a long build.
+      - id: apple
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          missing=()
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_P8; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -eq 0 ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [ ${#missing[@]} -eq 5 ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No Apple secrets, so the macOS app will not be signed."
+          else
+            echo "::error::Missing Apple secrets: ${missing[*]}"
             exit 1
           fi
 
@@ -81,6 +106,27 @@ jobs:
           npm test
           cargo test --manifest-path src-tauri/Cargo.toml
 
+      # Tauri signs and notarises when it finds these. Set only now, so that no earlier step sees them,
+      # and only when they exist, because it takes an empty value for a certificate.
+      - name: Set up Apple signing
+        if: matrix.platform == 'macos-latest' && needs.check.outputs.signed == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEY: ${{ secrets.APPLE_API_KEY }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          umask 077
+          printf '%s\n' "$KEY_P8" > "$RUNNER_TEMP/apple-api-key.p8"
+          {
+            echo "APPLE_CERTIFICATE=$CERTIFICATE"
+            echo "APPLE_CERTIFICATE_PASSWORD=$PASSWORD"
+            echo "APPLE_API_KEY=$KEY"
+            echo "APPLE_API_ISSUER=$ISSUER"
+            echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/apple-api-key.p8"
+          } >> "$GITHUB_ENV"
+
       - name: Build and upload Tauri release artifacts
         uses: tauri-apps/tauri-action@v0
         env:
@@ -91,7 +137,17 @@ jobs:
           releaseBody: |
             See [README.md](https://github.com/reynrhq/reynr#install) for installation notes.
 
-            > Note: Beta builds are not code-signed yet. On macOS, run `xattr -cr /Applications/Reynr.app` once after installing (via Homebrew or `.dmg`); on Windows choose **More info → Run anyway**.
+            ${{ needs.check.outputs.signed == 'true' && '> Note: The macOS app is signed and notarised. Windows builds are not signed yet; choose **More info → Run anyway**.' || '> Note: Beta builds are not code-signed yet. On macOS, run `xattr -cr /Applications/Reynr.app` once after installing (via Homebrew or `.dmg`); on Windows choose **More info → Run anyway**.' }}
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      # Asks macOS itself. When this fails, do not publish the draft.
+      - name: Check that macOS accepts the app
+        if: matrix.platform == 'macos-latest' && needs.check.outputs.signed == 'true'
+        run: |
+          app=$(ls -d src-tauri/target/*/release/bundle/macos/Reynr.app)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          codesign --verify --verbose=2 src-tauri/target/*/release/bundle/dmg/*.dmg
