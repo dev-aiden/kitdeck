@@ -8,6 +8,7 @@ import { FileTabStrip } from "./components/FileTabStrip";
 import { LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { HandOffDialog } from "./components/HandOffDialog";
+import { FirstRunGuide } from "./components/FirstRunGuide";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
 import {
@@ -36,6 +37,7 @@ import { InstallDialog } from "./components/InstallDialog";
 import { forgetConversation } from "./lib/useConversation";
 import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
 import { defaultRoles, loadRoles, modelArgs, REVIEW_ROLE, saveRoles, usableRoles, type Role } from "./lib/roles";
+import { loadFirstRun, saveFirstRun, type FirstRun } from "./lib/firstRun";
 import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
@@ -137,6 +139,8 @@ function loadPanelWidth(key: string, fallback: number, min: number): number {
 }
 
 export default function App() {
+  // First, because it looks at whether anything was saved before.
+  const [firstRun, setFirstRun] = useState<FirstRun>(() => loadFirstRun());
   const [clis, setClis] = useState<DetectedCli[]>([]);
   const [installDialog, setInstallDialog] = useState<CliId | null>(null);
   /** CLIs being installed, each with the terminal that does it. */
@@ -995,6 +999,14 @@ export default function App() {
     );
   });
   const changedCount = git.files.length;
+
+  const updateFirstRun = useCallback((next: FirstRun) => {
+    saveFirstRun(next);
+    setFirstRun(next);
+  }, []);
+  const guideProject = activeProject ?? projects[0] ?? null;
+  const isAgent = (s: TerminalSession) => s.projectId === guideProject?.id && replyCli(s.command) !== null;
+  const guideAgent = activeSession && isAgent(activeSession) ? activeSession : (sessions.filter(isAgent).pop() ?? null);
   const reviewed = useReviewedFiles(git);
   const work = useReviewQueue(sessions, gitRefreshTick, windowFocused ? activeSessionId : null, reviewed);
   const { check: checkReviewed } = work;
@@ -1285,6 +1297,14 @@ export default function App() {
       label: isKo ? "프로젝트 폴더 추가" : "Add project folder",
       keywords: "add folder open project",
       onSelect: () => void handleAddProject(),
+    });
+
+    items.push({
+      id: "act-first-run",
+      group: isKo ? "빠른 실행" : "Quick Actions",
+      label: isKo ? "첫 실행 안내 다시 보기" : "Show the getting started guide",
+      keywords: "help tutorial welcome first run 도움말 처음",
+      onSelect: () => updateFirstRun({ startedAt: Date.now(), ended: false }),
     });
 
     items.push({
@@ -1677,6 +1697,38 @@ export default function App() {
 
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
         <div className="reynr-card flex-1 flex flex-col min-w-60 min-h-0">
+          {!firstRun.ended && (
+            <FirstRunGuide
+              lang={settings.language}
+              startedAt={firstRun.startedAt}
+              hasCli={clis.some((c) => c.installed) || customClis.length > 0}
+              project={guideProject}
+              needsGit={guideProject !== null && git.path === guideProject.path && !git.isRepo}
+              agent={guideAgent}
+              welcome={!activeWorkspaceId}
+              onInstallCli={() => setInstallDialog((clis.find((c) => !c.installed)?.id ?? "claude") as CliId)}
+              onAddFolder={() => void handleAddProject()}
+              onGitStarted={() => setGitRefreshTick((n) => n + 1)}
+              onNewTask={() => guideProject && setModalProjectId(guideProject.id)}
+              onShowAgent={() => {
+                if (!guideAgent) return;
+                setActiveProjectId(guideAgent.projectId);
+                setActiveSessionByProject((prev) => ({ ...prev, [guideAgent.projectId]: guideAgent.id }));
+                showAnswers(guideAgent.id, false);
+                showTerminal();
+              }}
+              onShowTask={(task) => {
+                if (guideProject) setActiveProjectId(guideProject.id);
+                setHistoryFocus({ refName: task.ref_name });
+                setRightTab("history");
+                setRightOpen(true);
+              }}
+              onEnd={() => {
+                updateFirstRun({ ...firstRun, ended: true });
+                focusTerminal();
+              }}
+            />
+          )}
           {visibleTabs.length > 0 && (
             <FileTabStrip
               lang={settings.language}
@@ -1723,7 +1775,7 @@ export default function App() {
                   ))}
                 </ul>
 
-                <div className="flex items-center justify-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleAddProject()}
@@ -1789,7 +1841,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setModalProjectId(activeProject.id)}
-                      className="reynr-btn-primary"
+                      className={firstRun.ended ? "reynr-btn-primary" : "reynr-btn-soft"}
                     >
                       {t(settings.language, "startNewTask")}
                     </button>

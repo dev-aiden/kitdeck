@@ -456,6 +456,24 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Where the first run guide leads: a folder whose Git was just turned on, without a commit.
+    #[test]
+    fn undoes_a_turn_in_a_repository_without_commits() {
+        let dir = std::env::temp_dir().join(format!("reynr-history-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("mine.txt"), "mine\n").unwrap();
+        git(&dir, &["init", "-q"]).unwrap();
+        let root = repo_root(&dir).unwrap();
+
+        let made = turn(&root, || fs::write(root.join("reynr-hello.md"), "hello\n").unwrap()).unwrap();
+        assert_eq!(read_info(&root, &made).files, 1);
+        let done = undo(&root, &made, false).unwrap();
+        assert_eq!((done.undone, done.conflicts.len()), (1, 0));
+        assert!(!root.join("reynr-hello.md").exists());
+        assert_eq!(read(&root, "mine.txt"), "mine\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn overlapping_edits_are_reported_and_left_alone() {
         let root = repo();
