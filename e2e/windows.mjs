@@ -623,12 +623,13 @@ async function main() {
   });
 
   await step("quick chat folder", async () => {
-    await side().getByRole("button", { name: "빠른 질문을 시작할 폴더 바꾸기" }).click();
+    await side().getByRole("button", { name: /^시작할 폴더:/ }).click();
+    await side().getByRole("button", { name: "다른 폴더 고르기…" }).click();
     await sleep(2500);
     desktop("folder dialog");
     // It opens in Documents. Which folder it is does not matter, so just agree.
     ps(`$w=New-Object -ComObject wscript.shell; $w.AppActivate('빠른 질문을 시작할 폴더 선택'); Start-Sleep -m 400; $w.SendKeys('{ENTER}'); Start-Sleep 1`);
-    ok("folder chosen in the Windows dialog", await until(() => side().getByText("Documents", { exact: true }).first().isVisible(), 6));
+    ok("folder chosen in the Windows dialog", await until(() => side().getByRole("button", { name: "시작할 폴더: Documents" }).isVisible(), 6));
     await side().getByRole("button", { name: "프로젝트 없이 셸 열기" }).click();
     ok("starts there", await until(async () => (await sessions()).some((s) => /\\Documents$/i.test(s.cwd)), 10), (await sessions()).map((s) => s.cwd));
   }, true);
