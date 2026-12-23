@@ -23,6 +23,7 @@ export interface RepliesPaneProps {
   /** Changes when the keyboard should go to the question box; null while something else is in front. */
   focusRequest: number | null;
   onShowTerminal: () => void;
+  onRenew: () => void;
 }
 
 /**
@@ -39,6 +40,7 @@ export default function RepliesPane({
   jump,
   focusRequest,
   onShowTerminal,
+  onRenew,
 }: RepliesPaneProps) {
   const replies = useConversation({ sessionId, cli, cwd, status }, true, REFRESH_MS);
   const turns = replies?.turns ?? [];
@@ -206,6 +208,7 @@ export default function RepliesPane({
         focusRequest={focusRequest}
         onSent={(text) => setSent({ text, after: lastPrompt })}
         onShowTerminal={onShowTerminal}
+        onRenew={onRenew}
       />
     </div>
   );

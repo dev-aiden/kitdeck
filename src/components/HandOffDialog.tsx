@@ -6,8 +6,9 @@ import { displaySessionTitle } from "../lib/i18n";
 import type { TerminalSession } from "../lib/sessions";
 import { roleSummary, type Role } from "../lib/roles";
 import type { UiLanguage } from "../lib/settings";
-import { readReplies, withOldDaemon, type DetectedCli } from "../lib/tauri";
+import { oldDaemonMessage, readReplies, withOldDaemon, type DetectedCli } from "../lib/tauri";
 import { replyCli, terminalText } from "../lib/terminalText";
+import { renewLabel } from "./RenewDialog";
 import { useDialog } from "../lib/useDialog";
 
 export interface HandOffDialogProps {
@@ -21,6 +22,7 @@ export interface HandOffDialogProps {
   /** The project has a commit to copy, and this task is not in a workspace of its own. */
   canIsolate: boolean;
   onDone: (title: string, body: string) => void;
+  onRenew: () => void;
   onClose: () => void;
 }
 
@@ -40,6 +42,7 @@ export function HandOffDialog({
   roles,
   canIsolate,
   onDone,
+  onRenew,
   onClose,
 }: HandOffDialogProps) {
   const isKo = lang === "ko";
@@ -200,7 +203,16 @@ export function HandOffDialog({
           </label>
         )}
 
-        {error && <p className="text-xs text-rose-300 leading-relaxed">{error}</p>}
+        {error && (
+          <div role="alert" className="text-xs text-rose-300 leading-relaxed">
+            <p>{error}</p>
+            {error === oldDaemonMessage(lang) && (
+              <button type="button" onClick={onRenew} className="reynr-btn-soft mt-2 block">
+                {renewLabel(lang)}
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="flex justify-end gap-2">
           <button

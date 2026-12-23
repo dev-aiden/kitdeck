@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
+import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
-import { promptSession, type AgentStatus } from "../lib/tauri";
+import { oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
 
 /** Unsent text of each session, kept while the terminal is shown. */
 const drafts = new Map<string, string>();
@@ -16,10 +17,11 @@ export interface ComposerProps {
   focusRequest: number | null;
   onSent: (text: string) => void;
   onShowTerminal: () => void;
+  onRenew: () => void;
 }
 
 /** Types into the agent's own terminal. Questions the CLI asks are answered there, never here. */
-export function Composer({ lang, sessionId, status, focusRequest, onSent, onShowTerminal }: ComposerProps) {
+export function Composer({ lang, sessionId, status, focusRequest, onSent, onShowTerminal, onRenew }: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(sessionId) ?? "");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -93,14 +95,19 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
     <div className="shrink-0 px-7 pt-2 pb-3">
       <div className="max-w-[760px] mx-auto">
         {hint && (
-          <p role="status" className={`mb-1.5 flex items-center gap-2 text-xs ${error ? "text-amber-300" : "text-zinc-400"}`}>
+          <p role="status" className={`mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs ${error ? "text-amber-300" : "text-zinc-400"}`}>
             <span className="min-w-0">{hint}</span>
+            {error === oldDaemonMessage(lang) && (
+              <button type="button" onClick={onRenew} className="reynr-btn-soft reynr-btn-small shrink-0">
+                {renewLabel(lang)}
+              </button>
+            )}
             {error === backendMessage(lang, "reynr:prompt-draft") && (
               <button type="button" onClick={() => void send(true)} className="shrink-0 text-zinc-200 hover:underline">
                 {tr(lang, "이어서 보내기", "Send both")}
               </button>
             )}
-            {(error || status === "blocked") && (
+            {(error || status === "blocked") && error !== oldDaemonMessage(lang) && (
               <button type="button" onClick={onShowTerminal} className="shrink-0 text-zinc-200 hover:underline">
                 {tr(lang, "터미널로 가기", "Go to the terminal")}
               </button>

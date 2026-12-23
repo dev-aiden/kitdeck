@@ -460,10 +460,13 @@ export async function promptSession(
 
 /** A daemon left running by an older version does not know newer requests. */
 export function withOldDaemon(lang: UiLanguage, err: unknown): string {
-  if (!String(err).includes("unknown variant")) return String(err);
+  return String(err).includes("unknown variant") ? oldDaemonMessage(lang) : String(err);
+}
+
+export function oldDaemonMessage(lang: UiLanguage): string {
   return lang === "ko"
-    ? "이전 버전의 백그라운드가 아직 실행 중입니다. 설정에서 모든 세션·데몬 종료를 누른 뒤 다시 해 주세요."
-    : "An older background process is still running. Stop all sessions and the daemon in Settings, then try again.";
+    ? "이전 버전의 백그라운드가 아직 실행 중이라 보낼 수 없습니다."
+    : "This needs the new version, but an older background process is still running.";
 }
 
 export interface CliModel {
@@ -490,6 +493,12 @@ export async function killSession(sessionId: string): Promise<void> {
 export async function shutdownDaemon(): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke("shutdown_daemon");
+}
+
+/** Whether sessions still run in the background process of an older version. */
+export async function daemonOutdated(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("daemon_outdated");
 }
 
 /** 로컬 개발 서버 포트가 열려 있는지. 브라우저(개발 모드)에서는 알 수 없으므로 true. */

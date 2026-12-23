@@ -40,6 +40,8 @@ export interface TerminalSession {
   worktreePath?: string;
   worktreeBranch?: string;
   reattached?: boolean;
+  /** Counts how often it was started again under the same id. */
+  run?: number;
   changedFilesCount?: number;
   status: AgentStatus;
   statusMessage: string | null;
