@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/jetbrains-mono@5.2.8/index.min.css">
 <style>
-:root{color-scheme:dark;--night:#06191f;--deep:#0a262d;--teal:#123c45;--mist:#a9c8c9;--snow:#f2f8f6;--coral:#f08a5d;--mint:#8fe0d4;--dawn:#fdf1e6;--ink:#10262c;--mono:"JetBrains Mono Variable","JetBrains Mono",Menlo,Consolas,monospace}
+:root{color-scheme:dark;--night:#06191f;--deep:#0a262d;--teal:#123c45;--mist:#a9c8c9;--snow:#f2f8f6;--coral:#f08a5d;--mint:#8fe0d4;--dawn:#fdf1e6;--soft:#7fa3a6;--rule:#ffffff17;--panel:#0a2027;--ink:#10262c;--mono:"JetBrains Mono Variable","JetBrains Mono",Menlo,Consolas,monospace}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:80px}
 body{margin:0;background:var(--night);color:var(--snow);font:17px/1.6 "Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;overflow-wrap:break-word;overflow-x:clip;-webkit-font-smoothing:antialiased}
@@ -24,26 +24,26 @@ html[lang=ko] body{word-break:keep-all}
 html[lang=en] body [lang=ko]:not(#lang),html[lang=ko] body [lang=en]:not(#lang){display:none}
 a{color:inherit}img{display:block;max-width:100%;height:auto}h1,h2,h3,p,ul,ol,dl,dd,pre{margin:0}ul,ol{padding:0;list-style:none}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
-h1,h2{font-weight:700;letter-spacing:-.038em;line-height:1.08;text-wrap:balance}
-h1{font-size:clamp(40px,6.6vw,84px)}h2{font-size:clamp(32px,4.6vw,58px)}
-h3{font-size:clamp(20px,1.9vw,25px);font-weight:660;letter-spacing:-.022em;line-height:1.3}
+h1,h2{font-weight:620;letter-spacing:-.036em;line-height:1.14;text-wrap:balance}
+h1{font-size:clamp(38px,5.6vw,72px)}h2{font-size:clamp(29px,3.5vw,46px)}h2 i,h1 i{font-style:normal;color:var(--soft)}
+h3{font-size:clamp(18px,1.5vw,20px);font-weight:620;letter-spacing:-.022em;line-height:1.3}
 @media(max-width:1000px){.moon{display:none}}
-.wrap{width:min(1240px,100% - 40px);margin-inline:auto}
+.wrap{width:min(1180px,100% - 40px);margin-inline:auto}
 :focus-visible{outline:3px solid var(--coral);outline-offset:3px;border-radius:8px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;padding:0 24px;border-radius:26px;font-weight:620;font-size:16px;line-height:1;text-decoration:none;transition:background .2s,transform .2s}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:0 20px;border-radius:12px;font-weight:600;font-size:15.5px;line-height:1;text-decoration:none;transition:background .2s,transform .2s}
 .btn:hover{transform:translateY(-2px)}.btn svg{width:18px}
-.solid{background:var(--snow);color:var(--ink)}.solid:hover{background:#fff}.line{background:#ffffff1a}.line:hover{background:#ffffff2b}
+.solid{background:var(--snow);color:var(--ink)}.solid:hover{background:#fff}.line{background:#0c2d36;box-shadow:inset 0 0 0 1px #ffffff2e}.line:hover{background:#143f4a}
 
 nav{position:sticky;top:0;z-index:20;height:0}
-nav .wrap{display:flex;align-items:center;gap:4px;height:72px}
+nav .wrap{display:flex;align-items:center;gap:2px;height:64px}
 nav a,nav button{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:22px;text-decoration:none;font-size:15px;color:#d5e5e4;white-space:nowrap}
 nav a:hover,nav button:hover{color:#fff}
-nav .logo{margin-right:auto;padding-left:0;gap:10px;font-size:20px;font-weight:700;letter-spacing:-.02em;color:#fff}nav .logo img{width:34px}
-nav .get{background:var(--snow);color:var(--ink);font-weight:620}nav .get:hover{color:var(--ink);background:#fff}
-nav::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:72px;background:var(--bar,transparent);transition:background .3s}
+nav .logo{margin-right:auto;padding-left:0;gap:9px;font-size:18px;font-weight:640;letter-spacing:-.02em;color:#fff}nav .logo img{width:30px}
+nav .get{background:var(--snow);color:var(--ink);font-weight:600;border-radius:11px;min-height:40px;margin-left:6px}nav .get:hover{color:var(--ink);background:#fff}
+nav::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:64px;background:var(--bar,transparent);box-shadow:0 1px 0 var(--barline,transparent);backdrop-filter:var(--blur,none);transition:background .3s}
 
 /* night */
-.hero{position:relative;overflow:clip;background:linear-gradient(#051419 0,#0a2a33 34%,#1a5660 60%,#4b9490 76%,#0b2b33 90%);padding-top:clamp(104px,12vw,158px);isolation:isolate}
+.hero{position:relative;overflow:clip;background:linear-gradient(#051419 0,#0a2a33 34%,#1a5660 60%,#4b9490 76%,#0b2b33 90%,var(--night));padding-top:clamp(104px,12vw,158px);isolation:isolate}
 .sky,.sky svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
 .sky svg{overflow:visible}.hero .sky svg{top:auto;bottom:310px;height:min(1000px,75%)}
 .star{animation:tw 5s ease-in-out infinite}.star:nth-child(3n){animation-delay:-2s}.star:nth-child(3n+1){animation-delay:-3.6s}
@@ -51,9 +51,9 @@ nav::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:72px;b
 .fly{position:absolute;width:5px;height:5px;border-radius:50%;background:#ffd9a3;animation:fly 11s ease-in-out infinite}
 @keyframes fly{0%,100%{transform:translate(0,0);opacity:0}15%{opacity:.95}40%{transform:translate(46px,-58px);opacity:.3}60%{transform:translate(-22px,-96px);opacity:.95}85%{transform:translate(-60px,-44px);opacity:.2}}
 .say{text-align:center;position:relative}
-.say p{max-width:35em;margin:24px auto 0;font-size:clamp(17px,1.55vw,21px);color:#cfe1e1;text-wrap:balance}
+.say p{max-width:35em;margin:24px auto 0;font-size:clamp(17px,1.4vw,19px);color:#c3d8d9;text-wrap:balance}
 .cta{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:34px}
-.say small{display:block;margin-top:18px;font-size:14px;color:#a9c6c7}
+.say small .ver{margin-right:.7em}.say small{display:block;margin-top:18px;font-size:14px;color:#a9c6c7}
 .stage{position:relative;margin-top:clamp(140px,15vw,190px);padding-bottom:clamp(40px,6vw,84px)}
 .fox{display:block;overflow:visible}
 .stage .perch{position:absolute;z-index:3;left:50%;bottom:calc(100% - 15px);width:clamp(140px,15.5vw,196px);margin-left:calc(clamp(140px,15.5vw,196px)/-2);animation:up .9s cubic-bezier(.2,1.5,.4,1) both}
@@ -99,7 +99,7 @@ nav::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:72px;b
 .under button{min-height:44px;padding:0 16px;border-radius:22px;background:#0b2a32;font-size:14px;font-weight:600}.under button:hover{background:#123c45}
 
 /* one layer out */
-.pull{height:290vh;background:linear-gradient(#0b2b33,var(--night) 12%)}
+.pull{height:230vh}
 .pin{position:sticky;top:0;height:100vh;height:100svh;overflow:clip;display:grid;align-items:center}
 .pin .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);align-items:center;gap:30px}
 .steps{margin-top:34px;display:grid;gap:22px;max-width:27em}.steps li{padding-left:22px;position:relative;color:#8fabad;transition:color .4s}
@@ -111,15 +111,15 @@ nav::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:72px;b
 .sheet b{display:block;font:650 18px/1.4 "Pretendard Variable",Pretendard,sans-serif;color:#fff}.sheet span{display:block;white-space:nowrap;overflow:hidden}
 .sheet .add{color:#9cebbc}.sheet .del{color:#ffb3a0}
 .s0{background:#0d2f37}.s1{transform:translateZ(calc(34px + var(--o)*66px))}
-.s2{background:var(--coral);color:#40180a;box-shadow:inset 0 0 0 1.5px #ffc1a0,-10px 12px 0 #0004;transform:translateZ(calc(68px + var(--o)*132px)) translate(calc(var(--x)*150px),calc(var(--x)*270px)) rotate(calc(var(--x)*8deg));opacity:calc(1 - var(--c))}.s2 b{color:#2a0f05}.s2 .add,.s2 .del{color:#40180a}
+.s2{background:var(--coral);color:#40180a;box-shadow:inset 0 0 0 1.5px #ffc1a0,-10px 12px 0 #0004;transform:translateZ(calc(68px + var(--o)*132px)) translate(calc(var(--x)*150px),calc(var(--x)*225px)) rotate(calc(var(--x)*8deg));opacity:calc(1 - var(--c))}.s2 b{color:#2a0f05}.s2 .add,.s2 .del{color:#40180a}
 .s3{background:#1c5862;transform:translateZ(calc(102px + var(--o)*198px - var(--c)*132px))}
 
 /* features */
-.feats{background:var(--teal);padding-block:clamp(80px,10vw,150px)}
-.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;margin-top:clamp(40px,5vw,68px)}
-.t{border-radius:28px;background:#0b2a32;padding:clamp(22px,2.6vw,36px);display:flex;flex-direction:column;gap:26px;overflow:hidden;grid-column:span 5}.t.w{grid-column:span 7}
-.t p{margin-top:8px;color:var(--mist);font-size:16px;max-width:34em}
-.view{flex:1;min-height:270px;position:relative;display:grid;align-content:center}
+.feats{padding-block:clamp(40px,5vw,70px) clamp(70px,8vw,120px)}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;margin-top:clamp(32px,4vw,52px)}
+.t{border-radius:18px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--rule);padding:clamp(20px,2.2vw,30px);display:flex;flex-direction:column;gap:20px;overflow:hidden;grid-column:span 5}.t.w{grid-column:span 7}
+.t p{margin-top:6px;color:var(--mist);font-size:15.5px;max-width:34em}
+.view{flex:1;min-height:232px;position:relative;display:grid;align-content:center}
 .diff{display:grid;grid-template-columns:1fr 1fr;gap:6px;font:13px/2 var(--mono)}.diff div{background:#081c22;border-radius:12px;padding:14px 0;overflow:hidden}
 .diff span{display:block;padding:0 16px;white-space:nowrap;color:#a9c0c1}.diff .del{background:#7d2f2b70;color:#ffc9c0}.diff .add{background:#1f6b4b80;color:#c5f5d8}
 .note{position:absolute;right:5%;bottom:2px;max-width:290px;background:var(--snow);color:var(--ink);border-radius:16px 16px 4px 16px;padding:12px 16px;font-size:15px;line-height:1.45;animation:note 7s infinite}
@@ -138,34 +138,31 @@ nav::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:72px;b
 @keyframes back{0%,48%{transform:translateX(calc(100cqw - 100%));opacity:0}55%{transform:translateX(calc(100cqw - 100%));opacity:1}84%,94%{transform:none;opacity:1}100%{transform:none;opacity:0}}
 .keys{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.keys kbd{min-width:70px;height:70px;padding:0 18px;border-radius:17px;background:var(--snow);color:var(--ink);box-shadow:0 7px 0 #8fb0b1;font:650 22px/70px "Pretendard Variable",Pretendard,sans-serif;text-align:center;transition:transform .12s,box-shadow .12s}
 .keys.down kbd{transform:translateY(6px);box-shadow:0 1px 0 #8fb0b1}.act{text-align:center;margin-top:28px!important;font-size:18px;font-weight:600;color:#fff!important;max-width:none!important}
-.real{margin-top:clamp(70px,9vw,130px);display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:clamp(28px,4vw,60px);align-items:center}
-.real>div:first-child{margin-left:calc((100vw - min(1240px,100vw - 40px))/-2);border-radius:0 20px 20px 0;overflow:hidden;box-shadow:0 0 0 1px #ffffff24,0 30px 70px #03141a80}.real img{width:100%}
-.real dl{display:grid;gap:20px}.real dt{font-weight:660;font-size:18px}.real dd{color:#bdd5d6;font-size:16px}
 
 /* no servers */
-.trust{background:var(--deep);padding-block:clamp(80px,10vw,150px)}.trust h2+p{margin-top:20px;font-size:19px;color:var(--mist);max-width:35em}
+.trust{padding-block:clamp(70px,8vw,120px)}.trust h2+p{margin-top:16px;font-size:17px;color:var(--mist);max-width:35em}
 .flow{display:grid;grid-template-columns:minmax(0,2.3fr) 120px minmax(0,1fr);align-items:center;margin-top:56px}
-.pc{border:2px solid #2f616a;border-radius:30px;padding:22px 26px 30px}.pc>p,.co p{font-size:15px;color:var(--mist)}.in{display:grid;grid-template-columns:minmax(0,1fr) 100px minmax(0,1fr);align-items:center;margin-top:14px}
-.box{border-radius:20px;background:var(--teal);padding:24px 22px;font-size:15px;line-height:1.5;color:var(--mist)}.box b,.co b{display:block;font-size:21px;line-height:1.35;color:#fff}.box.wht{background:var(--snow);color:#52666b}.box.wht b{color:var(--ink)}
-.co{border-radius:30px;background:#0f3139;padding:28px 24px}
-.wire{height:3px;margin:0 12px;background:#2f616a;border-radius:2px;position:relative;container-type:inline-size}.wire::before,.wire::after{content:"";position:absolute;top:-4px;left:0;width:11px;height:11px;border-radius:50%;background:var(--mint);animation:wire 2.6s linear infinite}.wire::after{background:var(--coral);animation-delay:-1.3s;animation-direction:reverse}
+.pc{border:1px solid #2f616a;border-radius:20px;padding:22px 26px 30px}.pc>p,.co p{font-size:15px;color:var(--mist)}.in{display:grid;grid-template-columns:minmax(0,1fr) 100px minmax(0,1fr);align-items:center;margin-top:14px}
+.box{border-radius:14px;background:var(--teal);padding:24px 22px;font-size:15px;line-height:1.5;color:var(--mist)}.box b,.co b{display:block;font-size:21px;line-height:1.35;color:#fff}.box.wht{background:var(--snow);color:#52666b}.box.wht b{color:var(--ink)}
+.co{border-radius:20px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--rule);padding:28px 24px}
+.wire{height:2px;margin:0 12px;background:#2f616a;border-radius:2px;position:relative;container-type:inline-size}.wire::before,.wire::after{content:"";position:absolute;top:-4px;left:0;width:11px;height:11px;border-radius:50%;background:var(--mint);animation:wire 2.6s linear infinite}.wire::after{background:var(--coral);animation-delay:-1.3s;animation-direction:reverse}
 @keyframes wire{0%{transform:none;opacity:0}15%,85%{opacity:1}100%{transform:translateX(calc(100cqw - 11px));opacity:0}}
-.no3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 44px;margin-top:52px;color:var(--mist);font-size:16px}.no3 b{display:block;font-size:19px;color:#fff}
+.no3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 44px;margin-top:52px;color:var(--mist);font-size:16px}.no3 b{display:block;font-weight:620;font-size:17px;color:#fff}
 
 /* morning */
 .morn{background:var(--dawn);color:var(--ink);color-scheme:light;padding-block:clamp(80px,10vw,140px)}
 .cols{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:clamp(30px,6vw,90px);align-items:start}.cols+.cols{margin-top:clamp(80px,9vw,130px)}
 .cols h2+p{margin-top:18px;color:#566a6e;font-size:18px}
-.dl{display:flex;align-items:center;gap:18px;min-height:84px;padding:12px 26px;border-radius:24px;background:#fff;text-decoration:none;transition:transform .2s;margin-bottom:10px}.dl:hover{transform:translateY(-2px)}.dl>svg{width:26px;flex:none}.dl p{flex:1;font-weight:650;font-size:18px;line-height:1.35}.dl small{display:block;font-size:14px;font-weight:400;color:#566a6e}
-.brew{border-radius:24px;background:var(--teal);color:#fff;padding:20px 26px 24px}.brew p{display:flex;justify-content:space-between;align-items:center;color:#c5dadb;font-size:15px}.brew button{min-height:44px;padding:0 18px;border-radius:22px;background:#ffffff1f;font-size:14px;font-weight:600;color:#fff}
+.dl{display:flex;align-items:center;gap:18px;min-height:76px;padding:12px 22px;border-radius:16px;background:#fff;text-decoration:none;transition:transform .2s;margin-bottom:10px}.dl:hover{transform:translateY(-2px)}.dl>svg{width:26px;flex:none}.dl p{flex:1;font-weight:650;font-size:18px;line-height:1.35}.dl small{display:block;font-size:14px;font-weight:400;color:#566a6e}
+.brew{border-radius:16px;background:var(--teal);color:#fff;padding:20px 26px 24px}.brew p{display:flex;justify-content:space-between;align-items:center;color:#c5dadb;font-size:15px}.brew button{min-height:44px;padding:0 18px;border-radius:22px;background:#ffffff1f;font-size:14px;font-weight:600;color:#fff}
 pre{overflow-x:auto;font:14px/1.85 var(--mono);margin-top:8px}
-details{border-top:1.5px solid #e6d3c4}details:last-child{border-bottom:1.5px solid #e6d3c4}
-summary{display:flex;justify-content:space-between;align-items:center;gap:18px;min-height:70px;padding:14px 2px;font-weight:640;font-size:19px;line-height:1.4;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+details{border-top:1px solid #e6d3c4}details:last-child{border-bottom:1px solid #e6d3c4}
+summary{display:flex;justify-content:space-between;align-items:center;gap:18px;min-height:62px;padding:12px 2px;font-weight:600;font-size:17.5px;line-height:1.4;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
 summary::after{content:"";width:10px;height:10px;margin-right:6px;flex:none;border:solid #9c5a3b;border-width:0 2px 2px 0;transform:translateY(-3px) rotate(45deg);transition:transform .25s}[open] summary::after{transform:translateY(3px) rotate(-135deg)}
 details p{padding:0 44px 24px 2px;color:#566a6e}
 footer{position:relative;overflow:clip;isolation:isolate;color:var(--ink);background:linear-gradient(var(--dawn),#fbd3b4 40%,#f4a57d 80%);padding-top:clamp(20px,4vw,60px)}
 footer .sky svg{top:auto;bottom:0;height:min(560px,64%)}
-.bye{text-align:center;padding-bottom:clamp(280px,27vw,360px)}.bye .solid{background:var(--ink);color:#fff}.bye .line{background:#10262c1c}
+.bye{text-align:center;padding-bottom:clamp(280px,27vw,360px)}.bye .solid{background:var(--ink);color:#fff}.bye .line{background:#10262c1c;box-shadow:inset 0 0 0 1px #10262c30}
 footer .perch{position:absolute;left:50%;bottom:92px;width:clamp(150px,16vw,210px);margin-left:calc(clamp(150px,16vw,210px)/-2)}
 .foot{position:absolute;inset:auto 0 0;color:#c5dadb;font-size:15px}.foot .wrap{display:flex;flex-wrap:wrap;gap:0 26px;align-items:center;min-height:76px}.foot p{margin-right:auto}.foot a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}.foot a:hover{color:#fff}
 
@@ -177,11 +174,42 @@ footer .perch{position:absolute;left:50%;bottom:92px;width:clamp(150px,16vw,210p
  .stage .app{border-radius:16px}.job button{min-height:44px}
  .pull{height:250vh}.pin .wrap{grid-template-columns:minmax(0,1fr);gap:0;align-content:center}.space{order:-1;height:40svh}.deck{zoom:.56}.steps{margin-top:18px;gap:12px}.steps b{font-size:17px}.steps li{font-size:15px;line-height:1.45}.pin h2{font-size:30px}
  .t,.t.w{grid-column:1/-1;border-radius:24px}.view{min-height:240px}
- .real,.cols,.flow,.no3,.in{grid-template-columns:minmax(0,1fr)}footer .sky svg{bottom:56px}.real>div:first-child{margin-inline:-20px;border-radius:0}.real img{width:190%;max-width:none;margin-left:-90%}
+ .cols,.flow,.no3,.in{grid-template-columns:minmax(0,1fr)}footer .sky svg{bottom:56px}
  .flow>.wire,.in>.wire{display:none}.flow,.in{gap:12px}.under span{max-width:19em;line-height:1.4}
 }
 @media(max-width:480px){.msg{font-size:13px;padding:7px 11px}.who span{width:62px;height:62px;border-radius:20px}.who svg{width:28px}.lane{margin-inline:8px}.diff{font-size:11px}.diff span{padding:0 10px}.keys kbd{min-width:58px;height:58px;line-height:58px;font-size:18px;padding:0 13px}.cta .btn{width:100%}nav .lng{padding:0 8px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}.fly{display:none}.msg.a{left:0}.msg.b{left:auto;right:0}.wire::before{opacity:1}.wire::after{left:auto;right:0}}
+
+/* facts, clips, details, comparison */
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.facts li{padding:26px 24px;color:var(--mist);font-size:15px;line-height:1.5}.facts li+li{border-left:1px solid var(--rule)}.facts li:first-child{padding-left:0}
+.facts b{display:block;font-size:30px;line-height:1.2;font-weight:560;letter-spacing:-.03em;color:#fff;margin-bottom:4px}
+.tour{padding-block:clamp(80px,9vw,130px) clamp(20px,3vw,40px)}
+.pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:clamp(30px,4vw,48px) 0 22px}
+.pick button{text-align:left;padding:16px 0 0;border-top:2px solid var(--rule);position:relative;color:var(--soft);font-size:15.5px;line-height:1.5;display:flex;flex-direction:column;justify-content:flex-start;transition:color .25s}
+.pick b{display:block;font-size:18px;font-weight:620;color:#a9c8c9;transition:color .25s}.pick button:hover b,.pick [aria-selected=true] b{color:#fff}.pick [aria-selected=true]{color:var(--mist)}
+.pick button::before{content:"";position:absolute;left:0;top:-2px;width:100%;height:2px;background:var(--coral);transform:scaleX(var(--p,0));transform-origin:0 0}
+.reel{position:relative;border-radius:16px;overflow:hidden;background:#090b0c;box-shadow:0 0 0 1px #ffffff1f,0 40px 100px #020b0e99;aspect-ratio:1920/1166}
+.reel video{display:block;width:100%;height:100%;object-fit:cover}
+.reelbar{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:10px;font-size:14.5px;color:var(--soft)}
+.reelbar button,.reelbar a,.more{display:inline-flex;align-items:center;min-height:44px;color:var(--mist);font-weight:560;text-decoration:underline;text-decoration-color:#ffffff33;text-underline-offset:5px}.reelbar button:hover,.reelbar a:hover,.more:hover{color:#fff}
+.all{padding-block:0 clamp(70px,8vw,120px)}
+.list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:clamp(30px,4vw,48px);border-top:1px solid var(--rule)}
+.list a{display:block;padding:22px 28px 24px 0;border-bottom:1px solid var(--rule);text-decoration:none;color:var(--soft);font-size:15px;line-height:1.55;transition:color .2s}
+.list b{display:block;font-size:16.5px;font-weight:600;color:var(--snow);margin-bottom:3px}.list a:hover{color:var(--mist)}.list a:hover b{color:var(--mint)}
+.vs{padding-block:0 clamp(40px,5vw,70px)}
+.vs table{width:100%;border-collapse:collapse;margin-top:clamp(30px,4vw,48px);font-size:16px;line-height:1.5}
+.vs th,.vs td{padding:17px 24px;text-align:left;border-bottom:1px solid var(--rule);font-weight:400;color:var(--soft);vertical-align:top}.vs tbody th{padding-left:0;color:var(--mist);width:32%}
+.vs thead th{color:var(--soft);font-size:15px;border-top:1px solid var(--rule)}.vs .us{background:var(--panel);color:#fff;font-weight:560}.vs thead .us{font-weight:640}
+.vs small{display:block;margin-top:14px;font-size:14px;color:var(--soft)}.ver{color:inherit;text-underline-offset:4px;text-decoration-color:#ffffff40}
+@media(max-width:800px){
+ .facts{grid-template-columns:repeat(2,minmax(0,1fr))}.facts li{padding:18px 14px}.facts li:nth-child(odd){border-left:0;padding-left:0}.facts li:nth-child(n+3){border-top:1px solid var(--rule)}.facts b{font-size:25px}.facts br{display:none}
+ .pick{gap:12px}.pick button span{display:none}.pick button b span[lang]{display:revert}.pick b{font-size:16px}
+ html[lang=en] .pick b [lang=ko],html[lang=ko] .pick b [lang=en]{display:none!important}
+ .reel{margin-inline:-20px;border-radius:0;overflow-x:auto;aspect-ratio:auto}.reel video{width:175vw;max-width:none;height:auto;aspect-ratio:1920/1166}
+ .list{grid-template-columns:minmax(0,1fr)}.list a{padding:16px 0}
+ .vs thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.vs tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--rule);padding:14px 0}.vs tbody th{grid-column:1/-1;width:auto;padding:0 0 8px;color:#fff}.vs th,.vs td{border:0;padding:10px 12px;font-size:15px}.vs td::before{content:attr(data-n);display:block;font-size:13px;color:var(--soft);font-weight:400}.vs .us{border-radius:10px}
+}
 nav .ghstar{gap:8px;font-weight:560;color:#fff}
 @media(max-width:800px){nav .ghstar .lb{display:none}nav .ghstar{padding:0 13px;margin:0}}@media(max-width:375px){nav .ghstar{display:none}}
 </style>
@@ -198,7 +226,7 @@ nav .ghstar{gap:8px;font-weight:560;color:#fff}
 <div class="wrap"><div class="say"><h1><span lang="en">Undo one AI task.<br>Keep all the others.</span><span lang="ko">AI가 한 작업,<br>하나만 골라 되돌리세요</span></h1>
 <p><span lang="en">Run Claude Code, Codex and Copilot side by side in their real terminals, and see what every task changed.</span><span lang="ko">Claude Code, Codex, Copilot을 원래 터미널 그대로 함께 쓰고, 작업마다 무엇이 바뀌었는지 확인하세요.</span></p>
 <div class="cta"><a class="btn solid" id="main-dl" href="#install"><svg viewBox="0 0 24 24"><use href="#i-get"/></svg><div><span lang="en">Download</span><span lang="ko">내려받기</span></div></a><a class="btn line" href="https://github.com/reynrhq/reynr"><span lang="en">See the code</span><span lang="ko">코드 보기</span></a></div>
-<small><span lang="en">Beta for macOS and Windows. Free and open source.</span><span lang="ko">macOS · Windows 베타, 무료 오픈소스</span></small></div>
+<small><a class="ver" id="ver" href="https://github.com/reynrhq/reynr/releases" hidden></a><span lang="en">Beta for macOS and Windows. Free and open source.</span><span lang="ko">macOS · Windows 베타, 무료 오픈소스</span></small></div>
 <div class="stage" id="demo"><div class="perch" id="perch"><svg class="fox" viewBox="180 180 670 630" aria-hidden="true"><defs><linearGradient id="fx-fur" x1="0" y1="0" x2="0" y2="1"><stop offset="0.0" stop-color="#fffdf9"/><stop offset="1.0" stop-color="#f4ebe4"/></linearGradient><linearGradient id="fx-tail" x1="0" y1="0" x2="0" y2="1"><stop offset="0.0" stop-color="#fffdf9"/><stop offset="0.5" stop-color="#f4ebe4"/><stop offset="1.0" stop-color="#c3cfd2"/></linearGradient><linearGradient id="fx-tip" x1="0" y1="0" x2="0" y2="1"><stop offset="0.0" stop-color="#ffc08f"/><stop offset="1.0" stop-color="#e8794f"/></linearGradient><linearGradient id="fx-ear" x1="0" y1="0" x2="0" y2="1"><stop offset="0.0" stop-color="#f3b79b"/><stop offset="1.0" stop-color="#d98068"/></linearGradient><linearGradient id="fx-mask" gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="620"><stop offset="0" stop-color="#ffc08f" stop-opacity=".0"/><stop offset=".5" stop-color="#ffc08f" stop-opacity=".34"/><stop offset="1" stop-color="#e8794f" stop-opacity=".5"/></linearGradient>
 
 
@@ -220,6 +248,11 @@ nav .ghstar{gap:8px;font-weight:560;color:#fff}
 <svg class="ptr" id="ptr" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.500 19.500 12l-6.900 1.500-3.400 6.700Z" fill="#fff" stroke="#10262c" stroke-width="1.600" stroke-linejoin="round"/></svg></div>
 <div class="under"><span id="told" role="status"><span lang="en">An example project. Press any Undo yourself.</span><span lang="ko">예시 프로젝트입니다. 되돌리기를 직접 눌러 보세요.</span></span><button type="button" id="play"></button></div></div></div></header>
 
+<ul class="wrap facts"><li><b>3</b><span lang="en">official CLIs in one window. <br>Claude Code, Codex, Copilot</span><span lang="ko">공식 CLI를 한 창에서. <br>Claude Code, Codex, Copilot</span></li><li><b>200</b><span lang="en">recent tasks you can undo, <br>kept for up to 30 days</span><span lang="ko">최근 작업까지 자동 기록. <br>30일 동안 되돌릴 수 있습니다</span></li><li><b>0</b><span lang="en">accounts, servers <br>or usage tracking</span><span lang="ko">계정, 서버, 사용 기록 수집이 <br>하나도 없습니다</span></li><li><b>MIT</b><span lang="en">free and open source. <br>Read every line</span><span lang="ko">무료 오픈소스. <br>코드를 모두 볼 수 있습니다</span></li></ul>
+<section class="tour" id="tour"><div class="wrap"><h2><span lang="en">Let agents work.<br><i>Undo any of it.</i></span><span lang="ko">맡기고, 확인하고,<br><i>그 작업만 되돌립니다</i></span></h2><div class="pick" role="tablist" id="pick"><button type="button" role="tab" id="tab-0" data-clip="run" aria-controls="reel" aria-selected="true" tabindex="0"><b><span lang="en">Hand it off</span><span lang="ko">맡기고</span></b><span lang="en">Run agents side by side and see who needs you.</span><span lang="ko">여러 AI에게 동시에 일을 시키고, 누가 나를 기다리는지 봅니다.</span></button><button type="button" role="tab" id="tab-1" data-clip="review" aria-controls="reel" aria-selected="false" tabindex="-1"><b><span lang="en">Review it</span><span lang="ko">확인하고</span></b><span lang="en">Read the changes side by side and send notes back.</span><span lang="ko">바뀐 줄을 나란히 보고, 의견을 달아 다시 보냅니다.</span></button><button type="button" role="tab" id="tab-2" data-clip="undo" aria-controls="reel" aria-selected="false" tabindex="-1"><b><span lang="en">Undo it</span><span lang="ko">되돌립니다</span></b><span lang="en">Take out that one task and keep the rest.</span><span lang="ko">그 작업만 빼고 나머지는 그대로 둡니다.</span></button></div>
+<div class="reel" id="reel" role="tabpanel" aria-labelledby="tab-0" tabindex="0"><video id="film" muted playsinline preload="none" width="1920" height="1166"></video></div>
+<div class="reelbar"><span><span lang="en">The real app, running an example project.</span><span lang="ko">실제 앱 화면입니다. 작업 내용은 예시입니다.</span></span><button type="button" id="hold"></button></div></div></section>
+
 <section class="pull" id="how"><div class="pin"><div class="wrap"><div><h2><span lang="en">Every task is a layer of its own</span><span lang="ko">작업마다 한 겹씩 쌓입니다</span></h2><ol class="steps" id="steps">
 <li class="now"><b><span lang="en">Reynr notes what each task changed</span><span lang="ko">작업마다 바뀐 내용을 남깁니다</span></b><span lang="en">Start to finish, whichever AI did it.</span><span lang="ko">어떤 AI가 했든 시작부터 끝까지 기록합니다.</span></li>
 <li><b><span lang="en">You take out the one you don’t want</span><span lang="ko">마음에 안 드는 한 겹만 뺍니다</span></b><span lang="en">Even from the middle of the stack.</span><span lang="ko">중간에 있는 작업도 괜찮습니다.</span></li>
@@ -229,7 +262,7 @@ nav .ghstar{gap:8px;font-weight:560;color:#fff}
 <div class="sheet s2"><b><span lang="en">Make the pay button smaller</span><span lang="ko">결제 버튼을 더 작게</span></b><span>button.css</span><span class="del">- width: 100%;</span><span class="add">+ width: 92px;</span></div>
 <div class="sheet s3"><b><span lang="en">Add an email field</span><span lang="ko">이메일 칸 추가</span></b><span>receipt.tsx</span><span class="add">+ &lt;input type="email" /&gt;</span><span class="add">+ sendReceipt(email);</span></div></div></div></div></div></section>
 
-<section class="feats" id="features"><div class="wrap"><h2><span lang="en">Hand it off.<br>Then really check it.</span><span lang="ko">맡기고 나서,<br>제대로 확인하세요</span></h2>
+<section class="feats" id="features"><div class="wrap"><h2><span lang="en">More work from agents.<br><i>Less work to check it.</i></span><span lang="ko">에이전트가 일한 만큼<br><i>확인도 쉬워야 합니다</i></span></h2>
 <div class="grid"><article class="t w"><div><h3><span lang="en">Comment on the line, not in a prompt</span><span lang="ko">고칠 줄에 바로 의견을 남깁니다</span></h3><p><span lang="en">Before and after sit side by side. Your notes go to the agent together.</span><span lang="ko">이전과 지금을 나란히 보고, 남긴 의견은 모아서 에이전트에게 보냅니다.</span></p></div>
 <div class="view"><div class="diff" aria-hidden="true"><div><span>const base = sum(items);</span><span class="del">const s = shipping(base);</span><span class="del">return coupon(s);</span><span>}</span><span>&nbsp;</span></div><div><span>const base = sum(items);</span><span class="add">const c = coupon(base);</span><span class="add">return shipping(c);</span><span>}</span><span>&nbsp;</span></div></div><div class="note"><span lang="en">What if the coupon is larger than the total?</span><span lang="ko">쿠폰이 합계보다 크면 어떻게 되나요?</span></div></div></article>
 <article class="t"><div><h3><span lang="en">Answers you can read</span><span lang="ko">긴 답변은 문서로 읽습니다</span></h3><p><span lang="en">Switch views any time. The terminal stays.</span><span lang="ko">언제든 바꿔 볼 수 있고 터미널은 그대로입니다.</span></p></div>
@@ -237,10 +270,12 @@ nav .ghstar{gap:8px;font-weight:560;color:#fff}
 <article class="t"><div><h3><span lang="en">Everything has a key</span><span lang="ko">손을 떼지 않고 움직입니다</span></h3><p><span lang="en">See every shortcut in one list and change it.</span><span lang="ko">모든 단축키를 한 목록에서 보고 바꿀 수 있습니다.</span></p></div><div class="view"><div class="keys" id="keys" aria-hidden="true"></div><p class="act" id="act"></p></div></article>
 <article class="t w"><div><h3><span lang="en">One agent checks another’s work</span><span lang="ko">에이전트가 서로의 일을 확인합니다</span></h3><p><span lang="en">Claude can hand a change to Codex and get the answer back, only in projects where you allow it.</span><span lang="ko">Claude가 만든 변경을 Codex에게 맡기고 답변을 받습니다. 허용한 프로젝트에서만 합니다.</span></p></div>
 <div class="view"><div class="two"><div class="who"><span><svg viewBox="0 0 16 16"><use href="#i-claude"/></svg></span>Claude</div><div class="lane"><div class="msg a"><span lang="en">Review this change</span><span lang="ko">이 변경을 리뷰해줘</span></div><div class="msg b"><span lang="en">2 things to fix</span><span lang="ko">고칠 곳 2개</span></div></div><div class="who"><span><svg viewBox="0 0 16 16"><use href="#i-codex"/></svg></span>Codex</div></div></div></article></div></div>
-<div class="wrap real"><div><img lang="en" src="img/en-hero.webp" width="2560" height="1600" loading="lazy" alt="The Reynr window: projects and agents, a Claude Code terminal, and the task history"><img lang="ko" src="img/hero.webp" width="2560" height="1600" loading="lazy" alt="Reynr 화면: 프로젝트와 에이전트, Claude Code 터미널, 작업 기록"></div>
-<dl><div><dt><span lang="en">Close the window, work goes on</span><span lang="ko">창을 닫아도 계속됩니다</span></dt><dd><span lang="en">Agents and dev servers keep running.</span><span lang="ko">에이전트와 개발 서버가 이어서 돕니다.</span></dd></div><div><dt><span lang="en">Who needs you comes first</span><span lang="ko">기다리는 작업이 먼저 보입니다</span></dt><dd><span lang="en">Waiting agents are gathered at the top.</span><span lang="ko">대답이 필요한 에이전트를 맨 위에 모읍니다.</span></dd></div><div><dt><span lang="en">Point at the page</span><span lang="ko">화면을 짚어서 요청합니다</span></dt><dd><span lang="en">Pick a spot in the preview and ask for a change.</span><span lang="ko">미리보기에서 고칠 곳을 고르면 됩니다.</span></dd></div><div><dt><span lang="en">Separate workspaces</span><span lang="ko">작업 공간을 나눕니다</span></dt><dd><span lang="en">Tasks don’t touch each other’s files until you merge.</span><span lang="ko">합치기 전까지 서로의 파일을 건드리지 않습니다.</span></dd></div></dl></div></section>
+</section>
 
-<section class="trust"><div class="wrap"><h2><span lang="en">Reynr has no servers</span><span lang="ko">Reynr에는 서버가 없습니다</span></h2><p><span lang="en">It runs the official CLIs you already use, on your own computer. There is nowhere for us to receive your code or logins.</span><span lang="ko">이미 쓰고 있는 공식 CLI를 내 컴퓨터에서 실행할 뿐입니다. 코드와 로그인 정보를 받는 곳이 없습니다.</span></p>
+<section class="all"><div class="wrap"><h2><span lang="en">The small things,<br><i>taken care of</i></span><span lang="ko">작은 것까지<br><i>챙겼습니다</i></span></h2><div class="list"><a href="docs/sessions/index.html"><b><span lang="en">Keeps going when you close it</span><span lang="ko">창을 닫아도 계속</span></b><span lang="en">Agents and dev servers carry on in the background.</span><span lang="ko">AI와 개발 서버가 뒤에서 이어서 일합니다.</span></a><a href="docs/sessions/index.html"><b><span lang="en">Picks up after a restart</span><span lang="ko">재부팅 뒤 이어하기</span></b><span lang="en">Reopen interrupted tasks in the same folders at once.</span><span lang="ko">중단된 작업을 같은 폴더에서 한 번에 다시 엽니다.</span></a><a href="docs/first-task/index.html"><b><span lang="en">Who needs you comes first</span><span lang="ko">기다리는 작업 먼저</span></b><span lang="en">Waiting and finished tasks gather at the top.</span><span lang="ko">대답이 필요하거나 끝난 작업을 맨 위에 모읍니다.</span></a><a href="docs/tasks/index.html"><b><span lang="en">Separate workspaces</span><span lang="ko">독립 작업 공간</span></b><span lang="en">Each task gets its own branch and folder.</span><span lang="ko">별도 브랜치와 폴더에서 일해 파일이 겹치지 않습니다.</span></a><a href="docs/checkpoints/index.html"><b><span lang="en">Checkpoints</span><span lang="ko">체크포인트</span></b><span lang="en">Save the whole folder before a big job.</span><span lang="ko">큰일을 맡기기 전에 폴더 전체를 저장해 둡니다.</span></a><a href="docs/preview/index.html"><b><span lang="en">Point at the page</span><span lang="ko">화면 짚어서 요청</span></b><span lang="en">Click a spot in the preview and say what you want.</span><span lang="ko">미리보기에서 고칠 곳을 누르고 원하는 것을 적습니다.</span></a><a href="docs/review/index.html"><b><span lang="en">Tests after every task</span><span lang="ko">끝날 때마다 테스트</span></b><span lang="en">Run your command and send failures to the agent.</span><span lang="ko">정해 둔 명령을 돌리고, 실패하면 AI에게 보냅니다.</span></a><a href="docs/review/index.html"><b><span lang="en">Reviewed marks</span><span lang="ko">다 본 파일 표시</span></b><span lang="en">A mark clears itself when the file changes again.</span><span lang="ko">AI가 그 파일을 또 바꾸면 표시가 저절로 풀립니다.</span></a><a href="docs/git/index.html"><b><span lang="en">Commits and pull requests</span><span lang="ko">커밋과 PR</span></b><span lang="en">Commit only reviewed files, then open the PR.</span><span lang="ko">확인한 파일만 커밋하고 GitHub PR까지 만듭니다.</span></a><a href="docs/roles/index.html"><b><span lang="en">A model for each role</span><span lang="ko">역할별 모델</span></b><span lang="en">Choose who plans, who builds and who reviews.</span><span lang="ko">계획, 구현, 리뷰마다 쓸 AI를 정해 둡니다.</span></a><a href="docs/hand-over/index.html"><b><span lang="en">Shared notes</span><span lang="ko">공유 메모</span></b><span lang="en">Write a decision once and every agent reads it.</span><span lang="ko">모든 AI가 알아야 할 결정을 한 번만 적습니다.</span></a><a href="docs/sessions/index.html"><b><span lang="en">Continue on your phone</span><span lang="ko">휴대폰에서 이어 보기</span></b><span lang="en">Turns on the remote feature of Claude Code or Copilot.</span><span lang="ko">Claude Code와 Copilot의 원격 기능을 켜 줍니다.</span></a></div></div></section>
+<section class="vs"><div class="wrap"><h2><span lang="en">How it differs<br><i>from</i> /rewind</span><span lang="ko"><i>CLI의</i> /rewind<i>와</i><br>무엇이 다른가요</span></h2><table><thead><tr><th></th><th class="us" scope="col">Reynr</th><th scope="col">Claude Code /rewind</th></tr></thead><tbody><tr><th scope="row"><span lang="en">What you undo</span><span lang="ko">되돌리는 단위</span></th><td class="us" data-n="Reynr"><span lang="en">The one task you pick</span><span lang="ko">고른 작업 하나</span></td><td data-n="/rewind"><span lang="en">Everything from that point on</span><span lang="ko">고른 시점부터 전부</span></td></tr><tr><th scope="row"><span lang="en">Files only a shell command changed</span><span lang="ko">터미널 명령만 바꾼 파일</span></th><td class="us" data-n="Reynr"><span lang="en">Undone too</span><span lang="ko">함께 되돌립니다</span></td><td data-n="/rewind"><span lang="en">Not tracked</span><span lang="ko">추적하지 않습니다</span></td></tr><tr><th scope="row"><span lang="en">Edits made afterwards</span><span lang="ko">그 뒤에 고친 내용</span></th><td class="us" data-n="Reynr"><span lang="en">Kept. Asks first if they overlap</span><span lang="ko">남깁니다. 겹치면 먼저 묻습니다</span></td><td data-n="/rewind"><span lang="en">Can be lost</span><span lang="ko">사라질 수 있습니다</span></td></tr><tr><th scope="row"><span lang="en">Works with</span><span lang="ko">쓸 수 있는 CLI</span></th><td class="us" data-n="Reynr"><span lang="en">Claude Code, Codex, Copilot</span><span lang="ko">Claude Code, Codex, Copilot</span></td><td data-n="/rewind"><span lang="en">Claude Code</span><span lang="ko">Claude Code</span></td></tr><tr><th scope="row"><span lang="en">Rewinding the conversation</span><span lang="ko">대화 되감기</span></th><td class="us" data-n="Reynr"><span lang="en">No</span><span lang="ko">하지 않습니다</span></td><td data-n="/rewind"><span lang="en">Yes</span><span lang="ko">됩니다</span></td></tr></tbody></table><small><span lang="en">Based on the <a class="ver" href="https://code.claude.com/docs/en/checkpointing">Claude Code docs</a>, December 2026. You can use both.</span><span lang="ko">2026년 12월 <a class="ver" href="https://code.claude.com/docs/en/checkpointing">Claude Code 문서</a> 기준. 둘을 함께 써도 됩니다.</span></small></div></section>
+
+<section class="trust"><div class="wrap"><h2><span lang="en">Reynr has<br><i>no servers</i></span><span lang="ko">Reynr에는<br><i>서버가 없습니다</i></span></h2><p><span lang="en">It runs the official CLIs you already use, on your own computer. There is nowhere for us to receive your code or logins.</span><span lang="ko">이미 쓰고 있는 공식 CLI를 내 컴퓨터에서 실행할 뿐입니다. 코드와 로그인 정보를 받는 곳이 없습니다.</span></p>
 <div class="flow"><div class="pc"><p><span lang="en">Your computer</span><span lang="ko">내 컴퓨터</span></p><div class="in"><div class="box wht"><b>Reynr</b><span lang="en">Terminals, history, undo</span><span lang="ko">터미널, 기록, 되돌리기</span></div><div class="wire"></div><div class="box"><b><span lang="en">Official CLIs</span><span lang="ko">공식 CLI</span></b>Claude Code, Codex, Copilot</div></div></div><div class="wire"></div><div class="co"><p><span lang="en">The company behind the CLI</span><span lang="ko">CLI를 만든 회사</span></p><b><span lang="en">The AI you subscribe to</span><span lang="ko">구독 중인 AI</span></b></div></div>
 <ul class="no3"><li><b><span lang="en">No API keys</span><span lang="ko">API 키를 묻지 않습니다</span></b><span lang="en">It never reads the logins of your CLIs either.</span><span lang="ko">CLI의 로그인과 토큰도 읽지 않습니다.</span></li><li><b><span lang="en">No sign-up</span><span lang="ko">가입이 없습니다</span></b><span lang="en">No account and no usage tracking.</span><span lang="ko">계정과 사용 기록 수집이 없습니다.</span></li><li><b><span lang="en">One request of its own</span><span lang="ko">스스로 보내는 요청은 하나</span></b><span lang="en">It checks for a new version. You can turn that off.</span><span lang="ko">새 버전 확인뿐이고 끌 수 있습니다.</span></li></ul></div></section>
 
@@ -253,7 +288,7 @@ xattr -cr /Applications/Reynr.app</pre></div></div></div>
 <div class="cols" id="questions"><h2><span lang="en">Questions</span><span lang="ko">자주 묻는 질문</span></h2><div>
 <details open><summary><span lang="en">Is it really free?</span><span lang="ko">정말 무료인가요?</span></summary><p><span lang="en">Yes. Reynr is open source under the MIT license. You keep paying for your AI services as you do now.</span><span lang="ko">네. MIT 라이선스의 오픈소스입니다. AI 사용 요금은 지금 구독 중인 서비스에 그대로 냅니다.</span></p></details>
 <details><summary><span lang="en">How is this different from undo in the CLI?</span><span lang="ko">CLI의 되돌리기 기능과 무엇이 다른가요?</span></summary><p><span lang="en">It works the same with every CLI and includes files changed by terminal commands. You can also pick one task from the middle instead of going back step by step.</span><span lang="ko">어떤 CLI를 쓰든 방법이 같고, 터미널 명령이 바꾼 파일도 포함합니다. 최근 것부터 차례로가 아니라 중간 작업 하나만 고를 수 있습니다.</span></p></details>
-<details><summary><span lang="en">Does it replace my editor?</span><span lang="ko">에디터를 대신하나요?</span></summary><p><span lang="en">No. You can open files and make small edits, but there is no autocomplete. Use it next to your editor.</span><span lang="ko">아니요. 파일을 열어 간단히 고칠 수는 있지만 자동완성 같은 기능은 없습니다. 쓰던 에디터와 함께 쓰세요.</span></p></details>
+<details><summary><span lang="en">Does it replace my editor?</span><span lang="ko">에디터를 대신하나요?</span></summary><p><span lang="en">Reading changes, making small edits and committing all happen in Reynr. When you need autocomplete or a debugger, use it next to your editor.</span><span lang="ko">바뀐 코드를 읽고, 조금 고치고, 커밋하는 일은 Reynr에서 끝납니다. 자동완성이나 디버거가 필요할 때는 쓰던 에디터를 함께 쓰세요.</span></p></details>
 <details><summary><span lang="en">Do I need to know Git?</span><span lang="ko">Git을 몰라도 되나요?</span></summary><p><span lang="en">History and undo are buttons. Your project does need to be a Git repository, with Git 2.38 or later installed.</span><span lang="ko">기록과 되돌리기는 버튼으로 합니다. 다만 프로젝트가 Git 저장소여야 하고, 컴퓨터에 Git 2.38 이상이 필요합니다.</span></p></details>
 <details><summary><span lang="en">Is there a Linux version?</span><span lang="ko">Linux에서도 되나요?</span></summary><p><span lang="en">Not yet.</span><span lang="ko">아직 배포하지 않습니다.</span></p></details>
 <details><summary><span lang="en">What does Reynr mean?</span><span lang="ko">Reynr는 무슨 뜻인가요?</span></summary><p><span lang="en">It comes from Reynard, the clever fox of old European tales.</span><span lang="ko">유럽 옛이야기에 나오는 꾀 많은 여우 레이나드(Reynard)에서 따왔습니다.</span></p></details></div></div></div></section>
@@ -315,17 +350,28 @@ const lay=[...document.querySelectorAll('[data-d]')];
 const scroll=()=>{due=0;const r=pull.getBoundingClientRect(),p=calm?.9:cl(-r.top/(r.height-innerHeight));
  deck.style.setProperty('--o',ease(cl(p/.3)));deck.style.setProperty('--x',ease(cl((p-.34)/.28)));deck.style.setProperty('--c',ease(cl((p-.68)/.2)));
  st.forEach((s,i)=>s.classList.toggle('now',calm||i===(p<.33?0:p<.66?1:2)));
- $('nav').style.setProperty('--bar',scrollY>60?'#06191f':'transparent');
+ {const on=scrollY>60,b=$('nav').style;b.setProperty('--bar',on?'#06191ff5':'transparent');b.setProperty('--barline',on?'#ffffff17':'transparent');b.setProperty('--blur',on?'blur(14px)':'none')}
  if(!calm&&scrollY<innerHeight*1.6)lay.forEach(g=>g.style.transform=`translateY(${scrollY*g.dataset.d}px)`)};
 addEventListener('scroll',()=>{if(!due)due=requestAnimationFrame(scroll)},{passive:true});addEventListener('resize',scroll);
 if(!calm)addEventListener('pointermove',e=>document.querySelectorAll('.pupil').forEach(p=>{const b=p.ownerSVGElement.getBoundingClientRect(),x=e.clientX-b.left-b.width*.6,y=e.clientY-b.top-b.height*.5,d=Math.hypot(x,y)||1,q=Math.min(9,d/18);p.style.transform=`translate(${x/d*q}px,${y/d*q}px)`}),{passive:true});
 const spot=new IntersectionObserver(es=>es.forEach(e=>{e.target.classList.toggle('still',!e.isIntersecting);if(e.target.id==='top')seen=e.isIntersecting}));document.querySelectorAll('.hero,.t,.trust,footer').forEach(e=>spot.observe(e));
 
-const speak=l=>{root.lang=l;const b=$('lang');b.textContent=L('한국어','English');b.lang=L('ko','en');$('copy').textContent=L('Copy','복사');shown=[];key();
+const film2=$('film'),tabs=[...$('pick').children];let clip=0,stop=calm,near=false;
+const roll=()=>{$('hold').textContent=stop?L('Play','재생'):L('Pause','멈추기');if(near&&!stop)film2.play().catch(()=>{});else film2.pause()};
+const reel=i=>{clip=i;tabs.forEach((b,k)=>{b.setAttribute('aria-selected',k===i);b.tabIndex=k===i?0:-1;b.style.setProperty('--p',k===i&&calm?1:0)});$('reel').setAttribute('aria-labelledby','tab-'+i);
+ const f='docs/media/'+tabs[i].dataset.clip+'-'+L('en','ko');film2.poster=f+'.jpg';film2.src=f+'.mp4';film2.setAttribute('aria-label',tabs[i].innerText);roll()};
+tabs.forEach((b,i)=>{b.onclick=()=>reel(i);b.onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){e.preventDefault();const n=(i+d+tabs.length)%tabs.length;reel(n);tabs[n].focus()}}});
+film2.ontimeupdate=()=>{if(film2.duration)tabs[clip].style.setProperty('--p',film2.currentTime/film2.duration)};
+film2.onended=()=>{if(calm){stop=true;roll()}else setTimeout(()=>{if(film2.ended)reel((clip+1)%tabs.length)},900)};
+$('hold').onclick=()=>{stop=!stop;roll()};
+new IntersectionObserver(es=>{near=es[0].isIntersecting;roll()},{threshold:.35}).observe($('reel'));
+
+const speak=l=>{root.lang=l;const b=$('lang');b.textContent=L('한국어','English');b.lang=L('ko','en');$('copy').textContent=L('Copy','복사');shown=[];key();reel(clip);
  if(win||mac)$('main-dl').querySelector('div').textContent=L('Download for '+(win?'Windows':'macOS'),(win?'Windows':'macOS')+'용 내려받기');
  if(calm||!auto){auto=false;all();draw();if(calm&&!off.some(x=>x))undo(1)}else film()};
 $('lang').onclick=()=>{const l=L('ko','en');try{localStorage.setItem('reynr.lang',l)}catch{}speak(l)};
 $('copy').onclick=async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText($('cmd').textContent);b.textContent=L('Copied','복사됨')}catch{getSelection().selectAllChildren($('cmd'));b.textContent=L('Selected','선택됨')}setTimeout(()=>b.textContent=L('Copy','복사'),1600)};
 speak(root.lang);scroll();
 fetch('https://api.github.com/repos/reynrhq/reynr').then(r=>r.json()).then(d=>{const n=d.stargazers_count;if(n>0){const b=document.getElementById('stars');b.textContent=n<1000?n:(n/1000).toFixed(1).replace('.0','')+'k';b.className=''}}).catch(()=>{});
+fetch('https://api.github.com/repos/reynrhq/reynr/releases/latest').then(r=>r.json()).then(d=>{if(/^v[\d.]+$/.test(d.tag_name)){const a=$('ver');a.textContent=d.tag_name;a.hidden=false}}).catch(()=>{});
 }</script></body></html>
