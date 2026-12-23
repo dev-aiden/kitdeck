@@ -4,6 +4,25 @@ import type { UiLanguage } from "./settings";
 import type { AgentStatus, SessionMeta } from "./tauri";
 
 // Stored in saved data and in running daemons, so it keeps the former app name.
+const QUICK_FOLDER_KEY = "reynr.quickFolder.v1";
+
+/** Where Quick Chat starts, or null for the home folder. */
+export function loadQuickFolder(): string | null {
+  try {
+    return localStorage.getItem(QUICK_FOLDER_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveQuickFolder(path: string | null): void {
+  try {
+    localStorage.setItem(QUICK_FOLDER_KEY, path ?? "");
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const QUICK_CHAT_PROJECT_ID = "__kitdeck_quick_chat__";
 
 export interface TerminalSession {
