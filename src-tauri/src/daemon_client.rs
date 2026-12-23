@@ -1,4 +1,4 @@
-use crate::collab::{BoardAction, CollabAction, HandedOver, Note};
+use crate::collab::{AgentRole, BoardAction, CollabAction, HandedOver, Note};
 use crate::daemon::{
     read_endpoint, read_legacy_endpoint, DaemonEndpoint, DaemonRequest, DaemonResponse, SessionMeta};
 use crate::pty::{PtyExitEvent, PtyOutputEvent, PtyStatusEvent, PtyUrlEvent};
@@ -290,6 +290,7 @@ pub async fn spawn_session(
     cwd: String,
     command: Option<String>,
     args: Option<Vec<String>>,
+    model_args: Option<Vec<String>>,
     worktree_path: Option<String>,
     worktree_branch: Option<String>,
     cols: u16,
@@ -307,6 +308,7 @@ pub async fn spawn_session(
             cwd,
             command,
             args: args.unwrap_or_default(),
+            model_args: model_args.unwrap_or_default(),
             worktree_path,
             worktree_branch,
             cols,
@@ -432,13 +434,36 @@ pub async fn set_collab(
     client: State<'_, DaemonClient>,
     project_ids: Vec<String>,
     korean: bool,
+    roles: Vec<AgentRole>,
 ) -> Result<(), String> {
     let conn = Arc::clone(&client.conn);
     tauri::async_runtime::spawn_blocking(move || {
         let c = DaemonClient { conn };
-        match c.send_and_recv(&app, &DaemonRequest::SetCollab { project_ids, korean }, true)? {
+        match c.send_and_recv(&app, &DaemonRequest::SetCollab { project_ids, korean, roles }, true)? {
             Some(DaemonResponse::Error { error }) => Err(error),
             _ => Ok(()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// Type a question from the answers page into its agent.
+#[tauri::command]
+pub async fn prompt_session(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    session_id: String,
+    text: String,
+    guide: bool,
+) -> Result<(), String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        match c.send_and_recv(&app, &DaemonRequest::Prompt { session_id, text, guide }, true)? {
+            Some(DaemonResponse::Ok { .. }) => Ok(()),
+            Some(DaemonResponse::Error { error }) => Err(error),
+            _ => Err("Unexpected daemon response".to_string()),
         }
     })
     .await
@@ -471,6 +496,7 @@ pub async fn collab_request(
 pub struct TeamBoard {
     requests: Vec<HandedOver>,
     notes: Vec<Note>,
+    guided: Vec<String>,
 }
 
 /// What the tasks of a project asked each other and their shared notes, after an optional change.
@@ -485,7 +511,7 @@ pub async fn team_board(
     tauri::async_runtime::spawn_blocking(move || {
         let c = DaemonClient { conn };
         match c.send_and_recv(&app, &DaemonRequest::Board { project_id, action }, true)? {
-            Some(DaemonResponse::Board { requests, notes }) => Ok(TeamBoard { requests, notes }),
+            Some(DaemonResponse::Board { requests, notes, guided }) => Ok(TeamBoard { requests, notes, guided }),
             Some(DaemonResponse::Error { error }) => Err(error),
             _ => Err("Unexpected daemon response".to_string()),
         }

@@ -10,6 +10,7 @@ import { invoke } from "./backend";
 import { tr } from "./i18n";
 import type { UiLanguage } from "./settings";
 import { asPaste } from "./terminalText";
+import { noteInput } from "./workGuess";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
 export type StatusSource = "osc" | "heuristic";
@@ -349,6 +350,8 @@ export interface SessionMeta {
   worktree_branch: string | null;
   detected_url: string | null;
   status: StatusUpdate | null;
+  /** Options that chose its model. */
+  model_args?: string[];
 }
 
 export interface AttachedSession {
@@ -381,6 +384,8 @@ export async function spawnSession(args: {
   cwd: string;
   command?: string;
   args?: string[];
+  /** The part of `args` that chose the model, kept for resuming. */
+  modelArgs?: string[];
   worktreePath?: string;
   worktreeBranch?: string;
   cols: number;
@@ -403,6 +408,7 @@ const lastWrite = new Map<string, Promise<void>>();
 
 /** Writes reach a session in call order, even when typed faster than the daemon answers. */
 export async function writeSession(sessionId: string, data: string): Promise<void> {
+  noteInput(sessionId, data);
   if (!isTauriRuntime()) return;
   const write = (lastWrite.get(sessionId) ?? Promise.resolve())
     .catch(() => {})
@@ -419,6 +425,36 @@ export async function submitPrompt(sessionId: string, prompt: string): Promise<v
   await writeSession(sessionId, asPaste(sessionId, prompt));
   await new Promise((resolve) => setTimeout(resolve, 150));
   await writeSession(sessionId, "\r");
+}
+
+/** Type a question into an agent when its input box is free; otherwise the error says why not. */
+export async function promptSession(sessionId: string, text: string, lang: UiLanguage, guide = false): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke("prompt_session", { sessionId, text, guide });
+  } catch (err) {
+    throw withOldDaemon(lang, err);
+  }
+  noteInput(sessionId, "\r");
+}
+
+/** A daemon left running by an older version does not know newer requests. */
+export function withOldDaemon(lang: UiLanguage, err: unknown): string {
+  if (!String(err).includes("unknown variant")) return String(err);
+  return lang === "ko"
+    ? "이전 버전의 백그라운드가 아직 실행 중입니다. 설정에서 모든 세션·데몬 종료를 누른 뒤 다시 해 주세요."
+    : "An older background process is still running. Stop all sessions and the daemon in Settings, then try again.";
+}
+
+export interface CliModel {
+  id: string;
+  efforts: string[];
+}
+
+/** Models the CLI itself lists, or none when it does not say. */
+export async function cliModels(id: string): Promise<CliModel[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<CliModel[]>("cli_models", { id }).catch(() => []);
 }
 
 export async function resizeSession(sessionId: string, cols: number, rows: number): Promise<void> {

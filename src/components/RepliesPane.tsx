@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { WorkSummary } from "./Activity";
+import { Composer } from "./Composer";
 import { LineIcon } from "./Icons";
 import { CopyButton, Markdown } from "./Markdown";
 import { tr } from "../lib/i18n";
@@ -19,10 +20,15 @@ export interface RepliesPaneProps {
   statusMessage?: string;
   /** Go to the previous (-1) or next (1) instruction. Each request has its own number. */
   jump: { direction: -1 | 1; seq: number } | null;
+  /** Changes when the keyboard should go to the question box; null while something else is in front. */
+  focusRequest: number | null;
   onShowTerminal: () => void;
 }
 
-/** The answers of a session as a readable page. Read-only: everything is typed in the terminal. */
+/**
+ * The answers of a session as a readable page. A question asked here is typed into the terminal,
+ * where the agent runs and where it asks for permission.
+ */
 export default function RepliesPane({
   lang,
   sessionId,
@@ -31,6 +37,7 @@ export default function RepliesPane({
   status,
   statusMessage,
   jump,
+  focusRequest,
   onShowTerminal,
 }: RepliesPaneProps) {
   const replies = useConversation({ sessionId, cli, cwd, status }, true, REFRESH_MS);
@@ -40,6 +47,19 @@ export default function RepliesPane({
   useEffect(() => {
     if (lastPrompt) lastRef.current?.scrollIntoView({ block: "start" });
   }, [lastPrompt]);
+
+  // Shown until the CLI has written the question to its record.
+  const [sent, setSent] = useState<{ text: string; after: string | null } | null>(null);
+  const pending = sent && sent.after === lastPrompt ? sent.text : null;
+  const pendingRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (pending === null) return;
+    pendingRef.current?.scrollIntoView({ block: "start" });
+    // Commands like /clear never get an answer.
+    if (status === "working" || status === "blocked") return;
+    const timer = setTimeout(() => setSent(null), 8000);
+    return () => clearTimeout(timer);
+  }, [pending, status]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const move = useCallback((direction: -1 | 1) => {
@@ -81,7 +101,7 @@ export default function RepliesPane({
           <LineIcon name="arrowRight" />
         </button>
       )}
-      {turns.length > 0 ? (
+      {turns.length > 0 || pending !== null ? (
         <div className="relative flex-1 min-h-0 flex flex-col">
         {turns.length > 1 && (
           <div className="absolute right-3 top-3 z-10 flex rounded-lg bg-zinc-900">
@@ -123,7 +143,7 @@ export default function RepliesPane({
                     cli={cli}
                     cwd={cwd}
                     turn={turn}
-                    working={last && (status === "working" || status === "blocked")}
+                    working={last && pending === null && (status === "working" || status === "blocked")}
                   />
                   {turn.reply ? (
                     <>
@@ -140,6 +160,13 @@ export default function RepliesPane({
                 </article>
               );
             })}
+            {pending !== null && (
+              <article ref={pendingRef} className="py-7 min-h-full">
+                <p className="pl-3 border-l-2 border-blue-500 text-[13px] leading-relaxed text-zinc-400 whitespace-pre-wrap break-words line-clamp-4">
+                  {pending}
+                </p>
+              </article>
+            )}
           </div>
         </div>
         </div>
@@ -156,8 +183,8 @@ export default function RepliesPane({
                 <p className="text-xs leading-relaxed text-zinc-500">
                   {tr(
                     lang,
-                    "터미널에서 질문하면 여기에 답변이 정리되어 나옵니다. 답변이 있는데도 비어 있으면 터미널에서 확인해 주세요.",
-                    "Ask in the terminal and the answer appears here. If there is one and this page stays empty, read it in the terminal."
+                    "아래에서 질문하면 여기에 답변이 정리되어 나옵니다. 답변이 있는데도 비어 있으면 터미널에서 확인해 주세요.",
+                    "Ask below and the answer appears here. If there is one and this page stays empty, read it in the terminal."
                   )}
                 </p>
                 <button
@@ -172,6 +199,14 @@ export default function RepliesPane({
           </div>
         </div>
       )}
+      <Composer
+        lang={lang}
+        sessionId={sessionId}
+        status={status}
+        focusRequest={focusRequest}
+        onSent={(text) => setSent({ text, after: lastPrompt })}
+        onShowTerminal={onShowTerminal}
+      />
     </div>
   );
 }

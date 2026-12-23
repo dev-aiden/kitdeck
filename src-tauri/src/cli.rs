@@ -175,6 +175,62 @@ pub async fn detect_clis() -> Vec<DetectedCli> {
     .unwrap_or_default()
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CliModel {
+    pub id: String,
+    /// Levels it accepts; empty when the CLI does not say.
+    pub efforts: Vec<String>,
+}
+
+/// `codex debug models`
+fn codex_models(out: &str) -> Vec<CliModel> {
+    let Ok(catalog) = serde_json::from_str::<serde_json::Value>(out) else { return Vec::new() };
+    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    list(&catalog["models"])
+        .iter()
+        .filter(|m| m["visibility"] == "list")
+        .filter_map(|m| {
+            let levels = list(&m["supported_reasoning_levels"]);
+            Some(CliModel {
+                id: m["slug"].as_str()?.to_string(),
+                efforts: levels.iter().filter_map(|l| Some(l["effort"].as_str()?.to_string())).collect(),
+            })
+        })
+        .collect()
+}
+
+/// The list below `model` in `copilot help config`
+fn copilot_models(out: &str) -> Vec<CliModel> {
+    out.lines()
+        .map(str::trim)
+        .skip_while(|l| !l.starts_with("`model`:"))
+        .skip(1)
+        .map_while(|l| l.strip_prefix("- \"")?.strip_suffix('"'))
+        .map(|id| CliModel { id: id.to_string(), efforts: Vec::new() })
+        .collect()
+}
+
+/// Models a CLI itself lists. Empty when it does not, e.g. in another version.
+#[tauri::command]
+pub async fn cli_models(id: String) -> Vec<CliModel> {
+    let (args, read): (&[&str], fn(&str) -> Vec<CliModel>) = match id.as_str() {
+        "codex" => (&["debug", "models"], codex_models),
+        "copilot" => (&["help", "config"], copilot_models),
+        _ => return Vec::new(),
+    };
+    let run = tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = std::process::Command::new(resolve_command(&id));
+        cmd.args(args).env("PATH", resolved_path()).stdin(std::process::Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        cmd.output().map(|o| read(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+    });
+    run.await.unwrap_or_default()
+}
+
 /// Whether the install commands shown for the CLIs can run at all.
 #[tauri::command]
 pub async fn npm_available() -> bool {
@@ -189,6 +245,16 @@ pub async fn npm_available() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_models_the_clis_list() {
+        let codex = r#"{"models":[{"slug":"a","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]},{"slug":"b","visibility":"hide"}]}"#;
+        assert_eq!(codex_models(codex), [CliModel { id: "a".into(), efforts: vec!["low".into()] }]);
+        assert!(codex_models("error: unknown command").is_empty());
+        let copilot = "  `x`: no\n    - \"n\"\n\n  `model`: AI model\n    - \"m-1\"\n    - \"m-2\"\n\n  `other`: x\n    - \"z\"\n";
+        let ids: Vec<String> = copilot_models(copilot).into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["m-1", "m-2"]);
+    }
 
     #[test]
     fn merges_and_deduplicates_path_entries_in_order() {

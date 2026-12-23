@@ -11,6 +11,8 @@ pub struct Extras {
     /// On macOS and Linux these become part of a shell line.
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// It was told how to work with the other agents.
+    pub guided: bool,
 }
 
 /// One line without quotes or shell characters: Codex takes it as an option, which npm's launcher
@@ -23,7 +25,7 @@ fn guide() -> String {
         format!("{cmd} list: who is there and what they are doing."),
         format!("{cmd} read ID: the last answer of another agent."),
         format!("{cmd} send ID MESSAGE: ask another agent."),
-        format!("{cmd} start CLI MESSAGE: start a new agent, where CLI is claude, codex or copilot."),
+        format!("{cmd} start WHO MESSAGE: start a new agent, where WHO is claude, codex, copilot or a role shown by list."),
         "Add --isolated after start to give it its own copy of the last commit, so that several agents can edit files at once.".into(),
         format!("{cmd} notes: what all agents of this project should know. Read them before larger work."),
         format!("{cmd} note TEXT: save a short decision the others need. Never put secrets there."),
@@ -93,6 +95,7 @@ pub fn extras(command: Option<&str>, collab: bool, usage: bool) -> Extras {
             }
             if guide_saved {
                 extras.args.extend(["--append-system-prompt-file".into(), shown("guide/AGENTS.md")]);
+                extras.guided = true;
             }
         }
         Some("codex") if guide_saved => {
@@ -105,6 +108,7 @@ pub fn extras(command: Option<&str>, collab: bool, usage: bool) -> Extras {
                 .unwrap_or_default();
             if !config.contains("developer_instructions") {
                 let value = format!("developer_instructions='{}'", guide());
+                extras.guided = true;
                 extras.args.push("-c".into());
                 if cfg!(windows) {
                     extras.args.push(value);
@@ -123,6 +127,7 @@ pub fn extras(command: Option<&str>, collab: bool, usage: bool) -> Extras {
             let file = dir.join(".github/instructions/reynr.instructions.md");
             if write_private(&file, &format!("---\napplyTo: \"**\"\n---\n{}\n", guide())).is_ok() {
                 extras.env.push((DIRS.into(), value));
+                extras.guided = true;
             }
         }
         _ => {}

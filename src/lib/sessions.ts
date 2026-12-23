@@ -14,6 +14,8 @@ export interface TerminalSession {
   command?: string;
   /** Extra arguments for this start only, e.g. to continue the last conversation. */
   args?: string[];
+  /** Options that chose its model, used again when it is resumed. */
+  modelArgs?: string[];
   initialInput?: string;
   detectedUrl?: string;
   worktreePath?: string;
@@ -69,6 +71,7 @@ export function sessionsFromMetas(
       id: meta.session_id,
       cwd: meta.cwd,
       command: meta.command ?? undefined,
+      modelArgs: meta.model_args,
       detectedUrl: meta.detected_url ?? undefined,
       status,
       blockedSince: status === "blocked" ? Date.now() : undefined,
