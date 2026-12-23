@@ -837,6 +837,17 @@ pub(crate) fn spawn_in_daemon(
     Ok(())
 }
 
+/// The Windows console holds a lone Esc back, because an escape sequence may follow, so the program
+/// would only get it with the next key. As a key press (win32-input-mode) it arrives at once.
+fn typed_bytes(data: &str) -> std::borrow::Cow<'_, str> {
+    const ESC_PRESS: &str = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
+    if cfg!(target_os = "windows") && !data.is_empty() && data.chars().all(|c| c == '\x1b') {
+        ESC_PRESS.repeat(data.len()).into()
+    } else {
+        data.into()
+    }
+}
+
 #[cfg(not(target_os = "windows"))]
 fn status_reply() -> String {
     OSC_7501_REPLY.to_string()
@@ -1088,7 +1099,7 @@ fn handle_client(
                                 }
                                 let sess = g.sessions.get_mut(&session_id).ok_or("gone")?;
                                 sess.writer
-                                    .write_all(data.as_bytes())
+                                    .write_all(typed_bytes(&data).as_bytes())
                                     .map_err(|e| e.to_string())?;
                                 sess.writer.flush().map_err(|e| e.to_string())
                             });

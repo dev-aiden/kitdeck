@@ -132,7 +132,8 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - OSC 답은 콘솔이 삼키므로 키 입력 형식(win32-input-mode)으로 보낸다
 - 실제 콘솔 동작은 `windows_console_runs_a_cli_from_start_to_end`가 CI의 Windows에서 확인한다. 이 테스트를 빼지 않는다
 - Claude Code는 상태 질문(`7501;?`) 바로 뒤에 터미널 종류를 묻고, 그 답이 먼저 오면 상태를 보내지 않는다. Windows 콘솔은 종류를 스스로 답하므로 우리 답이 항상 늦다. 그래서 제목(`Claude Code`)이 보이면 묻기 전에 답을 보낸다(`TitleWatch`)
-- WebView2에서는 플러그인 스크립트가 미리보기 속 페이지에서도 실행된다. `frame-guard.js`(맨 앞)와 `frame-guard-end.js`(플러그인 뒤)의 순서를 지킨다
+- WebView2에서는 플러그인 스크립트가 미리보기 속 페이지에서도 실행되고 순서도 보장되지 않는다. 스크립트가 있는 플러그인은 `MainOnly`로 감싼다
+- 콘솔은 Esc 하나만 오면 다음 키를 기다리며 붙잡아 둔다. 그래서 Esc도 키 입력 형식으로 보낸다(`typed_bytes`)
 - `e2e/windows.mjs`(`windows-e2e.yml`)는 설치 파일을 설치하고 진짜 CLI 세 개로 화면을 눌러 본다. AI 응답만 `fake-models.mjs`가 대신한다. 화면 문구를 바꾸면 이 시험도 고친다
 - 터미널에서 Ctrl+V는 붙여넣기, 글자를 고른 Ctrl+C는 복사, 고르지 않은 Ctrl+C는 중단
 

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use main_only::MainOnly;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 
@@ -12,6 +13,7 @@ mod gh;
 mod git;
 mod history;
 mod launch;
+mod main_only;
 mod migrate;
 mod osc;
 mod pty;
@@ -194,22 +196,13 @@ pub fn run() {
         .on_menu_event(handle_menu_event);
 
     builder
-        // Has to come before the other plugins, and "picker" after them (see frame-guard.js).
-        .plugin(
-            tauri::plugin::Builder::<tauri::Wry>::new("frame-guard")
-                .js_init_script_on_all_frames(include_str!("frame-guard.js"))
-                .build(),
-        )
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(MainOnly(tauri_plugin_dialog::init()))
+        .plugin(MainOnly(tauri_plugin_notification::init()))
+        .plugin(MainOnly(tauri_plugin_opener::init()))
         .plugin(
             // Lets the user point at something on the page in the preview. Does nothing in the app itself.
             tauri::plugin::Builder::<tauri::Wry>::new("picker")
-                .js_init_script_on_all_frames(concat!(
-                    include_str!("frame-guard-end.js"),
-                    include_str!("picker.js")
-                ))
+                .js_init_script_on_all_frames(include_str!("picker.js"))
                 .build(),
         )
         .manage(daemon_client::DaemonClient::default())

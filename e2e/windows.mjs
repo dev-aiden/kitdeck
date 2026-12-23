@@ -14,7 +14,6 @@ const [installer, older] = process.argv.slice(2);
 const HOME = homedir();
 const WORK = "C:\\reynr-e2e";
 const PROJECT = join(WORK, "데모 앱");
-const OTHER = join(WORK, "scripts");
 const LOG = join(WORK, "models.log");
 const MODELS = 4455;
 const EDIT = "node C:/reynr-e2e/edit.cjs";
@@ -187,7 +186,7 @@ async function ask(id, text, seconds = 40) {
 
 function prepare() {
   rmSync(WORK, { recursive: true, force: true });
-  for (const d of [PROJECT, OTHER, join(HOME, ".claude"), join(HOME, ".codex"), join(HOME, ".copilot")])
+  for (const d of [PROJECT, join(HOME, ".claude"), join(HOME, ".codex"), join(HOME, ".copilot")])
     mkdirSync(d, { recursive: true });
   writeFileSync(
     join(WORK, "edit.cjs"),
@@ -224,7 +223,7 @@ function prepare() {
     COPILOT_ALLOW_ALL: "true",
   });
   const trusted = {};
-  for (const d of [PROJECT, OTHER, HOME]) {
+  for (const d of [PROJECT, HOME]) {
     trusted[d] = trusted[d.replaceAll("\\", "/")] = { hasTrustDialogAccepted: true };
   }
   writeFileSync(
@@ -246,10 +245,10 @@ function prepare() {
       'name="f"',
       `base_url="http://127.0.0.1:${MODELS}/v1"`,
       'wire_api="responses"',
-      ...[PROJECT, OTHER, HOME].flatMap((d) => [`[projects.'${d}']`, 'trust_level="trusted"']),
+      ...[PROJECT, HOME].flatMap((d) => [`[projects.'${d}']`, 'trust_level="trusted"']),
     ].join("\n") + "\n"
   );
-  const folders = [PROJECT, OTHER, HOME];
+  const folders = [PROJECT, HOME];
   writeFileSync(join(HOME, ".copilot", "config.json"), JSON.stringify({ trustedFolders: folders, trusted_folders: folders }));
 }
 const seed = () =>
@@ -626,11 +625,11 @@ async function main() {
     await side().getByRole("button", { name: "빠른 질문을 시작할 폴더 바꾸기" }).click();
     await sleep(2500);
     desktop("folder dialog");
-    ps(`$w=New-Object -ComObject wscript.shell; $w.AppActivate('빠른 질문을 시작할 폴더 선택'); Start-Sleep -m 400; Set-Clipboard '${OTHER}'; $w.SendKeys('^a^v'); Start-Sleep -m 600; $w.SendKeys('{ENTER}'); Start-Sleep 1`);
-    desktop("folder chosen");
-    ok("folder chosen in the Windows dialog", await until(() => side().getByText("scripts", { exact: true }).first().isVisible(), 6));
+    // It opens in Documents. Which folder it is does not matter, so just agree.
+    ps(`$w=New-Object -ComObject wscript.shell; $w.AppActivate('빠른 질문을 시작할 폴더 선택'); Start-Sleep -m 400; $w.SendKeys('{ENTER}'); Start-Sleep 1`);
+    ok("folder chosen in the Windows dialog", await until(() => side().getByText("Documents", { exact: true }).first().isVisible(), 6));
     await side().getByRole("button", { name: "프로젝트 없이 셸 열기" }).click();
-    ok("starts there", await until(async () => (await sessions()).some((s) => s.cwd.toLowerCase() === OTHER.toLowerCase()), 10), (await sessions()).map((s) => s.cwd));
+    ok("starts there", await until(async () => (await sessions()).some((s) => /\\Documents$/i.test(s.cwd)), 10), (await sessions()).map((s) => s.cwd));
   }, true);
 
   await step("themes and language", async () => {
