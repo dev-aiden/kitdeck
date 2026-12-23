@@ -1,0 +1,65 @@
+name: Windows E2E
+
+# Installs Reynr on a real Windows computer and uses it with the real CLIs (e2e/windows.mjs).
+on:
+  push:
+    branches: ["claude/**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: windows-e2e-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: npm install
+      - run: npx tauri build --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          retention-days: 3
+
+  use-it:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [all, upgrade]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+      - name: Install the real CLIs
+        shell: bash
+        run: |
+          npm install -g @anthropic-ai/claude-code @openai/codex @github/copilot
+          mkdir -p e2e/node_modules && cd e2e && npm install --no-save --no-package-lock playwright-core@1.56.0
+          claude --version; codex --version; copilot --version
+      - name: Get an older version
+        if: matrix.part == 'upgrade'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.9.3 -p '*-setup.exe' -O old.exe
+      - name: Use it
+        shell: bash
+        run: |
+          mv Reynr_*-setup.exe new.exe
+          node e2e/windows.mjs "$PWD/new.exe" ${{ matrix.part == 'upgrade' && '"$PWD/old.exe"' || '' }}

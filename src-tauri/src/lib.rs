@@ -194,12 +194,19 @@ pub fn run() {
         .on_menu_event(handle_menu_event);
 
     builder
+        // Has to come before the other plugins, and "picker" after them (see frame-guard.js).
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("frame-guard")
+                .js_init_script_on_all_frames(include_str!("frame-guard.js"))
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(
             // Lets the user point at something on the page in the preview. Does nothing in the app itself.
             tauri::plugin::Builder::<tauri::Wry>::new("picker")
+                .js_init_script_on_all_frames(include_str!("frame-guard-end.js"))
                 .js_init_script_on_all_frames(include_str!("picker.js"))
                 .build(),
         )

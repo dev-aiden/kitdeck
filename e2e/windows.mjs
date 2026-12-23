@@ -49,6 +49,11 @@ async function picture(name) {
     console.log("no picture", name, e.message.split("\n")[0]);
   }
 }
+/** The whole desktop, for windows that belong to Windows itself. */
+function desktop(name) {
+  const data = ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $m=New-Object IO.MemoryStream; $i.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); [Convert]::ToBase64String($m.ToArray())`);
+  if (data) console.log(`PICTURE ${name} ${data}`);
+}
 async function step(name, run, show = false) {
   if (!page && failed.length) return;
   console.log(`--- ${name}`);
@@ -126,7 +131,8 @@ async function open() {
   const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
   page = await until(() => browser.contexts()[0].pages()[0], 10);
   page.setDefaultTimeout(8000);
-  page.on("pageerror", (e) => ok("no page error", false, e.message));
+  // Tauri's own start-up script logs one error in every frame on Windows; it does no harm.
+  page.on("pageerror", (e) => /reading 'plugins'/.test(e.message) || ok("no page error", false, e.message));
   await page.waitForSelector("aside", { timeout: 20000 });
   await sleep(1200);
 }
@@ -227,7 +233,7 @@ function prepare() {
   );
   writeFileSync(
     join(HOME, ".claude", "settings.json"),
-    JSON.stringify({ permissions: { allow: ["Bash(node:*)", "PowerShell(node:*)"] } })
+    JSON.stringify({ permissions: { defaultMode: "default", allow: ["Bash(node:*)", "PowerShell(node:*)"] } })
   );
   writeFileSync(
     join(HOME, ".codex", "config.toml"),
@@ -275,7 +281,7 @@ async function main() {
   allowDriving();
   const server = await startFakeModels(MODELS, LOG);
   const web = http
-    .createServer((_, res) => res.writeHead(200, { "content-type": "text/html" }).end("<h1>미리보기 화면</h1>"))
+    .createServer((_, res) => res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end("<h1>미리보기 화면</h1>"))
     .listen(5197, "127.0.0.1");
 
   if (older) {
@@ -430,6 +436,27 @@ async function main() {
     ok("line endings stay", read("b.txt") === git("show", "HEAD:b.txt").replace(/\r?\n/g, "\r\n") + "\r\n", JSON.stringify(read("b.txt").slice(-40)));
   }, true);
 
+  await step("undo the undo", async () => {
+    await panel().locator('button[title*="되돌림"]').first().click();
+    await sleep(400);
+    await panel().getByRole("button", { name: /되돌리기( 취소)?$/ }).last().click();
+    await sleep(500);
+    const confirm = panel().getByRole("button", { name: /^되돌리기/ }).last();
+    if (!read("b.txt").includes("second") && (await confirm.count())) await confirm.click().catch(() => {});
+    ok("the middle one is back", await until(() => read("b.txt").includes("second"), 8), await panel().innerText());
+  });
+
+  await step("check command", async () => {
+    await tab("변경");
+    await panel().getByRole("button", { name: /검사 명령 정하기/ }).click();
+    const input = panel().getByRole("textbox", { name: "검사 명령" });
+    await input.fill("npm test");
+    await input.press("Enter");
+    const run = panel().getByRole("button", { name: "검사 실행" });
+    if (await until(() => run.isVisible(), 3)) await run.click();
+    ok("passes", await until(async () => /통과/.test(await panel().innerText()), 25), await panel().innerText());
+  }, true);
+
   await step("changes, compare and revert", async () => {
     await tab("변경");
     const row = panel().locator('button[title*="a.txt"]').first();
@@ -458,6 +485,14 @@ async function main() {
     ok("CRLF kept", !/[^\r]\n/.test(read("긴 파일.ts")) && read("긴 파일.ts").split("\r\n").length === 4001);
     await page.keyboard.press("Control+Shift+W");
     await sleep(400);
+  }, true);
+
+  await step("search", async () => {
+    await tab("탐색");
+    await panel().getByRole("button", { name: "전체 검색" }).click();
+    await panel().getByRole("textbox").first().fill("줄 17");
+    ok("finds Korean text", await until(() => panel().getByText("a.txt").first().isVisible(), 8), await panel().innerText());
+    await panel().getByRole("button", { name: "파일 트리" }).click();
   }, true);
 
   await step("checkpoint", async () => {
@@ -506,6 +541,7 @@ async function main() {
     await dialog.locator(".reynr-btn-primary").click();
     ok("reaches the other agent", await until(() => /responses.*맡긴 일 확인해줘/.test(models()), 25), await screen(codex));
     await tab("협업");
+    console.log("changed files:", git("status", "--porcelain").replaceAll("\n", " | "));
     ok("answer comes back", await until(() => panel().getByText("답변 옴").first().isVisible(), 40), await panel().innerText());
   }, true);
 
@@ -548,6 +584,15 @@ async function main() {
     await sleep(2500);
     const frame = page.frames().find((f) => f.url().includes("5197"));
     ok("shows the local page", frame && (await frame.locator("h1").innerText()) === "미리보기 화면", page.frames().map((f) => f.url()));
+    const own = await frame.evaluate(() => [alert, confirm, Notification, window.addEventListener].map((f) => /native code/.test(String(f))));
+    ok("the page keeps its own alert and confirm", own.every(Boolean), own);
+    await panel().getByRole("button", { name: /화면을 짚어서/ }).click();
+    const box = await (await frame.frameElement()).boundingBox();
+    await page.mouse.move(box.x + 60, box.y + 40);
+    await page.mouse.click(box.x + 60, box.y + 40);
+    await sleep(800);
+    await picture("pointing");
+    ok("pointing at the page is noticed", /h1|미리보기 화면/.test(await panel().innerText()), await panel().innerText());
   }, true);
 
   await step("shortcuts", async () => {
@@ -573,7 +618,9 @@ async function main() {
   await step("quick chat folder", async () => {
     await side().getByRole("button", { name: "빠른 질문을 시작할 폴더 바꾸기" }).click();
     await sleep(2500);
-    ps(`$w=New-Object -ComObject wscript.shell; $w.SendKeys('${OTHER}'); Start-Sleep -m 500; $w.SendKeys('{ENTER}')`);
+    desktop("folder dialog");
+    // The dialog is a window of Reynr named after its title. Its first field is the folder.
+    console.log(ps(`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]; $w=$A::RootElement.FindFirst($T::Children,(New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty,${app.pid}))); $d=$w.FindFirst($T::Descendants,(New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty,'#32770'))); $e=$d.FindFirst($T::Descendants,(New-Object Windows.Automation.PropertyCondition($A::AutomationIdProperty,'1152'))); $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('${OTHER}'); $b=$d.FindFirst($T::Children,(New-Object Windows.Automation.PropertyCondition($A::AutomationIdProperty,'1'))); $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); 'dialog: '+$d.Current.Name`));
     ok("folder chosen in the Windows dialog", await until(() => side().getByText("scripts", { exact: true }).first().isVisible(), 6));
     await side().getByRole("button", { name: "프로젝트 없이 셸 열기" }).click();
     ok("starts there", await until(async () => (await sessions()).some((s) => s.cwd.toLowerCase() === OTHER.toLowerCase()), 10), (await sessions()).map((s) => s.cwd));
