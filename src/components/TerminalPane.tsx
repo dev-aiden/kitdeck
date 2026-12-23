@@ -161,11 +161,11 @@ export function TerminalPane({
 
     const mac = isMacOS();
     const windows = isWindows();
-    const hangul = mac ? attachHangulInput(term, container) : null;
+    const hangul = attachHangulInput(term, container, mac);
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
     term.attachCustomKeyEventHandler((ev) => {
-      if (hangul?.ownsKey(ev)) return false;
+      if (hangul.ownsKey(ev)) return false;
       // Never intercept active IME composition (e.g. Korean Hangul jamo assembly).
       if (ev.isComposing || ev.keyCode === 229) {
         return true;
@@ -452,7 +452,7 @@ export function TerminalPane({
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       unregister();
-      hangul?.dispose();
+      hangul.dispose();
       dataDisposable.dispose();
       unlistenOutput?.();
       unlistenStatus?.();

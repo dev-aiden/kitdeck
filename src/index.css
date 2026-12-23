@@ -379,6 +379,15 @@ input[type="checkbox"] {
   white-space: pre;
   pointer-events: none;
 }
+.reynr-hangul span {
+  display: inline-block;
+  text-align: center;
+  text-decoration: inherit;
+}
+/* Kept in the layout, because xterm.js measures it to place the candidate window. */
+.reynr-ime .composition-view {
+  visibility: hidden;
+}
 
 /* Two or three views of the same thing, with the open one raised. */
 .reynr-segment {
