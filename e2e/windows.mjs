@@ -1,0 +1,678 @@
+// Installs Reynr on a real Windows computer and uses it like a person: real installer, real
+// WebView2, real console, the three real CLIs. Only the models are stand-ins (fake-models.mjs).
+//   node e2e/windows.mjs <installer.exe> [installer of an older version]
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { startFakeModels } from "./fake-models.mjs";
+
+const [installer, older] = process.argv.slice(2);
+const HOME = homedir();
+const WORK = "C:\\reynr-e2e";
+const PROJECT = join(WORK, "데모 앱");
+const LOG = join(WORK, "models.log");
+const MODELS = 4455;
+const EDIT = "node C:/reynr-e2e/edit.cjs";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const git = (...args) => execFileSync("git", args, { cwd: PROJECT, encoding: "utf8" }).trim();
+const read = (name) => readFileSync(join(PROJECT, name), "utf8");
+const models = () => (existsSync(LOG) ? readFileSync(LOG, "utf8") : "");
+const ps = (script) =>
+  spawnSync("powershell", ["-NoProfile", "-Command", `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}`], {
+    encoding: "utf8",
+  }).stdout.trim();
+
+const failed = [];
+let page;
+function ok(name, value, detail = "") {
+  console.log(value ? "ok  " : "FAIL", name, value ? "" : String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(-900));
+  if (!value) failed.push(name);
+}
+async function until(check, seconds) {
+  const end = Date.now() + seconds * 1000;
+  for (;;) {
+    const v = await Promise.resolve().then(check).catch(() => false);
+    if (v || Date.now() > end) return v;
+    await sleep(100);
+  }
+}
+async function picture(name) {
+  try {
+    const shot = await page.screenshot({ type: "jpeg", quality: 35, scale: "css", timeout: 8000 });
+    console.log(`PICTURE ${name} ${shot.toString("base64")}`);
+  } catch (e) {
+    console.log("no picture", name, e.message.split("\n")[0]);
+  }
+}
+/** The whole desktop, for windows that belong to Windows itself. */
+function desktop(name) {
+  const data = ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $m=New-Object IO.MemoryStream; $i.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); [Convert]::ToBase64String($m.ToArray())`);
+  if (data) console.log(`PICTURE ${name} ${data}`);
+}
+async function step(name, run, show = false) {
+  if (!page && failed.length) return;
+  console.log(`--- ${name}`);
+  const before = failed.length;
+  try {
+    await run();
+  } catch (e) {
+    ok(name, false, e.message);
+  }
+  if (show || failed.length > before) await picture(name);
+}
+
+/** The daemon as the app sees it: which sessions run, their status, and what is in the terminal. */
+function daemon(request) {
+  const at = JSON.parse(readFileSync(join(HOME, ".reynr", "daemon.json"), "utf8"));
+  return new Promise((done, fail) => {
+    const s = net.connect(at.port, "127.0.0.1");
+    let got = "";
+    let answers = 0;
+    s.setTimeout(8000, () => fail(new Error("daemon does not answer")));
+    s.on("error", fail);
+    s.on("connect", () => s.write(JSON.stringify({ type: "auth", token: at.token }) + "\n"));
+    s.on("data", (d) => {
+      got += d.toString("utf8");
+      const lines = got.split("\n");
+      got = lines.pop();
+      for (const l of lines) {
+        const m = JSON.parse(l);
+        if (["output", "status", "url", "spawned", "board_changed", "history_saved"].includes(m.type)) continue;
+        if (answers++ === 0) s.write(JSON.stringify(request) + "\n");
+        else {
+          s.destroy();
+          done(m);
+        }
+      }
+    });
+  });
+}
+const sessions = async () => (await daemon({ type: "list_sessions" })).sessions;
+const session = async (command, n = 0) => (await sessions()).filter((s) => s.command === command)[n];
+const status = async (id) => (await sessions()).find((s) => s.session_id === id)?.status?.status;
+const screen = async (id) =>
+  // eslint-disable-next-line no-control-regex
+  JSON.stringify(await daemon({ type: "attach", session_id: id })).replace(/\\u001b(\[[0-9;?<>=]*[a-zA-Z]|\][^\\]*(\\u0007|\\u001b\\\\))/g, " ");
+
+function exe() {
+  const dirs = [join(process.env.LOCALAPPDATA, "Reynr"), "C:\\Program Files\\Reynr"];
+  const dir = dirs.find((d) => existsSync(d) && readdirSync(d).some((f) => /^reynr\.exe$/i.test(f)));
+  if (!dir) throw new Error("Reynr is not installed");
+  return join(dir, "reynr.exe");
+}
+function install(file) {
+  const r = spawnSync(file, ["/S"], { timeout: 180000 });
+  if (r.status !== 0) throw new Error(`installer ended with ${r.status} ${r.error ?? ""}`);
+}
+/** The runner is an administrator, for whom WebView2 only listens to the policy, not to the variable. */
+function allowDriving() {
+  const args = "--remote-debugging-port=9222";
+  for (const hive of ["HKLM", "HKCU"])
+    execFileSync("reg", ["add", `${hive}\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`, "/v", "reynr.exe", "/d", args, "/f"]);
+}
+let app;
+async function open() {
+  app = spawn(exe(), [], {
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" },
+    stdio: "ignore",
+    detached: true,
+  });
+  app.unref();
+  const up = await until(async () => (await fetch("http://127.0.0.1:9222/json/version")).ok, 40);
+  if (!up) {
+    const running = ps("(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' or Name='reynr.exe'\").CommandLine");
+    throw new Error("the window cannot be driven: " + running.slice(0, 800));
+  }
+  const browser = await chromium.connectOverCDP("http://127.0.0.1:9222");
+  page = await until(() => browser.contexts()[0].pages()[0], 10);
+  page.setDefaultTimeout(8000);
+  // Tauri's own start-up script logs one error in every frame on Windows; it does no harm.
+  page.on("pageerror", (e) => /reading 'plugins'/.test(e.message) || ok("no page error", false, e.message));
+  await page.waitForSelector("aside", { timeout: 20000 });
+  await sleep(1200);
+}
+/** Close the window like its X button does. The daemon has to go on. */
+async function close() {
+  ps(`(Get-Process -Id ${app.pid}).CloseMainWindow()`);
+  return until(() => ps(`(Get-Process -Id ${app.pid} -ErrorAction SilentlyContinue).Id`) === "", 15);
+}
+
+const side = () => page.locator("aside").first();
+const panel = () => page.locator("aside").last();
+const tab = (name) => panel().getByRole("button", { name: new RegExp(`^${name}`) }).first().click();
+const pane = (id) => page.locator(`[data-session-pane="${id}"]`);
+async function escape() {
+  for (let i = 0; i < 4 && (await page.locator(".reynr-overlay").count()); i++) {
+    await page.keyboard.press("Escape");
+    await sleep(200);
+  }
+}
+async function newTask(label, isolated = null) {
+  await side().getByRole("button", { name: /^데모 앱: / }).click();
+  const dialog = page.locator(".reynr-dialog");
+  await dialog.getByRole("radio", { name: label }).click();
+  if (isolated !== null) {
+    await dialog.getByRole("checkbox").first().check();
+    await dialog.getByPlaceholder(/작업 이름/).fill(isolated);
+  }
+  await dialog.locator(".reynr-btn-primary").last().click();
+  await until(async () => !(await dialog.count()), 5);
+}
+async function show(id) {
+  const s = (await sessions()).find((x) => x.session_id === id);
+  const names = (await sessions()).filter((x) => x.project_id === s.project_id && x.title === s.title);
+  await side().getByRole("button", { name: "프로젝트", exact: false }).first().waitFor();
+  await side().locator(`[title="${s.title}"]`).nth(Math.max(0, names.findIndex((x) => x.session_id === id))).click();
+  await until(() => pane(id).isVisible(), 3);
+}
+async function typeIn(id, text) {
+  await pane(id).locator(".xterm-screen").click();
+  await page.keyboard.type(text, { delay: 8 });
+  await sleep(400);
+  await page.keyboard.press("Enter");
+}
+/** Ask and wait until the CLI says that it is done. */
+async function ask(id, text, seconds = 40) {
+  const n = models().length;
+  await typeIn(id, text);
+  await until(() => models().slice(n).includes(text.slice(-12)), 15);
+  await sleep(500);
+  return until(async () => (await status(id)) === "done", seconds);
+}
+
+function prepare() {
+  rmSync(WORK, { recursive: true, force: true });
+  for (const d of [PROJECT, join(HOME, ".claude"), join(HOME, ".codex"), join(HOME, ".copilot")])
+    mkdirSync(d, { recursive: true });
+  writeFileSync(
+    join(WORK, "edit.cjs"),
+    "const fs=require('fs');const [f,...t]=process.argv.slice(2);fs.appendFileSync(f,t.join(' ')+'\\r\\n');"
+  );
+  const lines = (n, s) => Array.from({ length: n }, (_, i) => `${s} ${i + 1}`).join("\r\n") + "\r\n";
+  for (const [f, t] of Object.entries({
+    "a.txt": lines(20, "줄"),
+    "b.txt": lines(20, "line"),
+    "c.txt": lines(20, "row"),
+    "긴 파일.ts": lines(4000, "export const x = 1; //"),
+    "README.md": "# 데모\r\n\r\n- [x] 완료\r\n",
+    ".gitignore": ".env\r\n.reynr-worktrees/\r\n",
+    "package.json": '{"name":"demo","scripts":{"test":"node -e \\"process.exit(0)\\""}}\r\n',
+  }))
+    writeFileSync(join(PROJECT, f), t);
+  writeFileSync(join(PROJECT, ".env"), "KEY=1\r\n");
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@example.com");
+  git("add", "-A");
+  git("commit", "-qm", "첫 커밋");
+
+  const key = "x".repeat(24);
+  Object.assign(process.env, {
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${MODELS}`,
+    ANTHROPIC_API_KEY: key,
+    DISABLE_AUTOUPDATER: "1",
+    COPILOT_OFFLINE: "true",
+    COPILOT_PROVIDER_TYPE: "anthropic",
+    COPILOT_PROVIDER_BASE_URL: `http://127.0.0.1:${MODELS}`,
+    COPILOT_PROVIDER_API_KEY: "x",
+    COPILOT_MODEL: "claude-sonnet-4.5",
+    COPILOT_ALLOW_ALL: "true",
+  });
+  const trusted = {};
+  for (const d of [PROJECT, HOME]) {
+    trusted[d] = trusted[d.replaceAll("\\", "/")] = { hasTrustDialogAccepted: true };
+  }
+  writeFileSync(
+    join(HOME, ".claude.json"),
+    JSON.stringify({ hasCompletedOnboarding: true, projects: trusted, customApiKeyResponses: { approved: [key.slice(-20)] } })
+  );
+  writeFileSync(
+    join(HOME, ".claude", "settings.json"),
+    JSON.stringify({ permissions: { defaultMode: "default", allow: ["Bash(node:*)", "PowerShell(node:*)"] } })
+  );
+  writeFileSync(
+    join(HOME, ".codex", "config.toml"),
+    [
+      'model="m"',
+      'model_provider="f"',
+      'approval_policy="never"',
+      'sandbox_mode="danger-full-access"',
+      "[model_providers.f]",
+      'name="f"',
+      `base_url="http://127.0.0.1:${MODELS}/v1"`,
+      'wire_api="responses"',
+      ...[PROJECT, HOME].flatMap((d) => [`[projects.'${d}']`, 'trust_level="trusted"']),
+    ].join("\n") + "\n"
+  );
+  const folders = [PROJECT, HOME];
+  writeFileSync(join(HOME, ".copilot", "config.json"), JSON.stringify({ trustedFolders: folders, trusted_folders: folders }));
+}
+const seed = () =>
+  page.evaluate((path) => {
+    localStorage.setItem("reynr.settings.v1", JSON.stringify({ theme: "dark", language: "ko", palette: "mint" }));
+    localStorage.setItem("reynr.projects.v1", JSON.stringify([{ id: "p1", name: "데모 앱", path }]));
+    localStorage.setItem("reynr.activeProject.v1", "p1");
+  }, PROJECT);
+
+const ids = {};
+async function startAgents() {
+  for (const [cli, name] of [
+    ["claude", /Claude Code/],
+    ["codex", /Codex/],
+    ["copilot", /Copilot/],
+  ]) {
+    await newTask(name);
+    ids[cli] = (await until(() => session(cli), 10))?.session_id;
+    ok(`${cli} starts`, ids[cli]);
+  }
+  for (const cli of Object.keys(ids)) {
+    const ready = await until(async () => /idle|done/.test(await status(ids[cli])), 40);
+    ok(`${cli} says it is ready`, ready, await screen(ids[cli]));
+  }
+}
+
+async function main() {
+  prepare();
+  allowDriving();
+  const server = await startFakeModels(MODELS, LOG);
+  const web = http
+    .createServer((_, res) => res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end("<h1>미리보기 화면</h1>"))
+    .listen(5197, "127.0.0.1");
+
+  if (older) {
+    await step("older version", async () => {
+      install(older);
+      await open();
+      await seed();
+      await page.reload();
+      await sleep(2500);
+      await newTask(/Claude Code/);
+      const s = await until(() => session("claude"), 10);
+      await until(async () => /idle|done/.test(await status(s.session_id)), 40);
+      ok("older: answers", await ask(s.session_id, "remember pineapple"), await screen(s.session_id));
+      ok("older: window closes", await close());
+      ok("older: the task goes on", (await sessions()).length === 1);
+    }, true);
+    await step("install over it", async () => {
+      const before = JSON.parse(readFileSync(join(HOME, ".reynr", "daemon.json"), "utf8"));
+      install(installer);
+      await open();
+      const now = JSON.parse(readFileSync(join(HOME, ".reynr", "daemon.json"), "utf8"));
+      console.log("daemon before", before.version, before.pid, "after", now.version, now.pid);
+      ok("projects are kept", await side().getByText("데모 앱").first().isVisible());
+      const live = await sessions().catch((e) => e.message);
+      console.log("sessions after the update", JSON.stringify(live).slice(0, 400));
+      await picture("after the update");
+      await side().getByRole("button", { name: "설정" }).click();
+      const renew = page.getByRole("button", { name: "새 버전으로 바꾸고 이어하기" });
+      await sleep(800);
+      const resume = side().getByRole("button", { name: /모두 이어하기/ });
+      if (await renew.count()) {
+        await renew.click();
+        await page.getByRole("dialog").getByRole("button", { name: "바꾸고 이어하기" }).click();
+      } else {
+        await escape();
+        ok("work that ended is offered again", await resume.count());
+        await resume.click();
+      }
+      const again = await until(() => session("claude"), 20);
+      ok("the task is back", again);
+      ok(
+        "with its conversation",
+        await until(async () => (await screen(again.session_id)).includes("pineapple"), 40),
+        await screen(again.session_id)
+      );
+      const end = JSON.parse(readFileSync(join(HOME, ".reynr", "daemon.json"), "utf8"));
+      ok("the new version runs it", end.version !== before.version, end);
+    }, true);
+    await daemon({ type: "shutdown" }).catch(() => {});
+    await close();
+    server.close();
+    web.close();
+    return;
+  }
+
+  await step("install and open", async () => {
+    install(installer);
+    await open();
+    ok("starts", await side().isVisible());
+    await seed();
+    await page.reload();
+    await sleep(3000);
+    ok("project listed", await side().getByText("데모 앱").first().isVisible());
+    ok("finds the three CLIs", (await side().getByRole("button", { name: /에게 바로 질문/ }).count()) === 3);
+  }, true);
+
+  await step("agents", startAgents, true);
+  const { claude, codex, copilot } = ids;
+
+  await step("typing", async () => {
+    await show(claude);
+    ok("claude answers", await ask(claude, "hello there"), await screen(claude));
+    await show(codex);
+    ok("codex answers", await ask(codex, "hello codex"), await screen(codex));
+    await show(copilot);
+    ok("copilot answers", await ask(copilot, "hello copilot"), await screen(copilot));
+  }, true);
+
+  await step("Korean input method", async () => {
+    await show(claude);
+    await pane(claude).locator(".xterm-screen").click();
+    const cdp = await page.context().newCDPSession(page);
+    for (const [syllable, parts] of [["한", ["ㅎ", "하", "한"]], ["글", ["ㄱ", "그", "글"]]]) {
+      for (const p of parts) {
+        await cdp.send("Input.imeSetComposition", { text: p, selectionStart: 1, selectionEnd: 1 });
+        await sleep(40);
+      }
+      await cdp.send("Input.insertText", { text: syllable });
+      await sleep(60);
+    }
+    await page.keyboard.type(" test-ime");
+    await sleep(400);
+    await page.keyboard.press("Enter");
+    ok("arrives once", await until(() => /[^글]한글 test-ime/.test(models()), 15), models().slice(-500));
+    await until(async () => (await status(claude)) === "done", 20);
+  });
+
+  await step("copy and paste", async () => {
+    await show(claude);
+    ps("Set-Clipboard -Value '붙여넣은 글 one'");
+    await pane(claude).locator(".xterm-screen").click();
+    await page.keyboard.press("Control+v");
+    await sleep(900);
+    await page.keyboard.press("Enter");
+    ok("Ctrl+V pastes once", await until(() => models().includes("붙여넣은 글 one"), 12) && !models().includes("one붙여넣은"), models().slice(-500));
+    await until(async () => (await status(claude)) === "done", 20);
+    await newTask(/일반 터미널/);
+    const shell = await until(async () => (await sessions()).find((s) => !s.command), 10);
+    ids.shell = shell.session_id;
+    await sleep(3500);
+    await typeIn(ids.shell, "echo COPYME");
+    ok("shell runs a command", await until(async () => (await screen(ids.shell)).split("COPYME").length > 2, 10), await screen(ids.shell));
+    ok("shell starts in the project", (await screen(ids.shell)).includes("데모 앱"), await screen(ids.shell));
+    ps("Set-Clipboard -Value 'none'");
+    const box = await pane(ids.shell).locator(".xterm-screen").boundingBox();
+    await page.mouse.move(box.x + 2, box.y + 4);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 400, box.y + 200, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.press("Control+c");
+    await sleep(600);
+    const copied = ps("Get-Clipboard -Raw");
+    ok("Ctrl+C copies the selection", copied.length > 4 && copied !== "none", copied);
+    await typeIn(ids.shell, "ping -n 60 127.0.0.1");
+    await sleep(2500);
+    await page.keyboard.press("Control+c");
+    await sleep(1200);
+    await typeIn(ids.shell, "echo AFTER-STOP");
+    ok("Ctrl+C stops a program", await until(async () => (await screen(ids.shell)).split("AFTER-STOP").length > 2, 8), await screen(ids.shell));
+  }, true);
+
+  await step("undo one task of three", async () => {
+    await show(claude);
+    ok("edit 1", await ask(claude, `RUN:${EDIT} a.txt first;; 1`), await screen(claude));
+    await sleep(1500);
+    ok("edit 2", await ask(claude, `RUN:${EDIT} b.txt second;; 2`), await screen(claude));
+    await sleep(1500);
+    ok("edit 3", await ask(claude, `RUN:${EDIT} c.txt third;; 3`), await screen(claude));
+    await sleep(1500);
+    ok("files changed", read("a.txt").includes("first") && read("b.txt").includes("second") && read("c.txt").includes("third"));
+    await tab("기록");
+    const rows = panel().locator('button[title*="바뀐 파일 보기"]');
+    ok("three records", await until(async () => (await rows.count()) >= 3, 8), await panel().innerText());
+    await panel().locator('button[title*="b.txt"]').first().click();
+    await sleep(500);
+    await panel().getByRole("button", { name: /되돌리기$/ }).last().click();
+    await sleep(500);
+    const confirm = panel().getByRole("button", { name: "되돌리기", exact: true }).last();
+    if (await confirm.count()) await confirm.click().catch(() => {});
+    ok("only the middle one is undone", await until(() => !read("b.txt").includes("second"), 8), await panel().innerText());
+    ok("the others stay", read("a.txt").includes("first") && read("c.txt").includes("third"));
+    ok("line endings stay", read("b.txt") === git("show", "HEAD:b.txt").replace(/\r?\n/g, "\r\n") + "\r\n", JSON.stringify(read("b.txt").slice(-40)));
+  }, true);
+
+  await step("undo the undo", async () => {
+    await panel().locator('button[title*="되돌림"]').first().click();
+    await sleep(400);
+    await panel().getByRole("button", { name: /되돌리기( 취소)?$/ }).last().click();
+    await sleep(500);
+    const confirm = panel().getByRole("button", { name: /^되돌리기/ }).last();
+    if (!read("b.txt").includes("second") && (await confirm.count())) await confirm.click().catch(() => {});
+    ok("the middle one is back", await until(() => read("b.txt").includes("second"), 8), await panel().innerText());
+  });
+
+  await step("check command", async () => {
+    await tab("변경");
+    await panel().getByRole("button", { name: /검사 명령 정하기/ }).click();
+    const input = panel().getByRole("textbox", { name: "검사 명령" });
+    await input.fill("npm test");
+    await input.press("Enter");
+    const run = panel().getByRole("button", { name: "검사 실행" });
+    if (await until(() => run.isVisible(), 3)) await run.click();
+    ok("passes", await until(async () => /통과/.test(await panel().innerText()), 25), await panel().innerText());
+  }, true);
+
+  await step("changes, compare and revert", async () => {
+    await tab("변경");
+    await panel().getByText("a.txt", { exact: true }).first().click();
+    await sleep(1800);
+    ok("compares side by side", (await page.locator(".cm-editor:visible").count()) === 2);
+    await picture("compare");
+    await panel().getByRole("button", { name: "a.txt 되돌리기" }).click();
+    await panel().getByRole("button", { name: "되돌리기", exact: true }).last().click();
+    ok("file reverted", await until(() => !read("a.txt").includes("first"), 8), await panel().innerText());
+    ok("no change is left over", await until(() => !git("status", "--porcelain").includes("a.txt"), 5), git("status", "--porcelain"));
+    ok("list agrees", await until(async () => !(await panel().locator('button[title*="a.txt"]').count()), 6));
+  });
+
+  await step("editing files", async () => {
+    await tab("탐색");
+    for (const f of ["README.md", "긴 파일.ts"]) {
+      await panel().getByText(f, { exact: true }).first().click();
+      await sleep(900);
+    }
+    ok("each file has its tab", (await page.getByText("README.md").count()) > 1 || (await page.locator('[role="tab"]').count()) >= 2);
+    await page.locator(".cm-content").last().click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.type("// 고침 ");
+    ok("saves by itself", await until(() => read("긴 파일.ts").startsWith("// 고침 "), 8));
+    ok("CRLF kept", !/[^\r]\n/.test(read("긴 파일.ts")) && read("긴 파일.ts").split("\r\n").length === 4001);
+    await page.keyboard.press("Control+Shift+W");
+    await sleep(400);
+  }, true);
+
+  await step("search", async () => {
+    await tab("탐색");
+    await panel().getByRole("button", { name: "전체 검색" }).click();
+    await panel().getByRole("textbox").first().fill("줄 17");
+    await page.keyboard.press("Enter");
+    ok("finds Korean text", await until(() => panel().getByText("a.txt").first().isVisible(), 8), await panel().innerText());
+    await panel().getByRole("button", { name: "파일 트리" }).click();
+  }, true);
+
+  await step("checkpoint", async () => {
+    await page.getByRole("button", { name: /체크포인트/ }).first().click();
+    await sleep(1800);
+    ok("saved", git("for-each-ref", "refs/reynr/checkpoints/").length > 0);
+    const kept = read("긴 파일.ts");
+    writeFileSync(join(PROJECT, "긴 파일.ts"), "망가짐\r\n");
+    writeFileSync(join(PROJECT, "새 파일.txt"), "x\r\n");
+    await panel().getByRole("button", { name: "전체를 이 시점으로 되돌리기" }).first().click();
+    await panel().getByRole("button", { name: "되돌리기", exact: true }).last().click();
+    ok("everything restored", await until(() => read("긴 파일.ts") === kept, 8), read("긴 파일.ts").slice(0, 60));
+    ok(".env untouched", read(".env") === "KEY=1\r\n");
+  }, true);
+
+  await step("answers page", async () => {
+    await show(claude);
+    await pane(claude).getByRole("button", { name: "답변", exact: true }).click();
+    ok("shows the answer", await until(() => pane(claude).getByText(/ANSWER</).first().isVisible(), 10));
+    const box = pane(claude).getByRole("textbox", { name: "질문 입력" });
+    await box.fill("답변 화면에서 질문");
+    await box.press("Enter");
+    ok("question is sent", await until(() => models().includes("답변 화면에서 질문"), 12), await pane(claude).innerText());
+    ok("answer appears", await until(() => pane(claude).getByText(/ANSWER<.*답변 화면에서 질문>/).first().isVisible(), 15));
+    await picture("answers");
+    await pane(claude).getByRole("button", { name: "터미널", exact: true }).click();
+  });
+
+  await step("waiting for permission", async () => {
+    await show(claude);
+    await typeIn(claude, "RUN:npm install left-pad;; ask");
+    ok("shown as waiting", await until(async () => (await status(claude)) === "blocked", 20), await screen(claude));
+    ok("listed to check", await until(() => side().getByText("확인 필요").first().isVisible(), 5));
+    await picture("blocked");
+    await page.keyboard.press("Escape");
+    ok("Esc says no", await until(async () => (await status(claude)) !== "blocked", 6), await screen(claude));
+    await until(async () => (await status(claude)) !== "working", 10);
+    // Esc also has to stop an agent that is at work.
+    await typeIn(claude, 'RUN:node -e "setTimeout(Object,40000)";; wait');
+    await until(async () => (await status(claude)) === "working", 10);
+    await sleep(3500);
+    await page.keyboard.press("Escape");
+    ok("Esc stops the work", await until(async () => /idle|done/.test(await status(claude)), 8), [await status(claude), await screen(claude)]);
+  }, true);
+
+  await step("hand over", async () => {
+    await show(claude);
+    await pane(claude).getByRole("button", { name: /맡기/ }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("radio", { name: /Codex/ }).first().click();
+    await dialog.getByRole("textbox").fill("맡긴 일 확인해줘");
+    await until(() => dialog.locator(".reynr-btn-primary").isEnabled(), 5);
+    await dialog.locator(".reynr-btn-primary").click();
+    ok("reaches the other agent", await until(() => /responses.*맡긴 일 확인해줘/.test(models()), 25), await screen(codex));
+    await tab("협업");
+    console.log("changed files:", git("status", "--porcelain").replaceAll("\n", " | "));
+    ok("answer comes back", await until(() => panel().getByText("답변 옴").first().isVisible(), 40), await panel().innerText());
+  }, true);
+
+  await step("agents hand over by themselves", async () => {
+    await tab("협업");
+    await panel().getByRole("checkbox").first().check();
+    await sleep(800);
+    const run = (...args) =>
+      spawnSync("cmd", ["/d", "/s", "/c", "call", join(HOME, ".reynr", "bin", "reynr.cmd"), "task", ...args], {
+        encoding: "utf8",
+        env: { ...process.env, REYNR_TASK: copilot },
+      });
+    const list = run("list");
+    ok("reynr task list", list.status === 0 && /Codex/.test(list.stdout), list.stdout + list.stderr);
+    const note = run("note", "API는 v2만 쓴다");
+    ok("reynr task note", note.status === 0, note.stdout + note.stderr);
+    ok("note is shown", await until(() => panel().getByText("API는 v2만 쓴다").first().isVisible(), 5), await panel().innerText());
+  }, true);
+
+  await step("isolated workspace", async () => {
+    await newTask(/Codex/, "win-iso");
+    const s = await until(async () => (await sessions()).find((x) => x.worktree_path), 20);
+    ok("has its own folder", s && existsSync(join(s.worktree_path, "a.txt")), s);
+    ok(".env copied", existsSync(join(s.worktree_path, ".env")));
+    await until(async () => /idle|done/.test(await status(s.session_id)), 40);
+    ok("works there", await ask(s.session_id, `RUN:${EDIT} iso.txt isolated;; go`), await screen(s.session_id));
+    ok("project not touched yet", !existsSync(join(PROJECT, "iso.txt")));
+    await sleep(1200);
+    await pane(s.session_id).getByRole("button", { name: "병합하기" }).click();
+    ok("merged", await until(() => existsSync(join(PROJECT, "iso.txt")), 15));
+    ok("folder cleaned up", await until(() => !existsSync(s.worktree_path), 15));
+  }, true);
+
+  await step("preview", async () => {
+    await typeIn(ids.shell, "echo http://localhost:5197/").catch(async () => {
+      await show(ids.shell);
+      await typeIn(ids.shell, "echo http://localhost:5197/");
+    });
+    await tab("미리보기");
+    await sleep(2500);
+    const frame = page.frames().find((f) => f.url().includes("5197"));
+    ok("shows the local page", frame && (await frame.locator("h1").innerText()) === "미리보기 화면", page.frames().map((f) => f.url()));
+    const own = await frame.evaluate(() => [alert, confirm, Notification, window.addEventListener].map((f) => /native code/.test(String(f))));
+    ok("the page keeps its own alert and confirm", own.every(Boolean), own);
+    await show(claude); // the button needs an agent to send to
+    await panel().getByRole("button", { name: /화면을 짚어서/ }).click();
+    const box = await (await frame.frameElement()).boundingBox();
+    await page.mouse.move(box.x + 60, box.y + 40);
+    await page.mouse.click(box.x + 60, box.y + 40);
+    await sleep(800);
+    await picture("pointing");
+    ok("pointing at the page is noticed", /h1|미리보기 화면/.test(await panel().innerText()), await panel().innerText());
+  }, true);
+
+  await step("shortcuts", async () => {
+    await show(claude);
+    await pane(claude).locator(".xterm-screen").click();
+    const overlay = page.locator(".reynr-overlay");
+    for (const [key, name] of [["Control+k", "search"], ["Control+Shift+N", "new task"], ["Control+,", "settings"]]) {
+      await page.keyboard.press(key);
+      ok(`${key} opens ${name}`, await until(() => overlay.first().isVisible(), 3));
+      await escape();
+      await sleep(250);
+    }
+    await page.keyboard.press("Control+\\");
+    await sleep(500);
+    ok("Ctrl+\\ splits", (await page.locator("[data-session-pane]:visible").count()) === 2);
+    await page.keyboard.press("Control+\\");
+    await page.keyboard.press("Control+Shift+F");
+    await sleep(400);
+    ok("Ctrl+Shift+F searches the terminal", (await pane(claude).locator("input").count()) > 0);
+    await page.keyboard.press("Escape");
+  });
+
+  await step("quick chat folder", async () => {
+    await side().getByRole("button", { name: "빠른 질문을 시작할 폴더 바꾸기" }).click();
+    await sleep(2500);
+    desktop("folder dialog");
+    // It opens in Documents. Which folder it is does not matter, so just agree.
+    ps(`$w=New-Object -ComObject wscript.shell; $w.AppActivate('빠른 질문을 시작할 폴더 선택'); Start-Sleep -m 400; $w.SendKeys('{ENTER}'); Start-Sleep 1`);
+    ok("folder chosen in the Windows dialog", await until(() => side().getByText("Documents", { exact: true }).first().isVisible(), 6));
+    await side().getByRole("button", { name: "프로젝트 없이 셸 열기" }).click();
+    ok("starts there", await until(async () => (await sessions()).some((s) => /\\Documents$/i.test(s.cwd)), 10), (await sessions()).map((s) => s.cwd));
+  }, true);
+
+  await step("themes and language", async () => {
+    await page.keyboard.press("Control+,");
+    await sleep(400);
+    await page.getByRole("button", { name: "라이트", exact: true }).click();
+    await page.getByRole("button", { name: "English", exact: true }).click();
+    ok("English", await until(() => side().getByText("Projects").first().isVisible(), 3));
+    await escape();
+    await picture("light");
+    await page.keyboard.press("Control+,");
+    await page.getByRole("button", { name: "Dark", exact: true }).click();
+    await page.getByRole("button", { name: "한국어", exact: true }).click();
+    await escape();
+  });
+
+  await step("close and open again", async () => {
+    const before = (await sessions()).map((s) => s.session_id).sort();
+    ok("window closes", await close());
+    await sleep(1000);
+    ok("tasks go on without it", String((await sessions()).map((s) => s.session_id).sort()) === String(before));
+    await open();
+    ok("all are back", await until(async () => (await side().locator('[title="Claude Code"]').count()) >= 1, 8));
+    await show(claude);
+    ok("still answers", await ask(claude, "after reopening"), await screen(claude));
+  }, true);
+
+  await step("stop everything", async () => {
+    await page.keyboard.press("Control+,");
+    await sleep(500);
+    await page.getByRole("button", { name: "모든 세션·데몬 종료" }).click();
+    await sleep(6000);
+    const left = ps("(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'codex|copilot|claude|reynr.*--daemon' -and $_.CommandLine -notmatch 'e2e|powershell' }).CommandLine");
+    ok("nothing is left running", left === "", left);
+    ok("window closes", await close());
+  }, true);
+  server.close();
+  web.close();
+}
+
+await main().catch((e) => ok("run", false, e.stack));
+appendFileSync(LOG, "");
+console.log("MODEL LOG TAIL\n" + models().split("\n").slice(-6).map((l) => l.slice(0, 500)).join("\n"));
+console.log(failed.length ? `FAILED ${failed.length}: ${failed.join(" | ")}` : "ALL OK", tmpdir());
+process.exit(failed.length ? 1 : 0);

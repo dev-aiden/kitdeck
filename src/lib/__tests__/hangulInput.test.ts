@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextTyped, type TypedText } from "../hangulInput";
+import { Unprinted, nextTyped, type TypedText } from "../hangulInput";
 
 /** Feed successive values of the hidden input; return what the terminal got and what is pending. */
 function type(values: string[], start = "") {
@@ -31,5 +31,28 @@ describe("Hangul typed as replacements", () => {
   });
   it("sends emoji and dictation at once", () => {
     expect(type(["x👍"], "x")).toEqual(["👍", ""]);
+  });
+});
+
+describe("Unprinted", () => {
+  const at = (x: number, y = 0) => ({ x, y });
+
+  it("keeps finished text until the cursor has moved past it", () => {
+    const u = new Unprinted();
+    u.add("가", at(4));
+    u.update(at(4));
+    expect([u.text, u.at.x]).toEqual(["가", 4]);
+    u.add("나a", at(4));
+    u.update(at(6));
+    expect([u.text, u.at.x]).toEqual(["나a", 6]);
+    u.update(at(9));
+    expect([u.text, u.at.x]).toEqual(["", 9]);
+  });
+
+  it("gives way when the program goes somewhere else", () => {
+    const u = new Unprinted();
+    u.add("가", at(4));
+    u.update(at(2, 1));
+    expect([u.text, u.at]).toEqual(["", at(2, 1)]);
   });
 });

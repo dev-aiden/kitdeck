@@ -156,6 +156,12 @@ fn decode_message(encoded: &str) -> Option<String> {
 
 /// Strip ANSI CSI (`\x1b[...`) and OSC (`\x1b]...`) escape sequences for plain-text inspection.
 pub fn strip_ansi(input: &str) -> String {
+    strip_escapes(input, false)
+}
+
+/// `gaps`: a jump of the cursor counts as a space. The Windows console often moves the cursor
+/// instead of writing a line break or spaces, which would join words that are apart on screen.
+fn strip_escapes(input: &str, gaps: bool) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
 
@@ -167,6 +173,9 @@ pub fn strip_ansi(input: &str) -> String {
                     // CSI sequence ends with a byte in 0x40..=0x7E
                     for c in chars.by_ref() {
                         if ('@'..='~').contains(&c) {
+                            if gaps && matches!(c, 'A'..='H' | 'd' | 'f') {
+                                out.push(' ');
+                            }
                             break;
                         }
                     }
@@ -236,7 +245,7 @@ pub fn detect_heuristic_prompt(chunk: &str) -> Option<StatusUpdate> {
 /// Extract a local dev server URL (localhost / 127.0.0.1 / 0.0.0.0 / [::1] with port)
 /// from a PTY output chunk. Normalizes `0.0.0.0` to `localhost` for browser opening.
 pub fn extract_local_url(chunk: &str) -> Option<String> {
-    let plain = strip_ansi(chunk);
+    let plain = strip_escapes(chunk, true);
     for scheme in ["http://", "https://"] {
         let mut search = plain.as_str();
         while let Some(idx) = search.find(scheme) {
@@ -390,6 +399,12 @@ mod tests {
         assert_eq!(
             extract_local_url(next).as_deref(),
             Some("http://localhost:3000")
+        );
+
+        let console = "http://localhost:\x1b[1m5173\x1b[22m/app\x1b[12;1HC:\\work>";
+        assert_eq!(
+            extract_local_url(console).as_deref(),
+            Some("http://localhost:5173/app")
         );
 
         assert!(extract_local_url("See https://example.com for docs").is_none());

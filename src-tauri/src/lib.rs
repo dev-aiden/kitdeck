@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use main_only::MainOnly;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 
@@ -12,6 +13,7 @@ mod gh;
 mod git;
 mod history;
 mod launch;
+mod main_only;
 mod migrate;
 mod osc;
 mod pty;
@@ -194,9 +196,9 @@ pub fn run() {
         .on_menu_event(handle_menu_event);
 
     builder
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(MainOnly(tauri_plugin_dialog::init()))
+        .plugin(MainOnly(tauri_plugin_notification::init()))
+        .plugin(MainOnly(tauri_plugin_opener::init()))
         .plugin(
             // Lets the user point at something on the page in the preview. Does nothing in the app itself.
             tauri::plugin::Builder::<tauri::Wry>::new("picker")

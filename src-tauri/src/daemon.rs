@@ -692,6 +692,8 @@ pub(crate) fn spawn_in_daemon(
         let mut last_url: Option<String> = None;
         #[cfg(target_os = "windows")]
         let mut asked_cursor = false;
+        #[cfg(target_os = "windows")]
+        let mut greeting = TitleWatch::default();
 
         loop {
             match reader.read(&mut buf) {
@@ -728,6 +730,15 @@ pub(crate) fn spawn_in_daemon(
                                     session_id: session_id.clone(),
                                     url,
                                 });
+                            }
+                        }
+                    }
+                    #[cfg(target_os = "windows")]
+                    if greeting.saw(&chunk) && !saw_osc {
+                        if let Ok(mut guard) = state_ref.lock() {
+                            if let Some(sess) = guard.sessions.get_mut(&session_id) {
+                                let _ = sess.writer.write_all(status_reply().as_bytes());
+                                let _ = sess.writer.flush();
                             }
                         }
                     }
@@ -826,6 +837,17 @@ pub(crate) fn spawn_in_daemon(
     Ok(())
 }
 
+/// The Windows console holds a lone Esc back, because an escape sequence may follow, so the program
+/// would only get it with the next key. As a key press (win32-input-mode) it arrives at once.
+fn typed_bytes(data: &str) -> std::borrow::Cow<'_, str> {
+    const ESC_PRESS: &str = "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
+    if cfg!(target_os = "windows") && !data.is_empty() && data.chars().all(|c| c == '\x1b') {
+        ESC_PRESS.repeat(data.len()).into()
+    } else {
+        data.into()
+    }
+}
+
 #[cfg(not(target_os = "windows"))]
 fn status_reply() -> String {
     OSC_7501_REPLY.to_string()
@@ -836,6 +858,47 @@ fn status_reply() -> String {
 #[cfg(target_os = "windows")]
 fn status_reply() -> String {
     OSC_7501_REPLY.chars().map(|c| format!("\x1b[0;0;{};1;0;1_", c as u32)).collect()
+}
+
+/// Notices Claude Code opening, also when it was started by hand in a shell.
+///
+/// Right after its question about the status Claude Code asks for the terminal's type, and gives up
+/// on the first when the second is answered. The Windows console answers that one by itself, before
+/// our reply can arrive. Claude Code does accept the reply ahead of its question, so it is sent as
+/// soon as the title appears.
+#[cfg(any(target_os = "windows", test))]
+#[derive(Default)]
+struct TitleWatch {
+    tail: String,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl TitleWatch {
+    fn saw(&mut self, chunk: &str) -> bool {
+        const TITLE: &str = "\x1b]0;Claude Code\x07";
+        self.tail.push_str(chunk);
+        let found = self.tail.contains(TITLE);
+        let mut keep = if found { self.tail.len() } else { self.tail.len().saturating_sub(TITLE.len() - 1) };
+        while !self.tail.is_char_boundary(keep) {
+            keep += 1;
+        }
+        self.tail.drain(..keep);
+        found
+    }
+}
+
+/// Lets Ctrl+C stop programs in the terminals. Whether it does is inherited from whoever started
+/// Reynr, and some launchers turn it off.
+#[cfg(target_os = "windows")]
+fn allow_ctrl_c() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: a null handler with FALSE only restores the default handling for this process.
+    unsafe {
+        SetConsoleCtrlHandler(std::ptr::null(), 0);
+    }
 }
 
 /// Arguments that start a CLI with its first instruction. The text travels in an environment
@@ -1036,7 +1099,7 @@ fn handle_client(
                                 }
                                 let sess = g.sessions.get_mut(&session_id).ok_or("gone")?;
                                 sess.writer
-                                    .write_all(data.as_bytes())
+                                    .write_all(typed_bytes(&data).as_bytes())
                                     .map_err(|e| e.to_string())?;
                                 sess.writer.flush().map_err(|e| e.to_string())
                             });
@@ -1144,6 +1207,8 @@ fn handle_client(
 
 /// Start the headless local Reynr daemon bound to `127.0.0.1:0` and record `~/.reynr/daemon.json`.
 pub fn run_daemon() {
+    #[cfg(target_os = "windows")]
+    allow_ctrl_c();
     let listener = match TcpListener::bind("127.0.0.1:0") {
         Ok(l) => l,
         Err(e) => {
@@ -1340,6 +1405,15 @@ mod tests {
             .unwrap();
             s2.write_all(format!("{kill}\n").as_bytes()).unwrap();
         }
+    }
+
+    #[test]
+    fn claude_code_is_noticed_once_even_when_its_title_arrives_in_pieces() {
+        let mut watch = TitleWatch::default();
+        assert!(!watch.saw("한글 \x1b]0;Claude"));
+        assert!(watch.saw(" Code\x07\x1b[?1049h"));
+        assert!(!watch.saw("한글 Claude Code"));
+        assert!(watch.saw("\x1b]0;Claude Code\x07"));
     }
 
     /// What a CLI does in a real Windows console: npm-style launcher in a folder with a space,

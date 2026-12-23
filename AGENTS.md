@@ -117,7 +117,8 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 공식 CLI의 원격 기능(Claude `/remote-control`, Copilot `/remote`)을 켜 줄 뿐이다. Reynr는 서버를 두거나 포트를 열지 않는다. 대화가 각 회사 서버를 거친다는 것을 켜기 전에 알린다. Codex는 실행 중인 터미널에서 켤 방법이 없어 버튼을 두지 않는다
 
 ## 터미널 입력 (`TerminalPane.tsx`, `lib/hangulInput.ts`)
-- macOS WebKit은 한글을 조합 이벤트 없이 `insertText`(ㅎ) → `insertReplacementText`(하, 한)로 보내는데 xterm.js가 교체를 무시한다. macOS에서만 숨은 입력칸을 직접 읽어 완성된 글자부터 보내고, 입력 중인 글자는 커서 위치에 겹쳐 보여 준다. 조합 이벤트가 오는 입력은 xterm.js에 맡긴다
+- macOS WebKit은 한글을 조합 이벤트 없이 `insertText`(ㅎ) → `insertReplacementText`(하, 한)로 보내는데 xterm.js가 교체를 무시한다. macOS에서만 숨은 입력칸을 직접 읽어 완성된 글자부터 보내고, 입력 중인 글자는 커서 위치에 겹쳐 보여 준다. 조합 이벤트가 오는 입력은 xterm.js가 보낸다
+- 보낸 글자는 CLI가 화면에 쓸 때까지 겹쳐 보여 준다(`Unprinted`). 바로 지우면 다음 글자가 그 자리에 그려져 앞 글자가 사라져 보인다. macOS와 Windows 모두 xterm.js의 조합 표시 대신 이것을 쓴다
 - 붙여넣기는 웹뷰의 기본 동작에 맡긴다. `navigator.clipboard.readText()`를 쓰면 macOS가 '붙여넣기' 확인 버튼을 띄운다
 - `writeSession`은 세션마다 부른 순서대로 보낸다
 - 터미널이 앞에 나오면 커서를 돌려준다(`focusRequest`)
@@ -130,6 +131,10 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 새 작업의 지시는 인자로 넘기지 않는다(npm `.cmd`가 `cmd.exe`를 거쳐 명령으로 실행될 수 있음). 준비된 터미널에 입력한다
 - OSC 답은 콘솔이 삼키므로 키 입력 형식(win32-input-mode)으로 보낸다
 - 실제 콘솔 동작은 `windows_console_runs_a_cli_from_start_to_end`가 CI의 Windows에서 확인한다. 이 테스트를 빼지 않는다
+- Claude Code는 상태 질문(`7501;?`) 바로 뒤에 터미널 종류를 묻고, 그 답이 먼저 오면 상태를 보내지 않는다. Windows 콘솔은 종류를 스스로 답하므로 우리 답이 항상 늦다. 그래서 제목(`Claude Code`)이 보이면 묻기 전에 답을 보낸다(`TitleWatch`)
+- WebView2에서는 플러그인 스크립트가 미리보기 속 페이지에서도 실행되고 순서도 보장되지 않는다. 스크립트가 있는 플러그인은 `MainOnly`로 감싼다
+- 콘솔은 Esc 하나만 오면 다음 키를 기다리며 붙잡아 둔다. 그래서 Esc도 키 입력 형식으로 보낸다(`typed_bytes`)
+- `e2e/windows.mjs`(`windows-e2e.yml`)는 PR마다 설치 파일을 만들어 설치하고 진짜 CLI 세 개로 화면을 눌러 본다. AI 응답만 `fake-models.mjs`가 대신한다. 화면 문구를 바꾸면 이 시험도 고친다
 - 터미널에서 Ctrl+V는 붙여넣기, 글자를 고른 Ctrl+C는 복사, 고르지 않은 Ctrl+C는 중단
 
 ## 답변 보기 (`RepliesPane.tsx`, `Markdown.tsx`, `replies.rs`)
