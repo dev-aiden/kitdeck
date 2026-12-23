@@ -40,6 +40,13 @@ Windows의 기본 동작은 `windows-e2e.yml`이 실제 설치와 진짜 CLI로 
 - 시험 사용자에게 2주마다 세 가지를 묻는다: 아직 쓰는가, 마지막으로 되돌린 것은 무엇인가, 없어지면 무엇이 불편한가
 - 가장 중요한 질문은 두 번째다. 되돌리기를 쓰지 않는다면 핵심 약속이 틀린 것이다
 
+## 홈페이지
+- `site/`가 홈페이지와 사용 설명서다. `main`에 머지하면 `.github/workflows/pages.yml`이 GitHub Pages에 올린다 (저장소 Settings → Pages → Source가 GitHub Actions여야 한다)
+- 첫 화면은 `site/index.html`을 직접 고친다
+- 설명서(`site/docs/`)의 HTML과 `search.js`는 만들어진 파일이다. 내용은 `scripts/build-docs.mjs`에서 고치고 `node scripts/build-docs.mjs`를 실행한다. 단축키 표는 `src/lib/shortcuts.ts`에서 읽는다
+- 화면의 버튼 이름이나 단축키를 바꾸면 설명서도 같은 PR에서 고친다
+- 서명된 버전을 배포하면 홈페이지와 설명서에서 `xattr` 줄과 Windows 경고 안내를 지운다
+
 ## 문서 관리
 - 원칙·대상·차별점이 바뀌면 `product.md`, 순서가 바뀌면 `roadmap.md`, 구현 규칙이 바뀌면 `AGENTS.md`를 **같은 PR에서** 고친다
 - 경쟁 앱 이야기는 확인한 날짜와 출처를 함께 적고, 글로 쓰기 전에 다시 확인한다
