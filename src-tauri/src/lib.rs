@@ -258,7 +258,7 @@ pub fn run() {
             daemon_client::collab_request,
             daemon_client::team_board,
             usage::read_usage,
-            daemon_client::shutdown_daemon,
+            daemon_client::shutdown_daemon,            daemon_client::daemon_outdated,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Reynr");

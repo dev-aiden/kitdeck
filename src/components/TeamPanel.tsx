@@ -4,8 +4,9 @@ import { collabGuide, onBoardChanged, teamBoard, type BoardAction, type HandedOv
 import { displaySessionTitle } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import type { TerminalSession } from "../lib/sessions";
-import { isWindows, promptSession, withOldDaemon } from "../lib/tauri";
+import { isWindows, oldDaemonMessage, promptSession, withOldDaemon } from "../lib/tauri";
 import { replyCli } from "../lib/terminalText";
+import { renewLabel } from "./RenewDialog";
 import { Markdown } from "./Markdown";
 
 export interface TeamPanelProps {
@@ -15,6 +16,7 @@ export interface TeamPanelProps {
   collab: boolean;
   onCollab: (on: boolean) => void;
   onOpenSession: (sessionId: string) => void;
+  onRenew: () => void;
 }
 
 const STATES: Record<HandedOver["state"], { ko: string; en: string; tone: string }> = {
@@ -25,7 +27,7 @@ const STATES: Record<HandedOver["state"], { ko: string; en: string; tone: string
 };
 
 /** Who asked whom for what, and what every agent of the project should know. */
-export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenSession }: TeamPanelProps) {
+export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenSession, onRenew }: TeamPanelProps) {
   const isKo = lang === "ko";
   const [board, setBoard] = useState<TeamBoard>({ requests: [], notes: [], guided: [] });
   const [open, setOpen] = useState<number | null>(null);
@@ -62,7 +64,7 @@ export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenS
 
   const tell = async (sessionId: string) => {
     try {
-      await promptSession(sessionId, collabGuide(lang, isWindows()), lang, true);
+      await promptSession(sessionId, collabGuide(lang, isWindows()), lang, { guide: true });
       await act();
     } catch (err) {
       setError(String(err));
@@ -144,7 +146,16 @@ export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenS
         </section>
       )}
 
-      {error && <p role="alert" className="px-3.5 py-2 text-rose-300 leading-relaxed">{error}</p>}
+      {error && (
+        <div role="alert" className="px-3.5 py-2 text-rose-300 leading-relaxed">
+          <p>{error}</p>
+          {error === oldDaemonMessage(lang) && (
+            <button type="button" onClick={onRenew} className="reynr-btn-soft mt-2 block">
+              {renewLabel(lang)}
+            </button>
+          )}
+        </div>
+      )}
 
       <section className="px-3.5 py-3 border-b border-hairline">
         <h3 className="text-zinc-400">{isKo ? "맡긴 일" : "Handed over"}</h3>

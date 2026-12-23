@@ -21,6 +21,8 @@ pub struct AttachedSession {
 struct ActiveConn {
     writer: TcpStream,
     reply_rx: Receiver<DaemonResponse>,
+    /// Left running by another version of the app.
+    outdated: bool,
 }
 
 #[derive(Default)]
@@ -82,7 +84,7 @@ fn establish_connection(app: AppHandle) -> Result<ActiveConn, String> {
     {
         if let Some((mut writer, mut reader)) = try_connect(&ep) {
             if !is_legacy && ep.version.as_deref() == Some(current_ver) {
-                return Ok(start_reader_loop(app, writer, reader));
+                return Ok(start_reader_loop(app, writer, reader, false));
             }
             // Older daemon detected (e.g. after upgrading Reynr).
             // Only replace it automatically if it has 0 active sessions so running work is never lost.
@@ -109,7 +111,7 @@ fn establish_connection(app: AppHandle) -> Result<ActiveConn, String> {
                 drop(reader);
                 std::thread::sleep(Duration::from_millis(120));
             } else {
-                return Ok(start_reader_loop(app, writer, reader));
+                return Ok(start_reader_loop(app, writer, reader, true));
             }
         }
     }
@@ -122,7 +124,7 @@ fn establish_connection(app: AppHandle) -> Result<ActiveConn, String> {
         if let Some(ep) = read_endpoint() {
             if ep.version.as_deref() == Some(current_ver) {
                 if let Some((writer, reader)) = try_connect(&ep) {
-                    return Ok(start_reader_loop(app, writer, reader));
+                    return Ok(start_reader_loop(app, writer, reader, false));
                 }
             }
         }
@@ -135,6 +137,7 @@ fn start_reader_loop(
     app: AppHandle,
     writer: TcpStream,
     mut reader: BufReader<TcpStream>,
+    outdated: bool,
 ) -> ActiveConn {
     let (reply_tx, reply_rx): (Sender<DaemonResponse>, Receiver<DaemonResponse>) = mpsc::channel();
 
@@ -179,7 +182,7 @@ fn start_reader_loop(
         }
     });
 
-    ActiveConn { writer, reply_rx }
+    ActiveConn { writer, reply_rx, outdated }
 }
 
 impl DaemonClient {
@@ -228,12 +231,6 @@ impl DaemonClient {
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| "reynr:daemon-timeout".to_string())?;
         Ok(Some(resp))
-    }
-
-    fn reset(&self) {
-        if let Ok(mut guard) = self.conn.lock() {
-            *guard = None;
-        }
     }
 }
 
@@ -420,9 +417,34 @@ pub async fn shutdown_daemon(
     let conn = Arc::clone(&client.conn);
     tauri::async_runtime::spawn_blocking(move || {
         let c = DaemonClient { conn };
-        let _ = c.send_and_recv(&app, &DaemonRequest::Shutdown, true);
-        c.reset();
+        c.send_and_recv(&app, &DaemonRequest::Shutdown, true)?;
+        // Its last events must not reach sessions that are started again under the same id.
+        if let Ok(mut guard) = c.conn.lock() {
+            if let Some(conn) = guard.take() {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+                    if let Err(mpsc::RecvTimeoutError::Disconnected) = conn.reply_rx.recv_timeout(left) {
+                        break;
+                    }
+                }
+            }
+        }
         Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// Whether the sessions run in a daemon that an older version of the app left running.
+#[tauri::command]
+pub async fn daemon_outdated(app: AppHandle, client: State<'_, DaemonClient>) -> Result<bool, String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = conn.lock().map_err(|e| e.to_string())?;
+        if guard.is_none() {
+            *guard = Some(establish_connection(app)?);
+        }
+        Ok(guard.as_ref().is_some_and(|c| c.outdated))
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))?
@@ -456,11 +478,12 @@ pub async fn prompt_session(
     session_id: String,
     text: String,
     guide: bool,
+    after_draft: bool,
 ) -> Result<(), String> {
     let conn = Arc::clone(&client.conn);
     tauri::async_runtime::spawn_blocking(move || {
         let c = DaemonClient { conn };
-        match c.send_and_recv(&app, &DaemonRequest::Prompt { session_id, text, guide }, true)? {
+        match c.send_and_recv(&app, &DaemonRequest::Prompt { session_id, text, guide, after_draft }, true)? {
             Some(DaemonResponse::Ok { .. }) => Ok(()),
             Some(DaemonResponse::Error { error }) => Err(error),
             _ => Err("Unexpected daemon response".to_string()),

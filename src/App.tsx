@@ -45,6 +45,8 @@ import {
   withResumeArgs,
   type TerminalSession,
 } from "./lib/sessions";
+import { shownConversations, startedAgain } from "./lib/renew";
+import { RenewDialog } from "./components/RenewDialog";
 import {
   loadSettings,
   resolveTerminalFontCss,
@@ -664,6 +666,9 @@ export default function App() {
     });
   }, []);
 
+  const showNoticeRef = useRef<(title: string, body: string) => void>(() => {});
+  const [renewing, setRenewing] = useState(false);
+  const [renewals, setRenewals] = useState(0);
   const handleShutdownDaemon = useCallback(() => {
     void shutdownDaemon().then(() => {
       setSessions([]);
@@ -685,8 +690,22 @@ export default function App() {
       setTimeout(() => {
         setToasts((list) => list.filter((t) => t.id !== toastId));
       }, 4500);
-    });
+    }).catch((err) =>
+      showNoticeRef.current(tr(langRef.current, "백그라운드를 끄지 못했습니다", "Could not stop the background process"), String(err))
+    );
   }, [activeProjectId]);
+
+  /** Replace the background process of an older version and open every session again. */
+  const renewDaemon = async () => {
+    const live = new Set((await listSessions()).map((m) => m.session_id));
+    const conversations = await shownConversations(sessionsRef.current.filter((s) => live.has(s.id)));
+    await shutdownDaemon();
+    // The new process has to know this before the agents start.
+    await setCollab(collabIds, settings.language === "ko", startRoles).catch(() => {});
+    setSessions((prev) => prev.map((s) => (live.has(s.id) ? startedAgain(s, conversations.get(s.id)) : s)));
+    setRenewals((n) => n + 1);
+    setSettingsOpen(false);
+  };
 
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
     try {
@@ -958,7 +977,7 @@ export default function App() {
     if (!on) setFocusTick((n) => n + 1);
   }, []);
   const dialogOpen =
-    installDialog !== null || settingsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
+    installDialog !== null || renewing || settingsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -1032,6 +1051,7 @@ export default function App() {
     focusTerminal();
     showNotice(title, prompt);
   };
+  showNoticeRef.current = (title, body) => showNotice(title, body);
   const showNotice = (title: string, body: string) => {
     const toastId = `toast-${Date.now()}`;
     setToasts((list) => [
@@ -1925,6 +1945,7 @@ export default function App() {
                   className="relative flex-1 min-h-0 min-w-0 flex flex-col"
                 >
                 <TerminalPane
+                  key={s.run ?? 0}
                   sessionId={s.id}
                   projectId={s.projectId}
                   title={s.title}
@@ -1955,7 +1976,7 @@ export default function App() {
                 {answers && isVisible && (
                   <Suspense fallback={null}>
                     <RepliesPane
-                      key={s.id}
+                      key={`${s.id}-${s.run ?? 0}`}
                       lang={settings.language}
                       sessionId={s.id}
                       cli={cli}
@@ -1965,6 +1986,7 @@ export default function App() {
                       jump={jump?.sessionId === s.id ? jump : null}
                       focusRequest={s.id === activeSessionId && !fileTabs.active && !dialogOpen ? focusTick : null}
                       onShowTerminal={() => showAnswers(s.id, false)}
+                      onRenew={() => setRenewing(true)}
                     />
                   </Suspense>
                 )}
@@ -2248,7 +2270,8 @@ export default function App() {
 
               {rightTab === "team" && activeProject && teamShown ? (
                 <TeamPanel
-                  key={activeProject.id}
+                  key={`${activeProject.id}-${renewals}`}
+                  onRenew={() => setRenewing(true)}
                   lang={settings.language}
                   projectId={activeProject.id}
                   sessions={activeProjectSessions}
@@ -2423,6 +2446,7 @@ export default function App() {
             Boolean(projects.find((p) => p.id === dialogSession.projectId)?.isGitRepo)
           }
           onDone={showNotice}
+          onRenew={() => setRenewing(true)}
           onClose={closeSessionDialog}
         />
       )}
@@ -2476,11 +2500,20 @@ export default function App() {
         onRoles={setOwnRoles}
         atRoles={settingsAtRoles}
         onShutdownDaemon={handleShutdownDaemon}
+        onRenew={() => setRenewing(true)}
         onClose={() => {
           setSettingsOpen(false);
           setSettingsAtRoles(false);
         }}
       />
+      {renewing && (
+        <RenewDialog
+          lang={settings.language}
+          sessions={sessions}
+          onRenew={renewDaemon}
+          onClose={() => setRenewing(false)}
+        />
+      )}
 
       {/* Clickable In-App Toasts for Background Agent Status Changes */}
       {toasts.length > 0 && (

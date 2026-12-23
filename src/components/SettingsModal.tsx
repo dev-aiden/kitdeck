@@ -12,8 +12,9 @@ import {
   type UiLanguage,
 } from "../lib/settings";
 import { PALETTE_IDS, paletteName, paletteSwatch } from "../lib/themes";
-import { type DetectedCli } from "../lib/tauri";
+import { daemonOutdated, type DetectedCli } from "../lib/tauri";
 import { CURRENT_VERSION } from "../lib/update";
+import { renewLabel } from "./RenewDialog";
 import { useDialog } from "../lib/useDialog";
 
 export interface SettingsModalProps {
@@ -32,6 +33,7 @@ export interface SettingsModalProps {
   /** Open at the roles. */
   atRoles: boolean;
   onShutdownDaemon: () => void;
+  onRenew: () => void;
   onClose: () => void;
 }
 
@@ -50,8 +52,13 @@ export function SettingsModal({
   onRoles,
   atRoles,
   onShutdownDaemon,
+  onRenew,
   onClose,
 }: SettingsModalProps) {
+  const [outdated, setOutdated] = useState(false);
+  useEffect(() => {
+    if (open) void daemonOutdated().then(setOutdated).catch(() => {});
+  }, [open]);
   const overlay = useDialog(open, onClose);
   const rolesRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -368,6 +375,18 @@ export function SettingsModal({
                 {isKo ? "모든 세션·데몬 종료" : "Stop all & daemon"}
               </button>
             </div>
+            {outdated && (
+              <div className="space-y-2">
+                <p className="text-xs text-amber-300 leading-relaxed">
+                  {isKo
+                    ? "업데이트 전 버전이 아직 실행 중입니다. 바꿔야 새 기능이 모두 동작합니다."
+                    : "The version from before the update is still running. Switch it for everything new to work."}
+                </p>
+                <button type="button" onClick={onRenew} className="reynr-btn-soft">
+                  {renewLabel(settings.language)}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

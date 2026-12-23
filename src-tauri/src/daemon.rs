@@ -117,6 +117,9 @@ pub enum DaemonRequest {
         /// The text tells it how to work with the other agents.
         #[serde(default)]
         guide: bool,
+        /// Send it even though the terminal holds unsent text, which goes first.
+        #[serde(default)]
+        after_draft: bool,
     },
     /// `from` is the session the request comes from; `by_user` when it was made in the app.
     Collab {
@@ -1026,7 +1029,8 @@ fn handle_client(
                                     .sessions
                                     .get_mut(&session_id)
                                     .ok_or_else(|| format!("Session not found: {session_id}"))?;
-                                if sess.mail.typed(&data) {
+                                let blocked = sess.meta.status.as_ref().is_some_and(|s| s.status == AgentStatus::Blocked);
+                                if sess.mail.typed(&data, blocked) {
                                     let project = sess.meta.project_id.clone();
                                     g.agent_requests.remove(&project);
                                 }
@@ -1069,11 +1073,11 @@ fn handle_client(
                         }
                         let _ = sub_tx.send(DaemonResponse::Ok { message: None });
                     }
-                    DaemonRequest::Prompt { session_id, text, guide } => {
+                    DaemonRequest::Prompt { session_id, text, guide, after_draft } => {
                         let result = state
                             .lock()
                             .map_err(|e| e.to_string())
-                            .and_then(|mut g| collab::prompt(&mut g, &session_id, &text, guide));
+                            .and_then(|mut g| collab::prompt(&mut g, &session_id, &text, guide, after_draft));
                         let _ = sub_tx.send(match result {
                             Ok(()) => DaemonResponse::Ok { message: None },
                             Err(error) => DaemonResponse::Error { error },

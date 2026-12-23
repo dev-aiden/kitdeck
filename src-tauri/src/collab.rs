@@ -253,8 +253,12 @@ impl Mailbox {
         mailbox
     }
 
-    /// Follow what the user types. Returns true when they sent something.
-    pub fn typed(&mut self, data: &str) -> bool {
+    /// Follow what the user types. Returns true when they sent something. Keys that answer a
+    /// question of the CLI, like "1" or "y", leave nothing in the input box.
+    pub fn typed(&mut self, data: &str, answering: bool) -> bool {
+        if answering {
+            return !data.starts_with('\x1b') && data.contains('\r');
+        }
         let text = match data.strip_prefix("\x1b[200~") {
             Some(pasted) => pasted,
             // Arrow keys, mouse and focus reports.
@@ -358,14 +362,24 @@ fn find_role(roles: &[AgentRole], name: &str) -> Option<AgentRole> {
 
 /// Type what the user wrote in the app into an agent. Refused, never queued, when it is not free:
 /// the user sees the reason and still has the text.
-pub fn prompt(state: &mut DaemonState, session_id: &str, text: &str, guide: bool) -> Result<(), String> {
+pub fn prompt(
+    state: &mut DaemonState,
+    session_id: &str,
+    text: &str,
+    guide: bool,
+    after_draft: bool,
+) -> Result<(), String> {
     let text = printable(text);
     let sess = state.sessions.get_mut(session_id).filter(|s| is_agent(&s.meta)).ok_or("reynr:prompt-unknown")?;
     if text.is_empty() {
         return Ok(());
     }
     let status = sess.meta.status.as_ref().map(|s| (&s.status, &s.source));
-    sess.mail.free(status, || sess.replay.snapshot())?;
+    match sess.mail.free(status, || sess.replay.snapshot()) {
+        // The user wants it sent together with what the terminal already holds.
+        Err("reynr:prompt-draft") if after_draft => sess.mail.draft = 0,
+        free => free?,
+    }
     sess.mail.inbox.push_back(Mail { ask: None, text });
     sess.mail.guided |= guide;
     let project = sess.meta.project_id.clone();
@@ -869,16 +883,16 @@ mod tests {
     #[test]
     fn follows_the_users_unsent_text() {
         let mut m = Mailbox::new(None);
-        assert!(!m.typed("한글ab"));
+        assert!(!m.typed("한글ab", false));
         assert_eq!(m.draft, 4);
-        m.typed("\x7f\x7f");
-        m.typed("\x1b[A");
+        m.typed("\x7f\x7f", false);
+        m.typed("\x1b[A", false);
         assert_eq!(m.draft, 2);
-        assert!(m.typed("\r"));
+        assert!(m.typed("\r", false));
         assert_eq!(m.draft, 0);
-        m.typed("\x1b[200~pasted\x1b[201~");
+        m.typed("\x1b[200~pasted\x1b[201~", false);
         assert!(m.draft > 0);
-        m.typed("\x15");
+        m.typed("\x15", false);
         assert_eq!(m.draft, 0);
     }
 
@@ -898,7 +912,7 @@ mod tests {
         assert!(!m.ready(Some((&AgentStatus::Working, &osc)), blank));
         assert!(!m.ready(Some((&AgentStatus::Blocked, &osc)), blank));
         assert!(!m.ready(Some((&AgentStatus::Done, &StatusSource::Heuristic)), blank));
-        m.typed("draft");
+        m.typed("draft", false);
         assert!(!m.ready(Some((&AgentStatus::Done, &osc)), blank));
     }
 
@@ -920,8 +934,11 @@ mod tests {
         m.entered = true;
         m.turn_ended();
         assert_eq!(m.free(Some((&AgentStatus::Idle, &osc)), blank), Ok(()));
-        m.typed("draft");
+        m.typed("draft", false);
         assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank), Err("reynr:prompt-draft"));
+        m.typed("\r", false);
+        assert!(!m.typed("1", true) && m.typed("y\r", true));
+        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank), Ok(()));
     }
 
     #[test]
