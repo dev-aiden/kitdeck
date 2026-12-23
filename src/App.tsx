@@ -1,6 +1,8 @@
 import logoUrl from "./assets/reynr-logo.png";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { matchShortcut, shortcutLabel, shortcutText, useShortcuts, withShortcut, type ShortcutId } from "./lib/shortcuts";
 import { FileTabStrip } from "./components/FileTabStrip";
 import { LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
@@ -185,6 +187,11 @@ export default function App() {
   const langRef = useRef(settings.language);
   langRef.current = settings.language;
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  /** Changes when the user sets a shortcut, so the keys shown on buttons follow. */
+  const ownShortcuts = useShortcuts();
+  /** Put the cursor in the file name search once the panel is there. */
+  const [findFile, setFindFile] = useState(false);
   const [quickPrompts, setQuickPrompts] = useState<QuickPrompt[]>(() => loadQuickPrompts());
   const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => loadCustomPresets());
   const [customClis, setCustomClis] = useState<CustomCli[]>(loadCustomClis);
@@ -943,7 +950,6 @@ export default function App() {
   const modalProject = projects.find((p) => p.id === modalProjectId) ?? null;
 
   const mac = isMacOS();
-  const modSymbol = mac ? "⌘" : "Ctrl+";
 
   // 독립 작업 공간에서 도는 세션이면 그 폴더의 파일과 변경 내용을 본다.
   const activeSession = activeProjectSessions.find((s) => s.id === activeSessionId) ?? null;
@@ -977,7 +983,7 @@ export default function App() {
     if (!on) setFocusTick((n) => n + 1);
   }, []);
   const dialogOpen =
-    installDialog !== null || renewing || settingsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
+    installDialog !== null || renewing || settingsOpen || shortcutsOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -1090,6 +1096,7 @@ export default function App() {
   // 2분할이면 키보드 포커스가 있는 쪽 패인을 닫고, 없으면 주 패인을 닫는다.
   const closeFocusedTabRef = useRef<() => void>(() => {});
   closeFocusedTabRef.current = () => {
+    if (document.querySelector(".reynr-overlay")) return;
     if (fileTabs.active) {
       fileTabs.close(fileTabs.active.id);
       return;
@@ -1147,71 +1154,113 @@ export default function App() {
     }
   };
 
-  // Global keyboard shortcuts (⌘K / Ctrl+K command palette, split, new task, preview, settings)
+  const openTask = (session: TerminalSession | undefined) => {
+    if (!session) return;
+    setActiveSessionByProject((prev) => ({ ...prev, [session.projectId]: session.id }));
+    showTerminal();
+  };
+  const stepTask = (step: -1 | 1) => {
+    const n = activeProjectSessions.length;
+    const at = activeProjectSessions.findIndex((s) => s.id === activeSessionId);
+    if (n > 0) openTask(activeProjectSessions[(at + step + n) % n]);
+  };
+  const stepProject = (step: -1 | 1) => {
+    const n = projects.length;
+    if (n === 0) return;
+    const at = projects.findIndex((p) => p.id === activeWorkspaceId);
+    // From the quick questions, which are above the projects.
+    setActiveProjectId(projects[at < 0 ? (step > 0 ? 0 : n - 1) : (at + step + n) % n].id);
+    showTerminal();
+  };
+  const togglePanel = (tab: typeof rightTab) => {
+    setRightTab(tab);
+    setRightOpen(!(rightOpen && rightTab === tab));
+  };
+  const actions: Record<ShortcutId, () => void> = {
+    palette: () => setPaletteOpen((v) => !v),
+    goToFile: () => {
+      if (!activeProject) return;
+      setRightTab("explorer");
+      setRightOpen(true);
+      setFindFile(true);
+    },
+    nextWaiting: () => openNextWaitingRef.current(),
+    prevTask: () => stepTask(-1),
+    nextTask: () => stepTask(1),
+    prevProject: () => stepProject(-1),
+    nextProject: () => stepProject(1),
+    prevInstruction: () => jumpInstructionRef.current(-1),
+    nextInstruction: () => jumpInstructionRef.current(1),
+    answers: () => {
+      if (!activeSession || !replyCli(activeSession.command)) return;
+      hideFiles();
+      showAnswers(activeSession.id, Boolean(fileTabs.active) || !answerViews.has(activeSession.id));
+    },
+    split: () => setSplitOpen((v) => !v),
+    panel: () => setRightOpen((v) => !v),
+    explorer: () => togglePanel("explorer"),
+    changes: () => togglePanel("git"),
+    history: () => togglePanel("history"),
+    preview: () => togglePanel("preview"),
+    newTask: () => activeProject && setModalProjectId(activeProject.id),
+    newTerminal: () => {
+      const title = t(settings.language, "plainShell");
+      if (activeWorkspaceId === QUICK_CHAT_PROJECT_ID) void launchQuickChat(title);
+      else if (activeProject) void launchSession(activeProject.id, title);
+    },
+    checkpoint: () => {
+      if (activeProject?.isGitRepo) void saveCheckpoint();
+    },
+    settings: () => setSettingsOpen((v) => !v),
+    shortcuts: () => setShortcutsOpen((v) => !v),
+  };
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+  const onShortcutRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  onShortcutRef.current = (e) => {
+    const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey) return;
+    const target = e.target as HTMLElement;
+    // The file editor has some of these keys for itself, such as ⌘/ for a comment.
+    if (e.defaultPrevented && target.closest(".cm-editor")) return;
+
+    const isKey = (keys: string, ...codes: string[]) => keys.includes(e.key) || codes.includes(e.code);
+    const found = matchShortcut(e);
+    if (found) {
+      // Moving the cursor and selecting in a text field stay as they are.
+      const field = target.closest("input, textarea, .cm-editor");
+      if (e.key.startsWith("Arrow") && field && !field.classList.contains("xterm-helper-textarea")) return;
+      e.preventDefault();
+      // Behind a popup nothing else should happen.
+      const popup = document.querySelector(".reynr-overlay") !== null;
+      if (typeof found !== "string") {
+        if (!popup) openTask(activeProjectSessions[found.task - 1]);
+      } else if (!popup || found === "palette" || found === "settings" || found === "shortcuts") {
+        actions[found]();
+      }
+    } else if (!mac && e.shiftKey && e.key.toLowerCase() === "w") {
+      // Windows/Linux: Ctrl+W 는 셸의 단어 지우기라 그대로 두고 Ctrl+Shift+W 로 탭을 닫는다.
+      e.preventDefault();
+      closeFocusedTabRef.current();
+    } else if (isKey("=+", "Equal", "NumpadAdd")) {
+      e.preventDefault();
+      setFontSize((n) => Math.min(22, n + 1));
+    } else if (isKey("-_", "Minus", "NumpadSubtract")) {
+      e.preventDefault();
+      setFontSize((n) => Math.max(10, n - 1));
+    } else if (!e.shiftKey && isKey("0", "Digit0", "Numpad0")) {
+      e.preventDefault();
+      setFontSize(() => 13);
+    }
+  };
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
-      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (!mod || e.altKey) return;
-
-      const key = e.key.toLowerCase();
-      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && (mac ? !e.shiftKey : e.shiftKey)) {
-        const field = (e.target as HTMLElement).closest("input, textarea, .cm-editor");
-        if (field && !field.classList.contains("xterm-helper-textarea")) return;
-        e.preventDefault();
-        jumpInstructionRef.current(e.key === "ArrowUp" ? -1 : 1);
-      } else if (!mac && key === "w" && e.shiftKey) {
-        // Windows/Linux: Ctrl+W 는 셸의 단어 지우기라 그대로 두고 Ctrl+Shift+W 로 탭을 닫는다.
-        e.preventDefault();
-        closeFocusedTabRef.current();
-      } else if (key === "k" && !e.shiftKey) {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-      } else if (key === "n" && (mac ? !e.shiftKey : e.shiftKey)) {
-        if (activeProject) {
-          e.preventDefault();
-          setModalProjectId(activeProject.id);
-        }
-      } else if (e.key === "\\" && !e.shiftKey) {
-        e.preventDefault();
-        setSplitOpen((v) => !v);
-      } else if (e.key === "," && !e.shiftKey) {
-        e.preventDefault();
-        setSettingsOpen((v) => !v);
-      } else if (key === "u" && e.shiftKey) {
-        e.preventDefault();
-        openNextWaitingRef.current();
-      } else if (key === "p" && e.shiftKey) {
-        e.preventDefault();
-        setRightTab("preview");
-        setRightOpen((v) => (rightTab === "preview" ? !v : true));
-      } else if (
-        e.key === "=" ||
-        e.key === "+" ||
-        e.code === "Equal" ||
-        e.code === "NumpadAdd"
-      ) {
-        e.preventDefault();
-        setFontSize((n) => Math.min(22, n + 1));
-      } else if (
-        e.key === "-" ||
-        e.key === "_" ||
-        e.code === "Minus" ||
-        e.code === "NumpadSubtract"
-      ) {
-        e.preventDefault();
-        setFontSize((n) => Math.max(10, n - 1));
-      } else if (
-        !e.shiftKey &&
-        (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0")
-      ) {
-        e.preventDefault();
-        setFontSize(() => 13);
-      }
+      onShortcutRef.current(e);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mac, activeProject, rightTab, setFontSize]);
+  }, []);
 
   const paletteItems = useMemo<CommandPaletteItem[]>(() => {
     const isKo = settings.language === "ko";
@@ -1223,7 +1272,7 @@ export default function App() {
         group: isKo ? "빠른 실행" : "Quick Actions",
         label: isKo ? "새 작업 시작" : "Start new task",
         detail: activeProject.name,
-        shortcut: mac ? "⌘N" : "Ctrl+Shift+N",
+        shortcut: shortcutText("newTask"),
         keywords: "new task claude codex terminal session",
         onSelect: () => setModalProjectId(activeProject.id),
       });
@@ -1241,7 +1290,7 @@ export default function App() {
       id: "act-toggle-split",
       group: isKo ? "빠른 실행" : "Quick Actions",
       label: isKo ? (splitOpen ? "2분할 닫기" : "2분할 열기") : splitOpen ? "Close split view" : "Open 2-pane split",
-      shortcut: `${modSymbol}\\`,
+      shortcut: shortcutText("split"),
       keywords: "split pane two",
       onSelect: () => setSplitOpen((v) => !v),
     });
@@ -1250,7 +1299,7 @@ export default function App() {
       id: "act-toggle-preview",
       group: isKo ? "빠른 실행" : "Quick Actions",
       label: isKo ? "앱 내 localhost 미리보기 전환" : "Toggle localhost mini preview",
-      shortcut: mac ? "⌘⇧P" : "Ctrl+Shift+P",
+      shortcut: shortcutText("preview"),
       keywords: "preview localhost web browser",
       onSelect: () => {
         if (rightOpen && rightTab === "preview") {
@@ -1266,6 +1315,7 @@ export default function App() {
       id: "act-toggle-git",
       group: isKo ? "빠른 실행" : "Quick Actions",
       label: isKo ? "변경 패널 전환" : "Toggle changes panel",
+      shortcut: shortcutText("changes"),
       keywords: "git diff checkpoint changes",
       onSelect: () => {
         if (rightOpen && rightTab === "git") {
@@ -1282,6 +1332,7 @@ export default function App() {
         id: "act-history",
         group: isKo ? "빠른 실행" : "Quick Actions",
         label: isKo ? "기록 보기 (작업·체크포인트)" : "Show history (tasks and checkpoints)",
+        shortcut: shortcutText("history"),
         keywords: "history checkpoint undo restore 기록 체크포인트 되돌리기",
         onSelect: () => {
           setRightTab("history");
@@ -1296,6 +1347,7 @@ export default function App() {
         group: isKo ? "빠른 실행" : "Quick Actions",
         label: isKo ? "체크포인트 저장" : "Save Git checkpoint now",
         detail: activeProject.name,
+        shortcut: shortcutText("checkpoint"),
         keywords: "checkpoint snapshot backup git",
         onSelect: () => void saveCheckpoint(),
       });
@@ -1305,32 +1357,54 @@ export default function App() {
       id: "act-settings",
       group: isKo ? "빠른 실행" : "Quick Actions",
       label: isKo ? "설정 열기" : "Open settings",
-      shortcut: `${modSymbol},`,
+      shortcut: shortcutText("settings"),
       keywords: "settings theme language cli daemon",
       onSelect: () => setSettingsOpen(true),
     });
+
+    const more: [ShortcutId, boolean, string][] = [
+      ["newTerminal", activeWorkspaceId !== null, "new shell terminal 터미널 셸"],
+      ["goToFile", activeProject !== null, "open file name quick 파일 열기"],
+      ["answers", Boolean(activeSession && replyCli(activeSession.command)), "answers terminal reply 답변"],
+      ["prevTask", activeProjectSessions.length > 1, "previous task tab"],
+      ["nextTask", activeProjectSessions.length > 1, "next task tab"],
+      ["panel", true, "side panel right 패널"],
+      ["explorer", true, "files explorer tree 파일"],
+      ["shortcuts", true, "keyboard shortcuts keys hotkey 키보드"],
+    ];
+    for (const [id, useful, keywords] of more) {
+      if (!useful) continue;
+      items.push({
+        id: `act-key-${id}`,
+        group: isKo ? "빠른 실행" : "Quick Actions",
+        label: shortcutLabel(id, settings.language),
+        shortcut: shortcutText(id),
+        keywords,
+        onSelect: () => actionsRef.current[id](),
+      });
+    }
 
     if (nextQueued) {
       items.push({
         id: "act-next-waiting",
         group: isKo ? "빠른 실행" : "Quick Actions",
         label: isKo ? "다음 확인할 작업 열기" : "Open the next task to review",
-        shortcut: mac ? "⌘⇧U" : "Ctrl+Shift+U",
+        shortcut: shortcutText("nextWaiting"),
         keywords: "next waiting blocked attention approve review 확인",
         onSelect: () => openNextWaitingRef.current(),
       });
     }
 
     if (activeSessionId) {
-      for (const [direction, label, key] of [
-        [-1, isKo ? "이전 지시로 이동" : "Go to the previous instruction", "↑"],
-        [1, isKo ? "다음 지시로 이동" : "Go to the next instruction", "↓"],
+      for (const [direction, label, id] of [
+        [-1, isKo ? "이전 지시로 이동" : "Go to the previous instruction", "prevInstruction"],
+        [1, isKo ? "다음 지시로 이동" : "Go to the next instruction", "nextInstruction"],
       ] as const) {
         items.push({
           id: `act-jump-${direction}`,
           group: isKo ? "빠른 실행" : "Quick Actions",
           label,
-          shortcut: mac ? `⌘${key}` : `Ctrl+Shift+${key}`,
+          shortcut: shortcutText(id),
           keywords: "jump previous next prompt instruction 지시",
           onSelect: () => jumpInstructionRef.current(direction),
         });
@@ -1379,8 +1453,8 @@ export default function App() {
     settings.language,
     activeProject,
     activeSessionId,
-    mac,
-    modSymbol,
+    ownShortcuts,
+    activeSession,
     splitOpen,
     rightOpen,
     rightTab,
@@ -1477,17 +1551,17 @@ export default function App() {
             onClick={() => setPaletteOpen(true)}
             className="reynr-icon-btn"
             aria-label="Command Palette"
-            title={`Command Palette (${modSymbol}K)`}
+            title={withShortcut(shortcutLabel("palette", settings.language), "palette")}
           >
             <LineIcon name="search" />
-            <span className="text-[11px] text-zinc-500">{modSymbol}K</span>
+            <span className="text-[11px] text-zinc-500">{shortcutText("palette")}</span>
           </button>
           {activeProject && activeProject.isGitRepo && (
             <button
               type="button"
               onClick={() => void saveCheckpoint()}
               className="reynr-icon-btn"
-              title={tr(settings.language, "지금 상태를 저장하고 기록에서 보기", "Save the current state and show it in History")}
+              title={withShortcut(tr(settings.language, "지금 상태를 저장하고 기록에서 보기", "Save the current state and show it in History"), "checkpoint")}
             >
               <LineIcon name="flag" />
               <span>{t(settings.language, "checkpoint")}</span>
@@ -1499,7 +1573,7 @@ export default function App() {
             className="reynr-icon-btn"
             data-on={splitOpen}
             aria-pressed={splitOpen}
-            title={t(settings.language, "splitView")}
+            title={withShortcut(t(settings.language, "splitView"), "split")}
             aria-label={t(settings.language, "splitView")}
           >
             <LineIcon name="split" />
@@ -1511,11 +1585,12 @@ export default function App() {
             className="reynr-icon-btn"
             data-on={rightOpen}
             aria-pressed={rightOpen}
-            title={
+            title={withShortcut(
               rightOpen
-                ? tr(settings.language, "오른쪽 패널 닫기 (탐색·변경·미리보기)", "Hide side panel (files, changes, preview)")
-                : tr(settings.language, "오른쪽 패널 열기 (탐색·변경·미리보기)", "Show side panel (files, changes, preview)")
-            }
+                ? tr(settings.language, "오른쪽 패널 닫기", "Hide the right panel")
+                : tr(settings.language, "오른쪽 패널 열기", "Show the right panel"),
+              "panel"
+            )}
           >
             <LineIcon name="panel" />
             {!rightOpen && changedCount > 0 && (
@@ -1540,7 +1615,7 @@ export default function App() {
           activeProjectId={activeProjectId}
           sessions={sessions}
           interrupted={interrupted}
-          nextWaitingShortcut={mac ? "⌘⇧U" : "Ctrl+Shift+U"}
+          nextWaitingShortcut={shortcutText("nextWaiting")}
           queue={queue.map((s) => {
             const check = checks.results[sessionRoot(s)];
             return {
@@ -1555,7 +1630,7 @@ export default function App() {
           activeSessionId={activeSessionId}
           secondarySessionId={effectiveSecondaryId}
           clis={clis}
-          newTaskShortcut={mac ? "⌘N" : "Ctrl+Shift+N"}
+          newTaskShortcut={shortcutText("newTask")}
           notificationsEnabled={notificationsEnabled}
           onToggleNotifications={() => setNotificationsEnabled((v) => !v)}
           onInstallCli={setInstallDialog}
@@ -1794,7 +1869,7 @@ export default function App() {
                         <button type="button" aria-pressed={!answers} onClick={() => showAnswers(s.id, false)}>
                           {tr(settings.language, "터미널", "Terminal")}
                         </button>
-                        <button type="button" aria-pressed={answers} onClick={() => showAnswers(s.id, true)}>
+                        <button type="button" title={shortcutText("answers") || undefined} aria-pressed={answers} onClick={() => showAnswers(s.id, true)}>
                           {tr(settings.language, "답변", "Answers")}
                         </button>
                       </div>
@@ -2203,6 +2278,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("explorer")}
+                      title={shortcutText("explorer") || undefined}
                       className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg transition truncate ${
                         rightTab === "explorer"
                           ? "bg-zinc-800 text-zinc-100 font-medium"
@@ -2214,6 +2290,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("git")}
+                      title={shortcutText("changes") || undefined}
                       className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg transition truncate ${
                         rightTab === "git"
                           ? "bg-zinc-800 text-zinc-100 font-medium"
@@ -2230,6 +2307,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("history")}
+                      title={shortcutText("history") || undefined}
                       className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg transition truncate ${
                         rightTab === "history"
                           ? "bg-zinc-800 text-zinc-100 font-medium"
@@ -2241,6 +2319,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRightTab("preview")}
+                      title={shortcutText("preview") || undefined}
                       className={`${teamShown ? "px-1.5" : "px-2.5"} py-1 rounded-lg flex items-center gap-1.5 transition truncate ${
                         rightTab === "preview"
                           ? "bg-zinc-800 text-zinc-100 font-medium"
@@ -2308,6 +2387,8 @@ export default function App() {
                   lang={settings.language}
                   project={inspectedProject}
                   hasActiveSession={Boolean(activeSessionId)}
+                  findFile={findFile}
+                  onFindFile={() => setFindFile(false)}
                   onSendToAgent={(prompt) =>
                     sendToActiveAgent(prompt, tr(settings.language, "에이전트에 전달됨", "Sent to agent"))
                   }
@@ -2482,6 +2563,8 @@ export default function App() {
         onClose={() => setPaletteOpen(false)}
       />
 
+      {shortcutsOpen && <ShortcutsDialog lang={settings.language} onClose={() => setShortcutsOpen(false)} />}
+
       {/* Settings Modal */}
       <SettingsModal
         open={settingsOpen}
@@ -2499,6 +2582,10 @@ export default function App() {
         roles={roles}
         onRoles={setOwnRoles}
         atRoles={settingsAtRoles}
+        onShortcuts={() => {
+          setSettingsOpen(false);
+          setShortcutsOpen(true);
+        }}
         onShutdownDaemon={handleShutdownDaemon}
         onRenew={() => setRenewing(true)}
         onClose={() => {

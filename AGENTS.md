@@ -123,6 +123,12 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - `writeSession`은 세션마다 부른 순서대로 보낸다
 - 터미널이 앞에 나오면 커서를 돌려준다(`focusRequest`)
 
+## 단축키 (`lib/shortcuts.ts`, `ShortcutsDialog.tsx`)
+- 단축키는 `SHORTCUTS` 한 곳에만 정한다. 터미널이 비켜 줄 키, 앱이 할 일, 목록과 버튼 설명의 키 표시가 모두 여기서 나온다. 화면에 키를 직접 적지 않고 `shortcutText`·`withShortcut`을 쓴다
+- Windows에서 Shift 없는 Ctrl+글자는 터미널 프로그램의 키이므로 기본값으로 쓰지 않는다(예외: Ctrl+K). 테스트가 확인한다
+- 한글 자판에서도 되도록 글자가 아니면 `ev.code`로 읽는다
+- 팝업이 열려 있으면 찾기·설정·단축키 목록 말고는 실행하지 않는다
+
 ## 팝업 키보드 (`lib/useDialog.ts`)
 - 모든 팝업은 `useDialog`를 쓴다. 열릴 때 커서를 가져와 입력이 뒤의 터미널로 가지 않게 하고, Esc로 닫고, 닫으면 커서를 돌려준다
 

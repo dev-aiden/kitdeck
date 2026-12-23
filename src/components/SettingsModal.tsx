@@ -32,6 +32,7 @@ export interface SettingsModalProps {
   onRoles: (roles: Role[] | null) => void;
   /** Open at the roles. */
   atRoles: boolean;
+  onShortcuts: () => void;
   onShutdownDaemon: () => void;
   onRenew: () => void;
   onClose: () => void;
@@ -51,6 +52,7 @@ export function SettingsModal({
   roles,
   onRoles,
   atRoles,
+  onShortcuts,
   onShutdownDaemon,
   onRenew,
   onClose,
@@ -182,6 +184,13 @@ export function SettingsModal({
                 English
               </button>
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="font-medium text-zinc-200">{isKo ? "단축키" : "Keyboard shortcuts"}</div>
+            <button type="button" onClick={onShortcuts} className="reynr-btn-soft shrink-0">
+              {isKo ? "보기와 바꾸기" : "View and change"}
+            </button>
           </div>
 
           {/* Terminal Font Family */}
