@@ -9,6 +9,10 @@ on:
       tag:
         description: "Release tag (e.g. v0.1.0)"
         required: false
+      sign:
+        description: "Sign the macOS app (the account holder's name becomes public)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -46,25 +50,28 @@ jobs:
             exit 1
           fi
 
-      # With all five secrets the macOS app is signed and notarised, with none it is built as before.
-      # Some of them is a mistake that would otherwise only show after a long build.
+      # The macOS app is signed and notarised only when asked for. A missing secret would otherwise
+      # only show after a long build.
       - id: apple
         env:
+          SIGN: ${{ inputs.sign }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
+          if [ "$SIGN" != true ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Signing was not asked for, so the macOS app will not be signed."
+            exit 0
+          fi
           missing=()
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_P8; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ ${#missing[@]} -eq 0 ]; then
             echo "signed=true" >> "$GITHUB_OUTPUT"
-          elif [ ${#missing[@]} -eq 5 ]; then
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No Apple secrets, so the macOS app will not be signed."
           else
             echo "::error::Missing Apple secrets: ${missing[*]}"
             exit 1
