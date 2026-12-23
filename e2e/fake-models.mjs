@@ -86,7 +86,7 @@ export function startFakeModels(port, log) {
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
+    req.on("end", async () => {
       const json = (o) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(o));
       let r;
       try {
@@ -103,6 +103,8 @@ export function startFakeModels(port, log) {
           ? messages(r)
           : null;
       if (!events) return json({ input_tokens: 1 });
+      // A model never answers with a command at once. Reynr notes the state of the files meanwhile.
+      if (/tool_use|function_call/.test(JSON.stringify(events))) await new Promise((r) => setTimeout(r, 1500));
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
     });

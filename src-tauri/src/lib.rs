@@ -206,8 +206,10 @@ pub fn run() {
         .plugin(
             // Lets the user point at something on the page in the preview. Does nothing in the app itself.
             tauri::plugin::Builder::<tauri::Wry>::new("picker")
-                .js_init_script_on_all_frames(include_str!("frame-guard-end.js"))
-                .js_init_script_on_all_frames(include_str!("picker.js"))
+                .js_init_script_on_all_frames(concat!(
+                    include_str!("frame-guard-end.js"),
+                    include_str!("picker.js")
+                ))
                 .build(),
         )
         .manage(daemon_client::DaemonClient::default())

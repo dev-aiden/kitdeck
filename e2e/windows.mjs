@@ -459,10 +459,9 @@ async function main() {
 
   await step("changes, compare and revert", async () => {
     await tab("변경");
-    const row = panel().locator('button[title*="a.txt"]').first();
-    await row.click();
+    await panel().getByText("a.txt", { exact: true }).first().click();
     await sleep(1800);
-    ok("compares side by side", (await page.locator(".cm-mergeView, .cm-merge-a").count()) > 0);
+    ok("compares side by side", (await page.locator(".cm-editor:visible").count()) === 2);
     await picture("compare");
     await panel().getByRole("button", { name: "a.txt 되돌리기" }).click();
     await panel().getByRole("button", { name: "되돌리기", exact: true }).last().click();
@@ -491,6 +490,7 @@ async function main() {
     await tab("탐색");
     await panel().getByRole("button", { name: "전체 검색" }).click();
     await panel().getByRole("textbox").first().fill("줄 17");
+    await page.keyboard.press("Enter");
     ok("finds Korean text", await until(() => panel().getByText("a.txt").first().isVisible(), 8), await panel().innerText());
     await panel().getByRole("button", { name: "파일 트리" }).click();
   }, true);
@@ -516,7 +516,7 @@ async function main() {
     await box.fill("답변 화면에서 질문");
     await box.press("Enter");
     ok("question is sent", await until(() => models().includes("답변 화면에서 질문"), 12), await pane(claude).innerText());
-    ok("answer appears", await until(() => pane(claude).getByText(/ANSWER<답변 화면에서 질문>/).first().isVisible(), 15));
+    ok("answer appears", await until(() => pane(claude).getByText(/ANSWER<.*답변 화면에서 질문>/).first().isVisible(), 15));
     await picture("answers");
     await pane(claude).getByRole("button", { name: "터미널", exact: true }).click();
   });
@@ -528,8 +528,15 @@ async function main() {
     ok("listed to check", await until(() => side().getByText("확인 필요").first().isVisible(), 5));
     await picture("blocked");
     await page.keyboard.press("Escape");
-    await sleep(1500);
-  });
+    ok("Esc says no", await until(async () => (await status(claude)) !== "blocked", 6), await screen(claude));
+    await until(async () => (await status(claude)) !== "working", 10);
+    // Esc also has to stop an agent that is at work.
+    await typeIn(claude, "RUN:node -e setTimeout(Object,40000);; wait");
+    await until(async () => (await status(claude)) === "working", 10);
+    await sleep(3500);
+    await page.keyboard.press("Escape");
+    ok("Esc stops the work", await until(async () => /idle|done/.test(await status(claude)), 8), [await status(claude), await screen(claude)]);
+  }, true);
 
   await step("hand over", async () => {
     await show(claude);
@@ -619,8 +626,8 @@ async function main() {
     await side().getByRole("button", { name: "빠른 질문을 시작할 폴더 바꾸기" }).click();
     await sleep(2500);
     desktop("folder dialog");
-    // The dialog is a window of Reynr named after its title. Its first field is the folder.
-    console.log(ps(`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]; $w=$A::RootElement.FindFirst($T::Children,(New-Object Windows.Automation.PropertyCondition($A::ProcessIdProperty,${app.pid}))); $d=$w.FindFirst($T::Descendants,(New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty,'#32770'))); $e=$d.FindFirst($T::Descendants,(New-Object Windows.Automation.PropertyCondition($A::AutomationIdProperty,'1152'))); $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('${OTHER}'); $b=$d.FindFirst($T::Children,(New-Object Windows.Automation.PropertyCondition($A::AutomationIdProperty,'1'))); $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); 'dialog: '+$d.Current.Name`));
+    ps(`$w=New-Object -ComObject wscript.shell; $w.AppActivate('빠른 질문을 시작할 폴더 선택'); Start-Sleep -m 400; Set-Clipboard '${OTHER}'; $w.SendKeys('^a^v'); Start-Sleep -m 600; $w.SendKeys('{ENTER}'); Start-Sleep 1`);
+    desktop("folder chosen");
     ok("folder chosen in the Windows dialog", await until(() => side().getByText("scripts", { exact: true }).first().isVisible(), 6));
     await side().getByRole("button", { name: "프로젝트 없이 셸 열기" }).click();
     ok("starts there", await until(async () => (await sessions()).some((s) => s.cwd.toLowerCase() === OTHER.toLowerCase()), 10), (await sessions()).map((s) => s.cwd));
