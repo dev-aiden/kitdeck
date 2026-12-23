@@ -6,6 +6,10 @@ on:
     branches: ["claude/**"]
   workflow_dispatch:
 
+concurrency:
+  group: windows-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-latest

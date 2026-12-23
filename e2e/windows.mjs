@@ -531,7 +531,7 @@ async function main() {
     ok("Esc says no", await until(async () => (await status(claude)) !== "blocked", 6), await screen(claude));
     await until(async () => (await status(claude)) !== "working", 10);
     // Esc also has to stop an agent that is at work.
-    await typeIn(claude, "RUN:node -e setTimeout(Object,40000);; wait");
+    await typeIn(claude, 'RUN:node -e "setTimeout(Object,40000)";; wait');
     await until(async () => (await status(claude)) === "working", 10);
     await sleep(3500);
     await page.keyboard.press("Escape");
