@@ -9,6 +9,11 @@
 6. 초안의 파일 이름에 새 버전이 있는지 보고 공개한다 (pre-release 끔, latest 켬)
 7. Update Homebrew Cask가 끝나면 `brew upgrade --cask reynr`로 확인한다
 
+### macOS 서명
+- 저장소 Secrets에 다섯 값이 모두 있으면 서명과 공증까지 하고, 하나도 없으면 서명 없이 빌드한다. 일부만 있으면 빌드 전에 멈춘다: `APPLE_CERTIFICATE`(`.p12`를 base64로), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY`(Key ID), `APPLE_API_ISSUER`, `APPLE_API_KEY_P8`(`.p8` 파일 내용)
+- `Check that macOS accepts the app`이 실패하면 초안을 공개하지 않는다
+- 인증서에는 만료일이 있다. 만료되면 새로 만들어 앞의 두 값을 바꾼다. `.p12`, `.p8`, 암호는 저장소에 넣지 않는다
+
 공개한 파일은 바꾸지 않는다. 잘못 냈으면 다음 버전으로 고친다. AI는 사용자가 시킬 때만 PR·머지·릴리스를 한다.
 
 버전: 오류 수정과 작은 개선은 끝자리(0.7.x), 로드맵 단계는 가운데 자리(0.x.0).
