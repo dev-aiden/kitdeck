@@ -592,6 +592,7 @@ async function main() {
     ok("shows the local page", frame && (await frame.locator("h1").innerText()) === "미리보기 화면", page.frames().map((f) => f.url()));
     const own = await frame.evaluate(() => [alert, confirm, Notification, window.addEventListener].map((f) => /native code/.test(String(f))));
     ok("the page keeps its own alert and confirm", own.every(Boolean), own);
+    await show(claude); // the button needs an agent to send to
     await panel().getByRole("button", { name: /화면을 짚어서/ }).click();
     const box = await (await frame.frameElement()).boundingBox();
     await page.mouse.move(box.x + 60, box.y + 40);
