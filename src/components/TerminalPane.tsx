@@ -5,6 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { matchShortcut } from "../lib/shortcuts";
 import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
 import { markEntered, registerTerminal } from "../lib/terminalText";
@@ -228,18 +229,9 @@ export function TerminalPane({
         return false;
       }
 
-      // Search, split and settings belong to the app window. xterm.js would send Ctrl+K and Ctrl+\\
-      // to the program and keep them from getting there.
-      if (!mac && ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey && (key === "k" || key === "\\" || key === ",")) {
-        return false;
-      }
-
-      // Moving between instructions is handled by the app window.
-      if (
-        (ev.key === "ArrowUp" || ev.key === "ArrowDown") &&
-        !ev.altKey &&
-        (mac ? ev.metaKey && !ev.ctrlKey && !ev.shiftKey : ev.ctrlKey && ev.shiftKey && !ev.metaKey)
-      ) {
+      // These belong to the app window. xterm.js would send some of them to the program and keep
+      // them from getting there.
+      if (matchShortcut(ev)) {
         return false;
       }
 

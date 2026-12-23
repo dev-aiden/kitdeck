@@ -19,6 +19,9 @@ export interface ProjectExplorerPanelProps {
   onSendToAgent?: (prompt: string) => void;
   /** File shown in the centre, highlighted in the tree. */
   activePath: string | null;
+  /** The user asked to open a file by name: put the cursor in the search. */
+  findFile: boolean;
+  onFindFile: () => void;
   onOpenFile: (path: string, line?: number) => void;
 }
 
@@ -28,6 +31,8 @@ export function ProjectExplorerPanel({
   hasActiveSession = false,
   onSendToAgent,
   activePath,
+  findFile,
+  onFindFile,
   onOpenFile,
 }: ProjectExplorerPanelProps) {
   const [mode, setMode] = useState<"tree" | "search">("tree");
@@ -46,6 +51,15 @@ export function ProjectExplorerPanel({
   const [nameQuery, setNameQuery] = useState("");
   const [nameResults, setNameResults] = useState<FileEntry[]>([]);
   const [nameSearching, setNameSearching] = useState(false);
+
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!findFile) return;
+    if (mode !== "tree") return setMode("tree");
+    nameInput.current?.focus();
+    nameInput.current?.select();
+    onFindFile();
+  }, [findFile, mode, onFindFile]);
 
   const projectPath = project?.path ?? null;
 
@@ -289,11 +303,15 @@ export function ProjectExplorerPanel({
           <div className="flex-1 flex flex-col min-h-0">
             <div className="p-2 shrink-0 relative">
               <input
+                ref={nameInput}
                 type="text"
                 value={nameQuery}
                 onChange={(e) => setNameQuery(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === "Escape") setNameQuery("");
+                  const first = nameResults.find((r) => !r.is_dir);
+                  if (e.key === "Enter" && first && !nameSearching) onOpenFile(first.rel_path);
                 }}
                 placeholder={isKo ? "파일명 검색" : "Search file names"}
                 className="reynr-input w-full pr-7"

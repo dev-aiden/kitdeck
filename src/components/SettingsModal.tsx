@@ -1,9 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { CliId } from "../lib/clis";
 import type { CustomCli } from "../lib/customClis";
 import { LineIcon, SessionKindIcon } from "./Icons";
-import { RolesEditor } from "./RolesEditor";
-import type { Role } from "../lib/roles";
 import {
   resolveTheme,
   TERMINAL_FONT_PRESETS,
@@ -27,11 +25,8 @@ export interface SettingsModalProps {
   onInstallCli: (id: CliId) => void;
   customClis: CustomCli[];
   onCustomClis: (clis: CustomCli[]) => void;
-  roles: Role[];
-  /** Null goes back to the defaults. */
-  onRoles: (roles: Role[] | null) => void;
-  /** Open at the roles. */
-  atRoles: boolean;
+  onRoles: () => void;
+  onShortcuts: () => void;
   onShutdownDaemon: () => void;
   onRenew: () => void;
   onClose: () => void;
@@ -48,9 +43,8 @@ export function SettingsModal({
   onInstallCli,
   customClis,
   onCustomClis,
-  roles,
   onRoles,
-  atRoles,
+  onShortcuts,
   onShutdownDaemon,
   onRenew,
   onClose,
@@ -60,10 +54,6 @@ export function SettingsModal({
     if (open) void daemonOutdated().then(setOutdated).catch(() => {});
   }, [open]);
   const overlay = useDialog(open, onClose);
-  const rolesRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (open && atRoles) rolesRef.current?.scrollIntoView({ block: "start" });
-  }, [open, atRoles]);
 
   if (!open) return null;
 
@@ -182,6 +172,30 @@ export function SettingsModal({
                 English
               </button>
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="font-medium text-zinc-200">{isKo ? "역할별 모델" : "Models by role"}</div>
+              <div className="mt-0.5 text-xs text-zinc-400">
+                {isKo ? "계획·구현·리뷰마다 쓸 AI를 정합니다" : "The AI for planning, building, reviewing"}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onRoles}
+              aria-label={isKo ? "역할별 모델 보기와 바꾸기" : "View and change models by role"}
+              className="reynr-btn-soft shrink-0"
+            >
+              {isKo ? "보기와 바꾸기" : "View and change"}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="font-medium text-zinc-200">{isKo ? "단축키" : "Keyboard shortcuts"}</div>
+            <button type="button" onClick={onShortcuts} aria-label={isKo ? "단축키 보기와 바꾸기" : "View and change shortcuts"} className="reynr-btn-soft shrink-0">
+              {isKo ? "보기와 바꾸기" : "View and change"}
+            </button>
           </div>
 
           {/* Terminal Font Family */}
@@ -304,20 +318,6 @@ export function SettingsModal({
               className="w-4 h-4 accent-blue-500 shrink-0"
             />
           </label>
-
-          <div ref={rolesRef} className="pt-3 border-t border-hairline space-y-2">
-            <div>
-              <div className="font-medium text-zinc-200">{isKo ? "역할별 모델" : "Models by role"}</div>
-              <div className="mt-0.5 text-xs text-zinc-400">
-                {isKo
-                  ? "새 작업, 맡기기, 교차 리뷰에서 역할로 시작할 때 씁니다. 이미 실행 중인 작업은 바뀌지 않습니다."
-                  : "Used when you start or hand over work by role, and for second opinions. Running tasks stay as they are."}
-              </div>
-            </div>
-            <div className="-mx-2.5">
-              <RolesEditor lang={settings.language} roles={roles} clis={clis} onChange={onRoles} />
-            </div>
-          </div>
 
           {/* Detected CLIs & Install Guide */}
           <div className="pt-3 border-t border-hairline space-y-2">

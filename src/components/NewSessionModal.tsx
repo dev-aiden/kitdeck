@@ -166,35 +166,39 @@ export function NewSessionModal({
           </button>
         </div>
 
-        <div className="px-3 pb-4 space-y-4 max-h-[70vh] overflow-y-auto">
-          <div className="px-2.5 space-y-1.5">
+        <div className="px-3 pb-4 space-y-3 max-h-[70vh] overflow-y-auto">
+          <div className="px-2.5 space-y-2">
             <div className="flex items-center justify-between text-xs text-zinc-400">
-              <span className="min-w-0 truncate">
-                {isKo ? "역할로 시작" : "Start by role"}
-                {selectedRole && <span className="ml-2 text-zinc-200">{roleSummary(selectedRole)}</span>}
-              </span>
-              <button type="button" onClick={onEditRoles} className="shrink-0 hover:text-zinc-100 transition">
+              <span>{isKo ? "역할로 시작" : "Start by role"}</span>
+              <button type="button" onClick={onEditRoles} className="hover:text-zinc-100 transition">
                 {isKo ? "역할 설정" : "Edit roles"}
               </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {roles.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  aria-pressed={selectedRole?.id === r.id}
-                  title={roleSummary(r)}
-                  onClick={() => setSelectedSingle(`role:${r.id}`)}
-                  className={`h-8 px-3 rounded-lg text-[13px] transition ${
-                    selectedRole?.id === r.id
-                      ? "bg-zinc-700 text-zinc-50"
-                      : "bg-zinc-800/60 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
-                  }`}
-                >
-                  {r.name}
-                </button>
-              ))}
+            <div className="grid grid-cols-2 gap-1.5">
+              {roles.map((r) => {
+                const on = selectedRole?.id === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    aria-label={r.name}
+                    aria-pressed={on}
+                    title={roleSummary(r)}
+                    onClick={() => setSelectedSingle(`role:${r.id}`)}
+                    className={`h-9 px-2.5 rounded-lg border flex items-center gap-2 text-left transition ${
+                      on ? "border-zinc-500 bg-zinc-800" : "border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/50"
+                    }`}
+                  >
+                    <SessionKindIcon command={r.cli} className="w-4 h-4" />
+                    <span className="truncate text-[13px] font-medium text-zinc-100">{r.name}</span>
+                    <span className="ml-auto min-w-8 truncate text-xs text-zinc-400">
+                      {[r.model, r.effort].filter(Boolean).join(" · ") || (isKo ? "기본 모델" : "Default")}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
+            <p className="pt-1 text-xs text-zinc-400">{isKo ? "직접 고르기" : "Or pick a tool"}</p>
           </div>
 
           <div role="radiogroup" aria-label={isKo ? "도구" : "Tool"} className="space-y-0.5">

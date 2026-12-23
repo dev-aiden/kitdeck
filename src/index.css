@@ -406,6 +406,11 @@ input[type="checkbox"] {
   transition: color 0.15s;
 }
 
+/* Between other fields of a form. */
+.reynr-segment.flex-1 button {
+  height: 28px;
+}
+
 .reynr-segment button:hover {
   color: var(--color-zinc-200);
 }
