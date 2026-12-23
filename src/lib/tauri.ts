@@ -442,10 +442,16 @@ export async function submitPrompt(sessionId: string, prompt: string): Promise<v
 }
 
 /** Type a question into an agent when its input box is free; otherwise the error says why not. */
-export async function promptSession(sessionId: string, text: string, lang: UiLanguage, guide = false): Promise<void> {
+export async function promptSession(
+  sessionId: string,
+  text: string,
+  lang: UiLanguage,
+  /** `afterDraft` sends it together with unsent text in the terminal. */
+  { guide = false, afterDraft = false } = {}
+): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    await invoke("prompt_session", { sessionId, text, guide });
+    await invoke("prompt_session", { sessionId, text, guide, afterDraft });
   } catch (err) {
     throw withOldDaemon(lang, err);
   }

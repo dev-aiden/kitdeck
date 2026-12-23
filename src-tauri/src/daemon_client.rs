@@ -456,11 +456,12 @@ pub async fn prompt_session(
     session_id: String,
     text: String,
     guide: bool,
+    after_draft: bool,
 ) -> Result<(), String> {
     let conn = Arc::clone(&client.conn);
     tauri::async_runtime::spawn_blocking(move || {
         let c = DaemonClient { conn };
-        match c.send_and_recv(&app, &DaemonRequest::Prompt { session_id, text, guide }, true)? {
+        match c.send_and_recv(&app, &DaemonRequest::Prompt { session_id, text, guide, after_draft }, true)? {
             Some(DaemonResponse::Ok { .. }) => Ok(()),
             Some(DaemonResponse::Error { error }) => Err(error),
             _ => Err("Unexpected daemon response".to_string()),

@@ -62,7 +62,7 @@ export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenS
 
   const tell = async (sessionId: string) => {
     try {
-      await promptSession(sessionId, collabGuide(lang, isWindows()), lang, true);
+      await promptSession(sessionId, collabGuide(lang, isWindows()), lang, { guide: true });
       await act();
     } catch (err) {
       setError(String(err));
