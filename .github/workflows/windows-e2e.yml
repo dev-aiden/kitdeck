@@ -2,8 +2,7 @@ name: Windows E2E
 
 # Installs Reynr on a real Windows computer and uses it with the real CLIs (e2e/windows.mjs).
 on:
-  push:
-    branches: ["claude/**"]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
