@@ -42,7 +42,6 @@ export interface TerminalSession {
   reattached?: boolean;
   /** Counts how often it was started again under the same id. */
   run?: number;
-  changedFilesCount?: number;
   status: AgentStatus;
   statusMessage: string | null;
   /** When the session started waiting for the user (ms). */

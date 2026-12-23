@@ -19,6 +19,7 @@ import {
 import { ProjectExplorerPanel } from "./components/ProjectExplorerPanel";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { QuickPromptsBar } from "./components/QuickPromptsBar";
+import { ConfirmDialog, type Confirmation } from "./components/ConfirmDialog";
 import { RemoteDialog } from "./components/RemoteDialog";
 import { SettingsModal } from "./components/SettingsModal";
 import { TerminalPane } from "./components/TerminalPane";
@@ -116,8 +117,11 @@ interface InAppToast {
   sessionId: string;
   title: string;
   body: string;
-  kind: "blocked" | "done";
+  /** An error stays until it is closed. */
+  kind: "blocked" | "done" | "error";
 }
+
+const isBusy = (status: string) => status === "working" || status === "blocked";
 
 const NOTIFY_STORAGE_KEY = "reynr.notifications.v1";
 const LEFT_WIDTH_KEY = "reynr.panel.leftWidth.v1";
@@ -127,7 +131,7 @@ const DEFAULT_RIGHT_WIDTH = 360;
 const MIN_LEFT_WIDTH = 190;
 const MIN_RIGHT_WIDTH = 260;
 /** The centre never gets narrower than this, so there is always room to drag back. */
-const MIN_CENTER_WIDTH = 240;
+const MIN_CENTER_WIDTH = 310;
 
 function loadPanelWidth(key: string, fallback: number, min: number): number {
   try {
@@ -144,6 +148,19 @@ export default function App() {
   // First, because it looks at whether anything was saved before.
   const [firstRun, setFirstRun] = useState<FirstRun>(() => loadFirstRun());
   const [clis, setClis] = useState<DetectedCli[]>([]);
+  const [toasts, setToasts] = useState<InAppToast[]>([]);
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+  const addToast = useCallback(
+    (toast: Omit<InAppToast, "id">) => {
+      const id = crypto.randomUUID();
+      setToasts((list) => [...list.slice(-3), { ...toast, id }]);
+      if (toast.kind !== "error") setTimeout(() => dismissToast(id), 6000);
+    },
+    [dismissToast]
+  );
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [installDialog, setInstallDialog] = useState<CliId | null>(null);
   /** CLIs being installed, each with the terminal that does it. */
   const [installing, setInstalling] = useState<{ cli: CliId; sessionId: string }[]>([]);
@@ -247,7 +264,8 @@ export default function App() {
     const handleMove = (e: MouseEvent) => {
       const room = window.innerWidth - MIN_CENTER_WIDTH - 24;
       if (resizingSide === "left") {
-        const other = rightOpen ? rightWidth : 0;
+        // The right panel gives way first.
+        const other = rightOpen ? MIN_RIGHT_WIDTH : 0;
         setLeftWidth(Math.max(MIN_LEFT_WIDTH, Math.min(room - other, e.clientX)));
       } else {
         setRightWidth(
@@ -347,21 +365,13 @@ export default function App() {
         );
         setActiveProjectId((curr) => curr ?? mapped[0]?.projectId ?? null);
 
-        const toastId = `toast-reattach-${Date.now()}`;
-        setToasts((list) => [
-          ...list.slice(-3),
-          {
-            id: toastId,
-            projectId: mapped[0].projectId,
-            sessionId: mapped[0].id,
-            title: tr(langRef.current, `백그라운드 세션 ${mapped.length}개 복구됨`, `Restored ${mapped.length} background session(s)`),
-            body: tr(langRef.current, "앱을 닫은 동안 계속 실행되던 작업에 다시 연결했습니다.", "Reconnected to tasks that kept running while the app was closed."),
-            kind: "done",
-          },
-        ]);
-        setTimeout(() => {
-          setToasts((list) => list.filter((t) => t.id !== toastId));
-        }, 5000);
+        addToast({
+          projectId: mapped[0].projectId,
+          sessionId: mapped[0].id,
+          title: tr(langRef.current, `백그라운드 세션 ${mapped.length}개 복구됨`, `Restored ${mapped.length} background session(s)`),
+          body: tr(langRef.current, "앱을 닫은 동안 계속 실행되던 작업에 다시 연결했습니다.", "Reconnected to tasks that kept running while the app was closed."),
+          kind: "done",
+        });
       })
       .catch(() => {
         // Ignore if daemon is not available (e.g. browser preview)
@@ -377,7 +387,7 @@ export default function App() {
   }, [addSessions]);
 
   const checks = useChecks((command) =>
-    showNotice(tr(langRef.current, "검사 실패", "Check failed"), command)
+    showNotice(tr(langRef.current, "검사 실패", "Check failed"), command, "error")
   );
   const autoCheckRef = useRef<(sessionId: string) => void>(() => {});
   autoCheckRef.current = (sessionId) => {
@@ -557,38 +567,22 @@ export default function App() {
           worktreeBranch = wt.branch;
           displayTitle = `${title} · ${wt.name}`;
           if (wt.copied_env_files && wt.copied_env_files.length > 0) {
-            const toastId = `toast-env-${Date.now()}`;
-            setToasts((list) => [
-              ...list.slice(-3),
-              {
-                id: toastId,
-                projectId: proj.id,
-                sessionId: "",
-                title: tr(langRef.current, "독립 작업 공간 준비 완료", "Isolated workspace ready"),
-                body: tr(langRef.current, `환경변수 파일 자동 복사됨: ${wt.copied_env_files!.join(", ")}`, `Copied env files: ${wt.copied_env_files!.join(", ")}`),
-                kind: "done",
-              },
-            ]);
-            setTimeout(() => {
-              setToasts((list) => list.filter((t) => t.id !== toastId));
-            }, 4500);
-          }
-        } catch (err) {
-          const toastId = `toast-${Date.now()}`;
-          setToasts((list) => [
-            ...list.slice(-3),
-            {
-              id: toastId,
+            addToast({
               projectId: proj.id,
               sessionId: "",
-              title: tr(langRef.current, "독립 작업 공간 생성 실패", "Failed to create isolated workspace"),
-              body: String(err),
-              kind: "blocked",
-            },
-          ]);
-          setTimeout(() => {
-            setToasts((list) => list.filter((t) => t.id !== toastId));
-          }, 5000);
+              title: tr(langRef.current, "독립 작업 공간 준비 완료", "Isolated workspace ready"),
+              body: tr(langRef.current, `환경변수 파일 자동 복사됨: ${wt.copied_env_files!.join(", ")}`, `Copied env files: ${wt.copied_env_files!.join(", ")}`),
+              kind: "done",
+            });
+          }
+        } catch (err) {
+          addToast({
+            projectId: proj.id,
+            sessionId: "",
+            title: tr(langRef.current, "독립 작업 공간 생성 실패", "Failed to create isolated workspace"),
+            body: String(err),
+            kind: "error",
+          });
           return;
         }
       }
@@ -681,7 +675,43 @@ export default function App() {
     });
   }, []);
 
-  const showNoticeRef = useRef<(title: string, body: string) => void>(() => {});
+  /** End a task, asking first when an agent would lose what it is in the middle of. */
+  const endTask = (session: TerminalSession, end: () => void) => {
+    if (!session.command || !isBusy(session.status) || isStatusUnknown(session)) return end();
+    const name = displaySessionTitle(settings.language, session.title);
+    setConfirmation({
+      title: tr(settings.language, `${name} 작업을 종료할까요?`, `End ${name}?`),
+      body: tr(settings.language, "아직 끝나지 않은 일이 있습니다. 종료하면 여기서 멈춥니다.", "It is not finished yet. Ending it stops the work here."),
+      action: tr(settings.language, "종료", "End task"),
+      onConfirm: end,
+    });
+  };
+  const requestClose = (sessionId: string) => {
+    const session = sessions.find((s) => s.id === sessionId);
+    if (session) endTask(session, () => closeSession(sessionId));
+  };
+  const requestRemoveProject = (projectId: string) => {
+    const running = sessions.filter((s) => s.projectId === projectId).length;
+    const name = projects.find((p) => p.id === projectId)?.name ?? "";
+    if (running === 0) return handleRemoveProject(projectId);
+    setConfirmation({
+      title: tr(settings.language, `${name} 프로젝트를 목록에서 뺄까요?`, `Remove ${name} from the list?`),
+      body: tr(settings.language, `열려 있는 작업 ${running}개도 함께 종료됩니다. 폴더와 파일은 그대로 있습니다.`, `Its open tasks (${running}) end too. The folder and its files stay.`),
+      action: tr(settings.language, "종료하고 빼기", "End and remove"),
+      onConfirm: () => handleRemoveProject(projectId),
+    });
+  };
+  const requestShutdown = () => {
+    if (sessions.length === 0) return handleShutdownDaemon();
+    setConfirmation({
+      title: tr(settings.language, `작업 ${sessions.length}개를 모두 종료할까요?`, `End all ${sessions.length} tasks?`),
+      body: tr(settings.language, "모든 프로젝트의 에이전트와 터미널이 멈춥니다.", "The agents and terminals of every project stop."),
+      action: tr(settings.language, "모두 종료", "End all"),
+      onConfirm: handleShutdownDaemon,
+    });
+  };
+
+  const showNoticeRef = useRef<(title: string, body: string, kind?: InAppToast["kind"]) => void>(() => {});
   const [renewing, setRenewing] = useState(false);
   const [renewals, setRenewals] = useState(0);
   const handleShutdownDaemon = useCallback(() => {
@@ -690,23 +720,15 @@ export default function App() {
       setActiveSessionByProject({});
       setSecondarySessionByProject({});
       setSettingsOpen(false);
-      const toastId = `toast-daemon-stop-${Date.now()}`;
-      setToasts((list) => [
-        ...list.slice(-3),
-        {
-          id: toastId,
-          projectId: activeProjectId ?? "",
-          sessionId: "",
-          title: tr(langRef.current, "백그라운드 데몬 종료됨", "Background daemon stopped"),
-          body: tr(langRef.current, "모든 실행 중인 세션과 로컬 데몬을 안전하게 정리했습니다.", "All running sessions and the local daemon were shut down safely."),
-          kind: "done",
-        },
-      ]);
-      setTimeout(() => {
-        setToasts((list) => list.filter((t) => t.id !== toastId));
-      }, 4500);
+      addToast({
+        projectId: activeProjectId ?? "",
+        sessionId: "",
+        title: tr(langRef.current, "백그라운드 데몬 종료됨", "Background daemon stopped"),
+        body: tr(langRef.current, "모든 실행 중인 세션과 로컬 데몬을 안전하게 정리했습니다.", "All running sessions and the local daemon were shut down safely."),
+        kind: "done",
+      });
     }).catch((err) =>
-      showNoticeRef.current(tr(langRef.current, "백그라운드를 끄지 못했습니다", "Could not stop the background process"), String(err))
+      showNoticeRef.current(tr(langRef.current, "백그라운드를 끄지 못했습니다", "Could not stop the background process"), String(err), "error")
     );
   }, [activeProjectId]);
 
@@ -729,7 +751,6 @@ export default function App() {
       return true;
     }
   });
-  const [toasts, setToasts] = useState<InAppToast[]>([]);
 
   const visibleIdsRef = useRef<Set<string>>(new Set());
   const projectsRef = useRef<Project[]>(projects);
@@ -745,11 +766,6 @@ export default function App() {
     }
   }, [notificationsEnabled]);
 
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  const isBusy = (status: string) => status === "working" || status === "blocked";
   const finishedUnseen = (s: TerminalSession, update: StatusUpdate) =>
     Boolean(s.command) &&
     update.source === "osc" &&
@@ -789,36 +805,8 @@ export default function App() {
 
         if (!isWindowUnfocused && isBackgroundSession) {
           const notifyKind: "blocked" | "done" = update.status;
-          const toastId = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-          setToasts((list) => [
-            ...list.slice(-3),
-            {
-              id: toastId,
-              projectId: target.projectId,
-              sessionId: target.id,
-              title,
-              body,
-              kind: notifyKind,
-            },
-          ]);
-          setTimeout(() => {
-            setToasts((list) => list.filter((t) => t.id !== toastId));
-          }, 6000);
+          addToast({ projectId: target.projectId, sessionId: target.id, title, body, kind: notifyKind });
         }
-      }
-
-      if (target && target.status !== "done" && update.status === "done") {
-        const cwdToCheck = target.worktreePath ?? target.cwd;
-        void getGitStatus(cwdToCheck)
-          .then((summary) => {
-            if (!summary.is_repo) return;
-            setSessions((curr) =>
-              curr.map((s) =>
-                s.id === sessionId ? { ...s, changedFilesCount: summary.files.length } : s
-              )
-            );
-          })
-          .catch(() => {});
       }
 
       return prev.map((s) =>
@@ -850,7 +838,8 @@ export default function App() {
       if (folder && !(await isDirectory(folder))) {
         showNotice(
           tr(langRef.current, "빠른 질문 폴더를 찾을 수 없습니다", "The Quick Chat folder is missing"),
-          tr(langRef.current, "옮겼거나 지운 폴더입니다. 왼쪽에서 다시 골라 주세요.", "It was moved or deleted. Choose it again on the left.")
+          tr(langRef.current, "옮겼거나 지운 폴더입니다. 왼쪽에서 다시 골라 주세요.", "It was moved or deleted. Choose it again on the left."),
+          "error"
         );
         return null;
       }
@@ -993,7 +982,7 @@ export default function App() {
     if (!on) setFocusTick((n) => n + 1);
   }, []);
   const dialogOpen =
-    installDialog !== null || renewing || settingsOpen || shortcutsOpen || rolesOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null;
+    installDialog !== null || renewing || settingsOpen || shortcutsOpen || rolesOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null || confirmation !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -1047,7 +1036,7 @@ export default function App() {
       setRightTab("explorer");
       setRightOpen(true);
     } catch (err) {
-      showNotice(tr(langRef.current, "찾지 못했습니다", "Could not search"), String(err));
+      showNotice(tr(langRef.current, "찾지 못했습니다", "Could not search"), String(err), "error");
     }
   };
   /** Mark a file from its comparison, then go on to the next one or to the commit form. */
@@ -1055,7 +1044,7 @@ export default function App() {
     try {
       await reviewed.setReviewed([path], on);
     } catch (err) {
-      showNotice(tr(langRef.current, "표시하지 못했습니다", "Could not mark the file"), String(err));
+      showNotice(tr(langRef.current, "표시하지 못했습니다", "Could not mark the file"), String(err), "error");
       return;
     }
     if (!on) return;
@@ -1084,28 +1073,21 @@ export default function App() {
   useEffect(() => {
     if (rightTab === "team" && !teamShown) setRightTab("explorer");
   }, [rightTab, teamShown]);
+  const sendPrompt = (sessionId: string, prompt: string, sentTitle?: string) => {
+    submitPrompt(sessionId, prompt).then(
+      () => sentTitle && showNotice(sentTitle, prompt),
+      (err) => showNotice(tr(langRef.current, "보내지 못했습니다", "Not sent"), String(err), "error")
+    );
+  };
   const sendToActiveAgent = (prompt: string, title: string) => {
     if (!activeSessionId || !activeWorkspaceId) return;
-    void submitPrompt(activeSessionId, prompt);
+    sendPrompt(activeSessionId, prompt, title);
     focusTerminal();
-    showNotice(title, prompt);
   };
-  showNoticeRef.current = (title, body) => showNotice(title, body);
-  const showNotice = (title: string, body: string) => {
-    const toastId = `toast-${Date.now()}`;
-    setToasts((list) => [
-      ...list.slice(-3),
-      {
-        id: toastId,
-        projectId: activeWorkspaceId ?? "",
-        sessionId: activeSessionId ?? "",
-        title,
-        body,
-        kind: "done",
-      },
-    ]);
-    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== toastId)), 4000);
+  const showNotice = (title: string, body: string, kind: InAppToast["kind"] = "done") => {
+    addToast({ projectId: activeWorkspaceId ?? "", sessionId: activeSessionId ?? "", title, body, kind });
   };
+  showNoticeRef.current = showNotice;
 
   const closeSessionDialog = useCallback(() => {
     setSessionDialog(null);
@@ -1120,7 +1102,7 @@ export default function App() {
       setRightTab("history");
       setRightOpen(true);
     } catch (err) {
-      showNotice(tr(langRef.current, "체크포인트를 저장하지 못했습니다", "Could not save the checkpoint"), String(err));
+      showNotice(tr(langRef.current, "체크포인트를 저장하지 못했습니다", "Could not save the checkpoint"), String(err), "error");
     }
   };
   const dialogSession = sessionDialog ? (sessions.find((s) => s.id === sessionDialog.id) ?? null) : null;
@@ -1142,7 +1124,7 @@ export default function App() {
       focusedId && (focusedId === activeSessionId || focusedId === effectiveSecondaryId)
         ? focusedId
         : activeSessionId;
-    if (target) closeSession(target);
+    if (target) requestClose(target);
   };
 
   useEffect(() => {
@@ -1680,14 +1662,14 @@ export default function App() {
           usageRefresh={sessions.filter((s) => s.status === "working").length}
           onOpenSettings={() => setSettingsOpen(true)}
           onAddProject={() => void handleAddProject()}
-          onRemoveProject={handleRemoveProject}
+          onRemoveProject={requestRemoveProject}
           onSelectProject={(projectId) => setActiveProjectId(projectId)}
           onSelectSession={(projectId, sessionId) => {
             setActiveProjectId(projectId);
             setActiveSessionByProject((prev) => ({ ...prev, [projectId]: sessionId }));
             showTerminal();
           }}
-          onCloseSession={closeSession}
+          onCloseSession={requestClose}
           onOpenNewSession={(projectId) => setModalProjectId(projectId)}
           onLaunchQuickChat={(title, command) => void launchQuickChat(title, command)}
           quickFolder={quickFolder}
@@ -1717,7 +1699,7 @@ export default function App() {
         />
 
         {/* Center Terminal Workspace — ALL sessions across ALL projects remain mounted */}
-        <div className="reynr-card flex-1 flex flex-col min-w-60 min-h-0">
+        <div className="reynr-card @container flex-1 flex flex-col min-w-60 min-h-0">
           {!firstRun.ended && (
             <FirstRunGuide
               lang={settings.language}
@@ -1762,7 +1744,7 @@ export default function App() {
               onClose={fileTabs.close}
             />
           )}
-          <main className="flex-1 flex min-w-0 min-h-0 relative">
+          <main className={`flex-1 flex min-w-0 min-h-0 relative ${effectiveSecondaryId ? "@max-[560px]:flex-col" : ""}`}>
           {!activeWorkspaceId ? (
             <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-zinc-100">
               <div className="max-w-md w-full space-y-5">
@@ -1890,7 +1872,7 @@ export default function App() {
                 className={`${
                   isVisible ? "flex" : "hidden"
                 } flex-1 flex-col min-w-0 min-h-0 ${
-                  isSecondary ? "order-2 border-l border-hairline" : "order-1"
+                  isSecondary ? "order-2 border-l border-hairline @max-[560px]:border-l-0 @max-[560px]:border-t" : "order-1"
                 }`}
               >
                 <div
@@ -1974,7 +1956,7 @@ export default function App() {
                       <>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={() => endTask(s, () => {
                             const wtPath = s.worktreePath!;
                             const wtBranch = s.worktreeBranch!;
                             void mergeGitWorktree(activeProject.path, wtPath, wtBranch)
@@ -1982,40 +1964,24 @@ export default function App() {
                                 closeSession(s.id);
                                 await removeGitWorktree(activeProject.path, wtPath, wtBranch);
                                 setGitRefreshTick((n) => n + 1);
-                                const toastId = `toast-${Date.now()}`;
-                                setToasts((list) => [
-                                  ...list.slice(-3),
-                                  {
-                                    id: toastId,
-                                    projectId: activeProject.id,
-                                    sessionId: "",
-                                    title: tr(langRef.current, "독립 작업 병합 완료", "Isolated work merged"),
-                                    body: tr(langRef.current, `${wtBranch} 병합 완료 (메인 브랜치에 반영되고 작업 공간이 정리되었습니다.)`, `${wtBranch} was merged into the main branch and the workspace was cleaned up.`),
-                                    kind: "done",
-                                  },
-                                ]);
-                                setTimeout(() => {
-                                  setToasts((list) => list.filter((t) => t.id !== toastId));
-                                }, 5000);
+                                addToast({
+                                  projectId: activeProject.id,
+                                  sessionId: "",
+                                  title: tr(langRef.current, "독립 작업 병합 완료", "Isolated work merged"),
+                                  body: tr(langRef.current, `${wtBranch} 병합 완료 (메인 브랜치에 반영되고 작업 공간이 정리되었습니다.)`, `${wtBranch} was merged into the main branch and the workspace was cleaned up.`),
+                                  kind: "done",
+                                });
                               })
                               .catch((err) => {
-                                const toastId = `toast-${Date.now()}`;
-                                setToasts((list) => [
-                                  ...list.slice(-3),
-                                  {
-                                    id: toastId,
-                                    projectId: activeProject.id,
-                                    sessionId: s.id,
-                                    title: tr(langRef.current, "병합 실패", "Merge failed"),
-                                    body: String(err),
-                                    kind: "blocked",
-                                  },
-                                ]);
-                                setTimeout(() => {
-                                  setToasts((list) => list.filter((t) => t.id !== toastId));
-                                }, 6000);
+                                addToast({
+                                  projectId: activeProject.id,
+                                  sessionId: s.id,
+                                  title: tr(langRef.current, "병합 실패", "Merge failed"),
+                                  body: String(err),
+                                  kind: "error",
+                                });
                               });
-                          }}
+                          })}
                           className="reynr-btn-soft"
                           title={tr(settings.language, "병합 전 자동 백업 후 메인 브랜치에 병합하고 작업 공간을 정리합니다", "Back up, merge into the main branch, and clean up the workspace")}
                         >
@@ -2023,17 +1989,12 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={() => endTask(s, () => {
                             const wtPath = s.worktreePath!;
                             const wtBranch = s.worktreeBranch!;
                             closeSession(s.id);
-                            const toast = (title: string, body: string, kind: "done" | "blocked") => {
-                              const id = `toast-${Date.now()}`;
-                              setToasts((list) => [
-                                ...list.slice(-3),
-                                { id, projectId: activeProject.id, sessionId: "", title, body, kind },
-                              ]);
-                              setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), 6000);
+                            const toast = (title: string, body: string, kind: "done" | "error") => {
+                              addToast({ projectId: activeProject.id, sessionId: "", title, body, kind });
                             };
                             void removeGitWorktree(activeProject.path, wtPath, wtBranch).then(
                               (backedUp) => {
@@ -2045,9 +2006,9 @@ export default function App() {
                                     "done"
                                   );
                               },
-                              (err) => toast(tr(langRef.current, "작업 공간을 지우지 못했습니다", "Workspace not deleted"), String(err), "blocked")
+                              (err) => toast(tr(langRef.current, "작업 공간을 지우지 못했습니다", "Workspace not deleted"), String(err), "error")
                             );
-                          }}
+                          })}
                           className="reynr-icon-btn"
                           title={tr(settings.language, "병합하지 않고 이 독립 작업 공간을 지웁니다. 바뀐 내용은 기록에 백업합니다", "Delete this isolated workspace without merging. Its changes are backed up in History")}
                         >
@@ -2080,7 +2041,7 @@ export default function App() {
                     )}
                     <button
                       type="button"
-                      onClick={() => closeSession(s.id)}
+                      onClick={() => requestClose(s.id)}
                       className="text-zinc-500 hover:text-zinc-200 px-1"
                       title={tr(settings.language, "세션 종료", "Close session")}
                     >
@@ -2280,23 +2241,7 @@ export default function App() {
               lang={settings.language}
               prompts={quickPrompts}
               onSendPrompt={(prompt) => {
-                void submitPrompt(activeSessionId, prompt);
-                focusTerminal();
-                const toastId = `toast-qp-${Date.now()}`;
-                setToasts((list) => [
-                  ...list.slice(-3),
-                  {
-                    id: toastId,
-                    projectId: activeWorkspaceId,
-                    sessionId: activeSessionId,
-                    title: settings.language === "ko" ? "빠른 지시 전송됨" : "Prompt sent",
-                    body: prompt,
-                    kind: "done",
-                  },
-                ]);
-                setTimeout(() => {
-                  setToasts((list) => list.filter((t) => t.id !== toastId));
-                }, 3500);
+                sendToActiveAgent(prompt, tr(settings.language, "빠른 지시 전송됨", "Prompt sent"));
               }}
               onAddPrompt={(label, prompt) => {
                 setQuickPrompts((prev) => [
@@ -2347,7 +2292,7 @@ export default function App() {
                 }`}
               />
               <aside
-                style={{ width: rightWidth }}
+                style={{ width: `min(${rightWidth}px, calc(100vw - ${leftWidth + MIN_CENTER_WIDTH + 24}px))` }}
                 className="reynr-card text-zinc-100 min-w-[260px] flex flex-col min-h-0"
               >
                 {/* Top Mode Switcher: Explorer -> Changes -> Preview */}
@@ -2534,7 +2479,7 @@ export default function App() {
                         [activeProject.id]: existingReviewer.id,
                       }));
                       setSplitOpen(true);
-                      void submitPrompt(existingReviewer.id, prompt);
+                      sendPrompt(existingReviewer.id, prompt);
                     } else {
                       setSplitOpen(true);
                       launchSession(
@@ -2611,7 +2556,7 @@ export default function App() {
         />
       )}
       {dialogSession && sessionDialog?.kind === "remote" && (
-        <RemoteDialog lang={settings.language} session={dialogSession} onClose={closeSessionDialog} />
+        <RemoteDialog lang={settings.language} session={dialogSession} onClose={closeSessionDialog} onFailed={(err) => showNotice(tr(settings.language, "보내지 못했습니다", "Not sent"), err, "error")} />
       )}
 
       {installDialog && (
@@ -2666,7 +2611,7 @@ export default function App() {
           setSettingsOpen(false);
           setShortcutsOpen(true);
         }}
-        onShutdownDaemon={handleShutdownDaemon}
+        onShutdownDaemon={requestShutdown}
         onRenew={() => setRenewing(true)}
         onClose={() => setSettingsOpen(false)}
       />
@@ -2689,44 +2634,58 @@ export default function App() {
         />
       )}
 
-      {/* Clickable In-App Toasts for Background Agent Status Changes */}
-      {toasts.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-50 space-y-2 max-w-xs w-full pointer-events-none">
-          {toasts.map((toast) => (
+      {confirmation && (
+        <ConfirmDialog lang={settings.language} ask={confirmation} onClose={() => setConfirmation(null)} />
+      )}
+
+      {/* At the top, where they cover neither what is typed nor the commit buttons. */}
+      <div
+        role="status"
+        className="fixed top-2 inset-x-0 z-50 px-4 flex flex-col items-center gap-2 pointer-events-none"
+      >
+        {toasts.map((toast) => {
+          const opens = sessions.some((s) => s.id === toast.sessionId);
+          return (
             <div
               key={toast.id}
-              onClick={() => {
-                setActiveProjectId(toast.projectId);
-                setActiveSessionByProject((prev) => ({
-                  ...prev,
-                  [toast.projectId]: toast.sessionId,
-                }));
-                showTerminal();
-                dismissToast(toast.id);
-              }}
-              className={`pointer-events-auto cursor-pointer reynr-dialog p-3 rounded-xl bg-zinc-900 border shadow-2xl flex items-start justify-between gap-2 transition hover:border-zinc-600 hover:bg-zinc-800/60 ${
+              role={toast.kind === "error" ? "alert" : undefined}
+              className={`pointer-events-auto reynr-dialog w-full max-w-sm rounded-xl bg-zinc-900 border shadow-2xl flex items-start ${
                 toast.kind === "blocked" ? "border-amber-500/50" : "border-hairline"
               }`}
             >
-              <div className="space-y-0.5 min-w-0">
-                <div className="text-xs font-semibold text-zinc-100 truncate">{toast.title}</div>
-                <div className="text-xs text-zinc-400 truncate">{toast.body}</div>
-              </div>
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
+                disabled={!opens}
+                onClick={() => {
+                  setActiveProjectId(toast.projectId);
+                  setActiveSessionByProject((prev) => ({ ...prev, [toast.projectId]: toast.sessionId }));
+                  showTerminal();
                   dismissToast(toast.id);
                 }}
-                className="text-xs text-zinc-500 hover:text-zinc-200 shrink-0"
+                className="flex-1 min-w-0 p-3 pr-1 space-y-0.5 text-left rounded-xl select-text"
+              >
+                <span className={`block text-xs font-semibold break-words ${toast.kind === "error" ? "text-rose-300" : "text-zinc-100"}`}>{toast.title}</span>
+                <span
+                  title={toast.kind === "error" ? undefined : toast.body}
+                  className={`block text-xs text-zinc-400 break-words ${
+                    toast.kind === "error" ? "max-h-40 overflow-y-auto whitespace-pre-wrap" : "line-clamp-2"
+                  }`}
+                >
+                  {toast.body}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                className="reynr-icon-btn m-1.5 shrink-0"
                 aria-label={tr(settings.language, "알림 닫기", "Dismiss")}
               >
                 <LineIcon name="close" />
               </button>
             </div>
-          ))}
-        </div>
-      )}
+          );
+        })}
+      </div>
     </div>
   );
 }

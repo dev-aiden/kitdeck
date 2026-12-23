@@ -374,6 +374,9 @@ pub fn prompt(
     if text.is_empty() {
         return Ok(());
     }
+    if sess.at_shell() {
+        return Err("reynr:prompt-shell".into());
+    }
     let status = sess.meta.status.as_ref().map(|s| (&s.status, &s.source));
     match sess.mail.free(status, || sess.replay.snapshot()) {
         // The user wants it sent together with what the terminal already holds.
@@ -742,7 +745,7 @@ pub fn deliver(state: &Arc<Mutex<DaemonState>>) {
     let Ok(mut guard) = state.lock() else { return };
     for (id, sess) in guard.sessions.iter_mut() {
         let status = sess.meta.status.as_ref().map(|s| (&s.status, &s.source));
-        if !sess.mail.ready(status, || sess.replay.snapshot()) {
+        if !sess.mail.ready(status, || sess.replay.snapshot()) || sess.at_shell() {
             continue;
         }
         let mails: Vec<Mail> = sess.mail.inbox.drain(..).collect();
@@ -758,7 +761,9 @@ pub fn deliver(state: &Arc<Mutex<DaemonState>>) {
             if let Ok(mut guard) = state.lock() {
                 if let Some(sess) = guard.sessions.get_mut(&id) {
                     // The CLI may have asked something in the meantime.
-                    if !matches!(sess.meta.status.as_ref().map(|s| &s.status), Some(AgentStatus::Blocked)) {
+                    if !sess.at_shell()
+                        && !matches!(sess.meta.status.as_ref().map(|s| &s.status), Some(AgentStatus::Blocked))
+                    {
                         let _ = sess.writer.write_all(b"\r");
                         let _ = sess.writer.flush();
                         sess.mail.entered = true;

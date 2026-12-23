@@ -49,6 +49,7 @@ export const BACKEND_MESSAGES: Record<string, Record<UiLanguage, string>> = {
   "prompt-busy": { ko: "에이전트가 아직 일하고 있습니다. 끝나면 보내 주세요.", en: "The agent is still working. Send this when it is done." },
   "prompt-draft": { ko: "터미널에 쓰다 만 글이 있습니다. 먼저 보내거나 지워 주세요.", en: "There is unsent text in the terminal. Send or delete it first." },
   "prompt-question": { ko: "에이전트가 확인을 기다립니다. 터미널에서 먼저 답해 주세요.", en: "The agent is waiting for an answer. Reply in the terminal first." },
+  "prompt-shell": { ko: "에이전트가 끝난 터미널이라 보내지 않았습니다. 터미널에서 다시 시작하거나 새 작업을 여세요.", en: "Not sent, because the agent in this terminal has ended. Start it again or open a new task." },
   "prompt-unknown": { ko: "에이전트가 준비됐는지 알 수 없습니다. 이번 질문은 터미널에서 해 주세요.", en: "It is not clear whether the agent is ready. Ask this one in the terminal." },
   "push-failed-after-commit": { ko: "커밋은 완료되었으나 푸시에 실패했습니다", en: "Committed, but the push failed" },
   "record-not-found": { ko: "작업 기록을 찾을 수 없습니다.", en: "Task record not found." },

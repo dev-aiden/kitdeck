@@ -6,9 +6,9 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { invoke } from "./backend";
+import { backendMessage, invoke } from "./backend";
 import { tr } from "./i18n";
-import type { UiLanguage } from "./settings";
+import { loadSettings, type UiLanguage } from "./settings";
 import { asPaste } from "./terminalText";
 import { noteInput } from "./workGuess";
 
@@ -431,14 +431,40 @@ export async function writeSession(sessionId: string, data: string): Promise<voi
   return write;
 }
 
-/**
- * Type a prompt into an agent and press Enter. Enter goes separately because CLIs treat text
- * that arrives together with it as a paste and leave the prompt unsent.
- */
-export async function submitPrompt(sessionId: string, prompt: string): Promise<void> {
-  await writeSession(sessionId, asPaste(sessionId, prompt));
+/** Type a command into a shell and run it. */
+export async function runInShell(sessionId: string, command: string): Promise<void> {
+  await writeSession(sessionId, asPaste(sessionId, command));
   await new Promise((resolve) => setTimeout(resolve, 150));
   await writeSession(sessionId, "\r");
+}
+
+/**
+ * Type a prompt into an agent and press Enter. The error says so when the agent has ended and only
+ * its shell is left, which would run the prompt as a command.
+ */
+export async function submitPrompt(sessionId: string, prompt: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await lastWrite.get(sessionId)?.catch(() => {});
+  try {
+    await invoke("submit_session", { sessionId, data: asPaste(sessionId, prompt) });
+  } catch (err) {
+    throw withOldDaemon(loadSettings().language, err);
+  }
+  noteInput(sessionId, "\r");
+}
+
+/** The first prompt of a CLI that is just starting: wait until it has taken over from the shell. */
+export async function submitFirstPrompt(sessionId: string, prompt: string): Promise<void> {
+  for (let tries = 20; ; tries--) {
+    try {
+      return await submitPrompt(sessionId, prompt);
+    } catch (err) {
+      const lang = loadSettings().language;
+      if (err === oldDaemonMessage(lang)) return runInShell(sessionId, prompt);
+      if (tries === 0 || err !== backendMessage(lang, "reynr:prompt-shell")) throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 /** Type a question into an agent when its input box is free; otherwise the error says why not. */

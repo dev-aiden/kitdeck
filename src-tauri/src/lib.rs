@@ -254,6 +254,7 @@ pub fn run() {
             daemon_client::spawn_session,
             daemon_client::attach_session,
             daemon_client::write_session,
+            daemon_client::submit_session,
             daemon_client::resize_session,
             daemon_client::kill_session,
             daemon_client::set_collab,

@@ -470,6 +470,27 @@ pub async fn set_collab(
     .map_err(|e| format!("Task join error: {e}"))?
 }
 
+/// Send text to the program in a terminal, but never to its shell.
+#[tauri::command]
+pub async fn submit_session(
+    app: AppHandle,
+    client: State<'_, DaemonClient>,
+    session_id: String,
+    data: String,
+) -> Result<(), String> {
+    let conn = Arc::clone(&client.conn);
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = DaemonClient { conn };
+        match c.send_and_recv(&app, &DaemonRequest::Submit { session_id, data }, true)? {
+            Some(DaemonResponse::Ok { .. }) => Ok(()),
+            Some(DaemonResponse::Error { error }) => Err(error),
+            _ => Err("Unexpected daemon response".to_string()),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
 /// Type a question from the answers page into its agent.
 #[tauri::command]
 pub async fn prompt_session(

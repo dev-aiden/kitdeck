@@ -550,14 +550,15 @@ export default function FileTabPane({
       className={`absolute inset-0 flex flex-col bg-zinc-950 ${visible ? "" : "invisible pointer-events-none"}`}
       inert={!visible}
     >
-      <div className="h-10 shrink-0 pl-3.5 pr-2 bg-zinc-900 flex items-center justify-between gap-2 text-xs">
-        <div className="min-w-0 flex items-center gap-1">
+      <div className="@container shrink-0 bg-zinc-900 text-xs">
+      <div className="min-h-10 py-1 pl-3.5 pr-2 flex flex-wrap items-center gap-x-2">
+        <div className="min-w-28 flex-1 flex items-center gap-1">
           <BackButton lang={lang} place={visible ? backTo : null} onBack={onBack} />
           <span className="font-mono text-[11px] text-zinc-400 truncate" title={path}>
             {path}
           </span>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {edited && !blocked && (
             <span className="text-[11px] text-zinc-500 px-1" aria-live="polite">
               {tab.dirty ? (isKo ? "저장 중…" : "Saving…") : isKo ? "저장됨" : "Saved"}
@@ -652,7 +653,7 @@ export default function FileTabPane({
               title={isKo ? "이 파일을 마지막 커밋 상태로 되돌리기" : "Revert this file to the last commit"}
             >
               <LineIcon name="restore" />
-              {isKo ? "되돌리기" : "Revert"}
+              <span className="hidden @lg:inline">{isKo ? "되돌리기" : "Revert"}</span>
             </button>
           )}
           {disk && !disk.truncated && hasPreview(path) && (
@@ -665,7 +666,7 @@ export default function FileTabPane({
               title={isKo ? "글자 대신 완성된 모습으로 보기" : "Show the finished document instead of its source"}
             >
               <LineIcon name="eye" />
-              {isKo ? "미리보기" : "Preview"}
+              <span className="hidden @lg:inline">{isKo ? "미리보기" : "Preview"}</span>
             </button>
           )}
           {canCompare && disk && (
@@ -678,10 +679,11 @@ export default function FileTabPane({
               title={isKo ? "마지막 커밋과 나란히 비교 (비교하면서도 고칠 수 있습니다)" : "Compare with the last commit side by side (still editable)"}
             >
               <LineIcon name="split" />
-              {isKo ? "비교" : "Compare"}
+              <span className="hidden @lg:inline">{isKo ? "비교" : "Compare"}</span>
             </button>
           )}
         </div>
+      </div>
       </div>
 
       {error && (
