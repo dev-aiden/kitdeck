@@ -3,7 +3,9 @@ import { ChevronIcon, FileTypeIcon, FolderIcon, LineIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
 import { startFileDrag } from "../lib/drop";
+import type { Place } from "../lib/fileTabs";
 import type { UiLanguage } from "../lib/settings";
+import { groupMatches, type SymbolResults } from "../lib/symbols";
 import {
   listProjectFiles,
   searchProjectFiles,
@@ -23,6 +25,10 @@ export interface ProjectExplorerPanelProps {
   findFile: boolean;
   onFindFile: () => void;
   onOpenFile: (path: string, line?: number) => void;
+  /** A name followed from a file: show where it is defined and used. */
+  foundName: SymbolResults | null;
+  onFoundName: () => void;
+  onJump: (path: string, line: number, from: Place) => void;
 }
 
 export function ProjectExplorerPanel({
@@ -34,6 +40,9 @@ export function ProjectExplorerPanel({
   findFile,
   onFindFile,
   onOpenFile,
+  foundName,
+  onFoundName,
+  onJump,
 }: ProjectExplorerPanelProps) {
   const [mode, setMode] = useState<"tree" | "search">("tree");
   const [childrenByDir, setChildrenByDir] = useState<Record<string, FileEntry[]>>({});
@@ -44,6 +53,8 @@ export function ProjectExplorerPanel({
   const [searching, setSearching] = useState(false);
   const [matches, setMatches] = useState<SearchMatch[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
+  const [names, setNames] = useState<SymbolResults | null>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -62,6 +73,16 @@ export function ProjectExplorerPanel({
   }, [findFile, mode, onFindFile]);
 
   const projectPath = project?.path ?? null;
+
+  useEffect(() => {
+    if (!foundName) return;
+    setMode("search");
+    setQuery(foundName.name);
+    setNames(foundName);
+    setErrorMsg(null);
+    resultsRef.current?.scrollTo(0, 0);
+    onFoundName();
+  }, [foundName, onFoundName]);
 
   useEffect(() => {
     const q = nameQuery.trim();
@@ -116,6 +137,7 @@ export function ProjectExplorerPanel({
     setExpandedDirs(new Set());
     setMatches([]);
     setHasSearched(false);
+    setNames(null);
     setErrorMsg(null);
     setNameQuery("");
     if (projectPath) {
@@ -183,6 +205,7 @@ export function ProjectExplorerPanel({
     const trimmed = query.trim();
     if (!projectPath || !trimmed) return;
     setSearching(true);
+    setNames(null);
     setErrorMsg(null);
     setHasSearched(true);
     try {
@@ -259,6 +282,75 @@ export function ProjectExplorerPanel({
         </div>
       );
     });
+  };
+
+  const renderMatch = (m: SearchMatch, idx: number, open: () => void) => (
+    <div
+      key={`${m.rel_path}:${m.line_number}:${idx}`}
+      className="px-2.5 py-1.5 hover:bg-zinc-800/50 transition space-y-0.5"
+    >
+      <div className="flex items-center justify-between gap-1.5">
+        <button
+          type="button"
+          onClick={open}
+          className="text-left font-mono text-xs text-blue-300 hover:underline truncate flex items-center gap-1.5 min-w-0"
+          title={`${m.rel_path}:${m.line_number}`}
+        >
+          <FileTypeIcon filename={m.rel_path.split("/").pop() ?? m.rel_path} />
+          <span className="truncate">
+            {m.rel_path}:{m.line_number}
+          </span>
+        </button>
+        {hasActiveSession && onSendToAgent && (
+          <button
+            type="button"
+            onClick={() =>
+              onSendToAgent(
+                isKo
+                  ? `${m.rel_path}:${m.line_number} 위치를 확인해줘.`
+                  : `Please inspect ${m.rel_path}:${m.line_number}.`
+              )
+            }
+            className="reynr-btn-soft"
+          >
+            → AI
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={open}
+        className="w-full text-left font-mono text-xs text-zinc-400 truncate block"
+      >
+        {m.line_text}
+      </button>
+    </div>
+  );
+
+  const renderNames = (found: SymbolResults) => {
+    const { definitions, uses } = groupMatches(found);
+    const section = (title: string, count: string, list: SearchMatch[]) => (
+      <section aria-label={title}>
+        <h3 className="sticky top-0 z-10 px-2.5 py-1.5 bg-zinc-900 text-zinc-400 font-medium">
+          {title} <span className="text-zinc-500 font-normal">{count}</span>
+        </h3>
+        <div className="divide-y divide-zinc-800/60">
+          {list.map((m, idx) => renderMatch(m, idx, () => onJump(m.rel_path, m.line_number, found.from)))}
+        </div>
+      </section>
+    );
+    return (
+      <>
+        {definitions.length > 0 ? (
+          section(isKo ? "정의" : "Defined in", String(definitions.length), definitions)
+        ) : (
+          <p className="px-2.5 py-1.5 text-zinc-500">
+            {isKo ? "이 프로젝트에서 정의를 찾지 못했습니다." : "No definition found in this project."}
+          </p>
+        )}
+        {uses.length > 0 && section(isKo ? "쓰는 곳" : "Used in", `${uses.length}${found.more ? "+" : ""}`, uses)}
+      </>
+    );
   };
 
   return (
@@ -380,54 +472,15 @@ export function ProjectExplorerPanel({
                 {searching ? "…" : t(lang, "searchBtn")}
               </button>
             </form>
-            <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/60">
-              {searching ? (
+            <div ref={resultsRef} className="flex-1 overflow-y-auto divide-y divide-zinc-800/60">
+              {names ? (
+                renderNames(names)
+              ) : searching ? (
                 <div className="p-3 text-zinc-500">{t(lang, "searching")}</div>
               ) : hasSearched && matches.length === 0 ? (
                 <div className="p-3 text-zinc-500">{t(lang, "noMatches")}</div>
               ) : (
-                matches.map((m, idx) => (
-                  <div
-                    key={`${m.rel_path}:${m.line_number}:${idx}`}
-                    className="px-2.5 py-1.5 hover:bg-zinc-800/50 transition space-y-0.5"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onOpenFile(m.rel_path, m.line_number)}
-                        className="text-left font-mono text-xs text-blue-300 hover:underline truncate flex items-center gap-1.5 min-w-0"
-                        title={`${m.rel_path}:${m.line_number}`}
-                      >
-                        <FileTypeIcon filename={m.rel_path.split("/").pop() ?? m.rel_path} />
-                        <span className="truncate">
-                          {m.rel_path}:{m.line_number}
-                        </span>
-                      </button>
-                      {hasActiveSession && onSendToAgent && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSendToAgent(
-                              isKo
-                                ? `${m.rel_path}:${m.line_number} 위치를 확인해줘.`
-                                : `Please inspect ${m.rel_path}:${m.line_number}.`
-                            )
-                          }
-                          className="reynr-btn-soft"
-                        >
-                          → AI
-                        </button>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenFile(m.rel_path, m.line_number)}
-                      className="w-full text-left font-mono text-xs text-zinc-400 truncate block"
-                    >
-                      {m.line_text}
-                    </button>
-                  </div>
-                ))
+                matches.map((m, idx) => renderMatch(m, idx, () => onOpenFile(m.rel_path, m.line_number)))
               )}
             </div>
           </div>

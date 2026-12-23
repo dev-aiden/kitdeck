@@ -3,11 +3,13 @@ import { openSearchPanel } from "@codemirror/search";
 import { Compartment } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
+import { BackButton } from "./BackButton";
 import { LineIcon } from "./Icons";
 import { editorExtensions, loadLanguage } from "../lib/editor";
-import { toEditorText, type CheckpointCompare, type FileTab } from "../lib/fileTabs";
+import { toEditorText, type CheckpointCompare, type FileTab, type Place } from "../lib/fileTabs";
 import { displayCheckpointLabel } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
+import type { NameAt } from "../lib/symbols";
 import { getCheckpointFile, getProjectFileStamp, readProjectFile } from "../lib/tauri";
 
 const CHECK_INTERVAL_MS = 3000;
@@ -32,11 +34,17 @@ export default function CheckpointFilePane({
   tab,
   checkpoint,
   visible,
+  onName,
+  backTo,
+  onBack,
 }: {
   lang: UiLanguage;
   tab: FileTab;
   checkpoint: CheckpointCompare;
   visible: boolean;
+  onName: (at: NameAt, from: Place) => void;
+  backTo: Place | null;
+  onBack: () => void;
 }) {
   const { root, path } = tab;
   const isKo = lang === "ko";
@@ -44,6 +52,8 @@ export default function CheckpointFilePane({
   const [error, setError] = useState<string | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const nameRef = useRef((_: NameAt) => {});
+  nameRef.current = (at) => onName(at, { path, view: "diff", line: at.line, checkpoint });
 
   useEffect(() => {
     if (!visible) return;
@@ -79,7 +89,7 @@ export default function CheckpointFilePane({
     const side = (raw: string | null) => ({
       doc: toEditorText(raw ?? "").text,
       extensions: [
-        editorExtensions({ lang, eol: "lf", readOnly: true, onSave: () => {}, onLineClick: () => {} }),
+        editorExtensions({ lang, eol: "lf", readOnly: true, onSave: () => {}, onLineClick: () => {}, onName: (at) => nameRef.current(at) }),
         language.of([]),
         EditorView.lineWrapping,
       ],
@@ -127,10 +137,13 @@ export default function CheckpointFilePane({
       inert={!visible}
     >
       <div className="h-10 shrink-0 pl-3.5 pr-2 bg-zinc-900 flex items-center justify-between gap-2 text-xs">
-        <span className="min-w-0 truncate" title={`${path}\n${displayCheckpointLabel(lang, checkpoint.label)}`}>
-          <span className="font-mono text-[11px] text-zinc-400">{path}</span>
-          <span className="ml-2 text-[11px] text-zinc-500">{displayCheckpointLabel(lang, checkpoint.label)}</span>
-        </span>
+        <div className="min-w-0 flex items-center gap-1">
+          <BackButton lang={lang} place={visible ? backTo : null} onBack={onBack} />
+          <span className="min-w-0 truncate" title={`${path}\n${displayCheckpointLabel(lang, checkpoint.label)}`}>
+            <span className="font-mono text-[11px] text-zinc-400">{path}</span>
+            <span className="ml-2 text-[11px] text-zinc-500">{displayCheckpointLabel(lang, checkpoint.label)}</span>
+          </span>
+        </div>
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"

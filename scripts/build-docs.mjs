@@ -91,6 +91,9 @@ const GROUPS = [
         clip("review", "바뀐 파일을 열어 확인함으로 표시하는 모습", "Opening a changed file and marking it reviewed") +
         h("compare", "비교하기", "Compare") +
         p("오른쪽 <b>변경</b> 탭에서 파일을 누르면 마지막 커밋과 지금이 나란히 보입니다. 바뀐 부분마다 그 부분만 이전 내용으로 되돌릴 수도 있습니다.", "Press a file in the <b>Changes</b> tab to see the last commit and now side by side. You can also revert a single block.") +
+        h("names", "정의와 쓰는 곳 찾기", "Find definitions and uses") +
+        p("코드에서 이름을 <kbd>⌘</kbd>+클릭(Windows는 <kbd>Ctrl</kbd>+클릭)하거나 <kbd>F12</kbd>를 누르면 정의된 곳으로 이동합니다. 정의가 여러 개거나 정의 자체를 누르면 <b>탐색</b> 탭의 <b>전체 검색</b>에 정의와 쓰는 곳이 나뉘어 나옵니다. 파일 경로 왼쪽의 화살표를 누르면 원래 보던 곳으로 돌아갑니다.", "<kbd>⌘</kbd>-click a name in the code (<kbd>Ctrl</kbd>-click on Windows), or press <kbd>F12</kbd>, to go to its definition. If there are several, or you are already on it, <b>Search</b> in the <b>Files</b> tab lists definitions and uses. The arrow to the left of the file path takes you back.") +
+        p("이름으로 찾기 때문에 이름이 같은 다른 함수도 함께 나올 수 있습니다.", "Names are matched by spelling, so other functions with the same name can show up too.") +
         h("comments", "의견 보내기", "Send comments") +
         steps(["고칠 줄의 번호를 누르고 의견을 적습니다.", "Press the number of a line and write what should change."],
           ["<b>의견 모으기</b>로 여러 개를 모읍니다.", "Collect several with <b>Add comment</b>."],

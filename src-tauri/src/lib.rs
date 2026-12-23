@@ -18,6 +18,7 @@ mod migrate;
 mod osc;
 mod pty;
 mod replies;
+mod symbols;
 mod usage;
 
 /// Entry point for the headless local daemon (`reynr --daemon`).
@@ -239,6 +240,7 @@ pub fn run() {
             files::read_project_file,
             files::project_file_stamp,
             files::search_project_text,
+            symbols::find_symbol,
             files::search_project_files,
             files::write_project_file,
             files::read_project_image,

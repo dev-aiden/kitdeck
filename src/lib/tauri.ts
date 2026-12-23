@@ -725,6 +725,22 @@ export interface SearchMatch {
   line_text: string;
 }
 
+export interface SymbolMatch extends SearchMatch {
+  /** "local" is a variable inside a function, which other files can't mean. */
+  kind: "definition" | "local" | "use";
+}
+
+export interface SymbolSearch {
+  matches: SymbolMatch[];
+  more: boolean;
+}
+
+/** Where a name is defined and used, matched by spelling. */
+export async function findSymbol(projectDir: string, name: string): Promise<SymbolSearch> {
+  if (!isTauriRuntime()) return { matches: [], more: false };
+  return invoke<SymbolSearch>("find_symbol", { projectDir, name });
+}
+
 export async function listProjectFiles(
   projectDir: string,
   relPath?: string

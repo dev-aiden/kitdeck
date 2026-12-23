@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  addStep,
   fileTabId,
   fromEditorText,
   MAX_FILE_TABS,
   minimalChange,
   nextActiveTab,
   openTab,
+  stepBack,
   toEditorText,
   type FileTab,
+  type Place,
+  type Step,
 } from "../fileTabs";
 
 const open = (tabs: FileTab[], path: string, now: number, root = "/p") =>
@@ -48,6 +52,26 @@ describe("file tabs", () => {
     ["a", "b", "c"].forEach((p, i) => (tabs = open(tabs, p, i)));
     tabs = open(tabs, "a", 10);
     expect(nextActiveTab(tabs, fileTabId("/p", "c"))).toBe(fileTabId("/p", "a"));
+  });
+});
+
+describe("going back after a jump", () => {
+  const place = (path: string, line = 1): Place => ({ path, view: "edit", line });
+  const step = (from: Place, to: string): Step => ({ root: "/p", from, to });
+
+  it("retraces jumps one by one, and only from the file a jump led to", () => {
+    const steps = addStep(addStep([], step(place("a", 3), "b")), step(place("b", 9), "c"));
+    expect(stepBack(steps, "c")?.from).toEqual(place("b", 9));
+    expect(stepBack(steps, "b")?.from).toEqual(place("a", 3));
+    expect(stepBack(steps, "other")).toBeNull();
+    expect(stepBack(steps, null)).toBeNull();
+  });
+
+  it("goes back to where the search started after trying several results", () => {
+    const start = place("a", 3);
+    const steps = addStep(addStep([], step(start, "b")), step(start, "c"));
+    expect(steps).toHaveLength(1);
+    expect(stepBack(steps, "c")?.from).toBe(start);
   });
 });
 

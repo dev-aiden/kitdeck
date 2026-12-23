@@ -4,6 +4,7 @@ import { openSearchPanel } from "@codemirror/search";
 import { Compartment, EditorSelection, Text, Transaction, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BackButton } from "./BackButton";
 import { LineIcon } from "./Icons";
 import { Markdown, type DocumentFiles } from "./Markdown";
 import { editorExtensions, loadLanguage } from "../lib/editor";
@@ -16,10 +17,12 @@ import {
   toEditorText,
   type FileTab,
   type LineEnding,
+  type Place,
 } from "../lib/fileTabs";
 import { hasPreview, isSvg, linkedPath, svgUrl } from "../lib/preview";
 import { formatReviewNotesPrompt, type ReviewNote } from "../lib/review";
 import type { UiLanguage } from "../lib/settings";
+import type { NameAt } from "../lib/symbols";
 import {
   FILE_CHANGED_ON_DISK,
   getGitFileBase,
@@ -52,6 +55,10 @@ export interface FileTabPaneProps {
   onSendToAgent: (prompt: string) => void;
   /** Follow a link in a document to another file. */
   onOpenFile: (path: string) => void;
+  onName: (at: NameAt, from: Place) => void;
+  /** Where a jump to this file started, if there was one. */
+  backTo: Place | null;
+  onBack: () => void;
 }
 
 interface DiskFile {
@@ -100,6 +107,9 @@ export default function FileTabPane({
   onNotice,
   onSendToAgent,
   onOpenFile,
+  onName,
+  backTo,
+  onBack,
 }: FileTabPaneProps) {
   const { id, root, path } = tab;
   const isKo = lang === "ko";
@@ -141,7 +151,7 @@ export default function FileTabPane({
 
   const preview = tab.view === "preview" && Boolean(disk) && !disk?.truncated && hasPreview(path);
 
-  const latest = useRef({ save: async () => false });
+  const latest = useRef({ save: async () => false, name: (_: NameAt) => {} });
 
   const syncState = useCallback(() => {
     const doc = docRef.current;
@@ -347,7 +357,7 @@ export default function FileTabPane({
     }
   };
 
-  latest.current = { save };
+  latest.current = { save, name: (at) => onName(at, { path, view, line: at.line }) };
 
   const flush = () => {
     if (ready && dirtyRef.current) void save();
@@ -377,7 +387,7 @@ export default function FileTabPane({
     const pickLine = (old: boolean) => (v: EditorView, line: number) => {
       setComment({ line, text: v.state.doc.line(line).text, old });
     };
-    const options = { lang, eol, onSave: () => void latest.current.save() };
+    const options = { lang, eol, onSave: () => void latest.current.save(), onName: (at: NameAt) => latest.current.name(at) };
     const kept = keptRef.current;
     const current: Extension = [
       editorExtensions({ ...options, readOnly, onLineClick: pickLine(false) }),
@@ -541,9 +551,12 @@ export default function FileTabPane({
       inert={!visible}
     >
       <div className="h-10 shrink-0 pl-3.5 pr-2 bg-zinc-900 flex items-center justify-between gap-2 text-xs">
-        <span className="font-mono text-[11px] text-zinc-400 truncate" title={path}>
-          {path}
-        </span>
+        <div className="min-w-0 flex items-center gap-1">
+          <BackButton lang={lang} place={visible ? backTo : null} onBack={onBack} />
+          <span className="font-mono text-[11px] text-zinc-400 truncate" title={path}>
+            {path}
+          </span>
+        </div>
         <div className="flex items-center gap-1 shrink-0">
           {edited && !blocked && (
             <span className="text-[11px] text-zinc-500 px-1" aria-live="polite">
