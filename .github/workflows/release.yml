@@ -125,6 +125,22 @@ jobs:
           KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: |
           umask 077
+          # Signing prints the account holder's name and team, and the logs of this repository are public.
+          # Hide them first, and stop when they cannot be read. macOS's own openssl reads Keychain exports.
+          base64 -D <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          subject=$(/usr/bin/openssl pkcs12 -in "$RUNNER_TEMP/certificate.p12" -nokeys -clcerts -passin env:PASSWORD 2>/dev/null \
+            | /usr/bin/openssl x509 -noout -subject -nameopt multiline,utf8,-esc_msb 2>/dev/null) || subject=""
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          name=$(sed -n 's/^ *commonName *= *//p' <<< "$subject")
+          team=$(sed -n 's/^ *organizationalUnitName *= *//p' <<< "$subject")
+          holder=${name#"Developer ID Application: "}
+          if [ -z "$team" ] || [ -z "$holder" ] || [ "$holder" = "$name" ]; then
+            echo "::error::Cannot read a Developer ID Application certificate: check APPLE_CERTIFICATE and its password."
+            exit 1
+          fi
+          echo "::add-mask::$name"
+          echo "::add-mask::${holder% (*}"
+          echo "::add-mask::$team"
           printf '%s\n' "$KEY_P8" > "$RUNNER_TEMP/apple-api-key.p8"
           {
             echo "APPLE_CERTIFICATE=$CERTIFICATE"

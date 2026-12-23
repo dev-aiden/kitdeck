@@ -11,6 +11,7 @@
 
 ### macOS 서명
 - 릴리스 빌드를 시작할 때 `sign`을 켜면 서명과 공증까지 하고, 켜지 않으면 서명 없이 빌드한다(기본값). 서명하면 계정 주인의 이름이 앱에 남는다. 켰는데 저장소 Secrets의 다섯 값 중 하나라도 없으면 빌드 전에 멈춘다: `APPLE_CERTIFICATE`(`.p12`를 base64로), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY`(Key ID), `APPLE_API_ISSUER`, `APPLE_API_KEY_P8`(`.p8` 파일 내용)
+- 빌드 로그는 누구나 볼 수 있어, 서명하기 전에 인증서에서 이름과 팀을 읽어 로그에서 가린다. 읽지 못하면 멈춘다
 - `Check that macOS accepts the app`이 실패하면 초안을 공개하지 않는다
 - 인증서에는 만료일이 있다. 만료되면 새로 만들어 앞의 두 값을 바꾼다. `.p12`, `.p8`, 암호는 저장소에 넣지 않는다
 
