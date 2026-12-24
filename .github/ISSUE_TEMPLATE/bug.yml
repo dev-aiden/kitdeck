@@ -1,0 +1,61 @@
+name: Something is wrong / 오류 신고
+description: Reynr does not work as it should. / Reynr가 제대로 동작하지 않습니다.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or Korean. Everyone can see this, so leave out passwords, keys, private code and personal details.
+
+        한국어나 영어로 써 주세요. 누구나 볼 수 있으니 비밀번호, 키, 비공개 코드, 개인정보는 빼 주세요.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / 무슨 일이 있었나요?
+      description: What you saw, and what you expected instead. / 실제로 일어난 일과 기대한 일을 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen? / 어떻게 하면 다시 일어나나요?
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Reynr version / Reynr 버전
+      description: At the bottom left of Settings. / 설정 창 왼쪽 아래에 있습니다.
+      placeholder: v0.10.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Computer / 컴퓨터
+      options:
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Windows
+    validations:
+      required: true
+  - type: dropdown
+    id: cli
+    attributes:
+      label: AI CLI
+      multiple: true
+      options:
+        - Claude Code
+        - Codex CLI
+        - Copilot CLI
+        - Other / 그 외
+        - Not related / 상관없음
+  - type: textarea
+    id: more
+    attributes:
+      label: Pictures or error text / 화면이나 오류 문구
+      description: Drop pictures here. Check that they show nothing private. / 그림을 끌어다 놓으세요. 비공개 내용이 보이지 않는지 확인해 주세요.

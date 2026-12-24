@@ -1,0 +1,19 @@
+name: Idea / 기능 요청
+description: Something Reynr could do better. / Reynr에 있으면 좋을 것을 알려 주세요.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard to do now? / 지금 무엇이 불편한가요?
+      description: Tell us what you were trying to do. / 무엇을 하려던 중이었는지 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help? / 어떻게 되면 좋을까요?
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today? / 지금은 어떻게 하고 있나요?
