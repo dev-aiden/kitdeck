@@ -22,10 +22,11 @@ export function InstallDialog({
   onClose: () => void;
 }) {
   const { name, docs } = AGENT_CLIS.find((a) => a.id === cli)!;
-  const [npm, setNpm] = useState<boolean | null>(null);
+  const needsNpm = command.startsWith("npm");
+  const [npm, setNpm] = useState<boolean | null>(needsNpm ? null : true);
   useEffect(() => {
-    void npmAvailable().then(setNpm, () => setNpm(true));
-  }, []);
+    if (needsNpm) void npmAvailable().then(setNpm, () => setNpm(true));
+  }, [needsNpm]);
   const overlay = useDialog(true, onClose);
 
   const title = tr(lang, `${name} 설치`, `Install ${name}`);

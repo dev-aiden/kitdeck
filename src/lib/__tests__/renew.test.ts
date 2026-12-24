@@ -18,6 +18,7 @@ describe("opening sessions again", () => {
   it("names the conversation the way each CLI takes it", () => {
     expect(conversationArgs("claude", id)).toEqual(["--resume", id]);
     expect(conversationArgs("codex", `rollout-2026-12-23T10-00-00-${id}`)).toEqual(["resume", id]);
+    expect(conversationArgs("omp", `2026-12-24T08-02-30-678Z_${id}`)).toEqual(["--resume", id]);
     expect(conversationArgs("copilot", id)).toEqual([`--resume=${id}`]);
     expect(conversationArgs("claude", "one; rm -rf x")).toBeNull();
   });

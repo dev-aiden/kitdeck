@@ -96,12 +96,14 @@ fn fallback_cli_dirs() -> Vec<PathBuf> {
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         dirs.push(PathBuf::from(&local).join("Programs"));
-        dirs.push(PathBuf::from(local).join("Volta").join("bin"));
+        dirs.push(PathBuf::from(&local).join("Volta").join("bin"));
+        dirs.push(PathBuf::from(local).join("omp"));
     }
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let p = PathBuf::from(profile);
         dirs.push(p.join(".local").join("bin"));
         dirs.push(p.join(".cargo").join("bin"));
+        dirs.push(p.join(".bun").join("bin"));
     }
     dirs
 }
@@ -155,6 +157,7 @@ pub async fn detect_clis() -> Vec<DetectedCli> {
             ("claude", "Claude Code", "claude"),
             ("codex", "Codex CLI", "codex"),
             ("copilot", "Copilot CLI", "copilot"),
+            ("omp", "omp", "omp"),
         ];
 
         candidates
@@ -210,12 +213,28 @@ fn copilot_models(out: &str) -> Vec<CliModel> {
         .collect()
 }
 
+/// `omp models --json`: only those of services the user has signed in to.
+fn omp_models(out: &str) -> Vec<CliModel> {
+    let Ok(catalog) = serde_json::from_str::<serde_json::Value>(out) else { return Vec::new() };
+    let models = catalog["models"].as_array().into_iter().flatten();
+    models
+        .filter_map(|m| {
+            let levels = m["thinking"].as_array().into_iter().flatten();
+            Some(CliModel {
+                id: m["selector"].as_str()?.to_string(),
+                efforts: levels.filter_map(|l| Some(l.as_str()?.to_string())).collect(),
+            })
+        })
+        .collect()
+}
+
 /// Models a CLI itself lists. Empty when it does not, e.g. in another version.
 #[tauri::command]
 pub async fn cli_models(id: String) -> Vec<CliModel> {
     let (args, read): (&[&str], fn(&str) -> Vec<CliModel>) = match id.as_str() {
         "codex" => (&["debug", "models"], codex_models),
         "copilot" => (&["help", "config"], copilot_models),
+        "omp" => (&["models", "--json"], omp_models),
         _ => return Vec::new(),
     };
     let run = tauri::async_runtime::spawn_blocking(move || {
@@ -254,6 +273,13 @@ mod tests {
         let copilot = "  `x`: no\n    - \"n\"\n\n  `model`: AI model\n    - \"m-1\"\n    - \"m-2\"\n\n  `other`: x\n    - \"z\"\n";
         let ids: Vec<String> = copilot_models(copilot).into_iter().map(|m| m.id).collect();
         assert_eq!(ids, ["m-1", "m-2"]);
+        let omp = r#"{"models":[{"selector":"a/m-1","thinking":["low","high"]},{"selector":"b/m-2","thinking":null}]}"#;
+        let expected = [("a/m-1", vec!["low", "high"]), ("b/m-2", vec![])];
+        let expected = expected.map(|(id, efforts)| CliModel {
+            id: id.into(),
+            efforts: efforts.into_iter().map(String::from).collect(),
+        });
+        assert_eq!(omp_models(omp), expected);
     }
 
     #[test]

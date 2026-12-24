@@ -6,11 +6,12 @@ const UUID_AT_END = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Arguments that open exactly this conversation again, or null when its name is not usable. */
 export function conversationArgs(command: string | undefined, conversation: string): string[] | null {
-  // Codex names its files `rollout-<time>-<id>`.
+  // Codex names its files `rollout-<time>-<id>`, omp `<time>_<id>`.
   const id = UUID_AT_END.exec(conversation)?.[0];
   if (!id) return null;
   switch (command) {
     case "claude":
+    case "omp":
       return ["--resume", id];
     case "codex":
       return ["resume", id];

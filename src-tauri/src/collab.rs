@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const AGENT_CLIS: [&str; 3] = ["claude", "codex", "copilot"];
+const AGENT_CLIS: [&str; 4] = ["claude", "codex", "copilot", "omp"];
 const MAX_MESSAGE_CHARS: usize = 8_000;
 const MAX_REPLY_CHARS: usize = 6_000;
 /// Requests agents may make before the user types something in that project again.
@@ -593,6 +593,7 @@ pub fn handle(
                 (Some(role), _) => role.name.as_str(),
                 (None, "claude") => "Claude Code",
                 (None, "codex") => "Codex CLI",
+                (None, "omp") => "omp",
                 _ => "Copilot CLI",
             };
             let model_args = role.as_ref().map(|r| r.args.clone()).unwrap_or_default();
@@ -782,7 +783,7 @@ const USAGE: &str = "Work with the other agents of this project in Reynr.
   reynr task read <id> [count]       Last answers of another agent
   reynr task send <id> <message>     Ask another agent; its answer comes back to you as a message
   reynr task start <who> <message>   Start a new agent with this request. <who> is claude, codex,
-                                     copilot or a role shown by `list`
+                                     copilot, omp or a role shown by `list`
   reynr task start --isolated <who> <message>
                                      The same, on its own copy of the last commit
   reynr task notes                   Shared notes of this project

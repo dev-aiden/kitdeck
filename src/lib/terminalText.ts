@@ -1,4 +1,5 @@
 import type { IMarker, Terminal } from "@xterm/xterm";
+import { AGENT_CLIS, type CliId } from "./clis";
 
 /** Lines from the end of the terminal, enough to recognise the conversation shown in it. */
 const LINES = 400;
@@ -75,10 +76,10 @@ export function jumpToEntered(sessionId: string, direction: -1 | 1): void {
   else if (direction > 0) term.scrollToBottom();
 }
 
-export type ReplyCli = "claude" | "codex" | "copilot";
+export type ReplyCli = CliId;
 
 /** The CLI whose saved conversation can be shown, or null for a shell or another program. */
 export function replyCli(command: string | undefined): ReplyCli | null {
   const program = command?.trim().split(/\s+/)[0].split(/[\\/]/).pop()?.replace(/\.(exe|cmd)$/i, "");
-  return program === "claude" || program === "codex" || program === "copilot" ? program : null;
+  return AGENT_CLIS.find((c) => c.id === program)?.id ?? null;
 }

@@ -25,7 +25,7 @@ fn guide() -> String {
         format!("{cmd} list: who is there and what they are doing."),
         format!("{cmd} read ID: the last answer of another agent."),
         format!("{cmd} send ID MESSAGE: ask another agent."),
-        format!("{cmd} start WHO MESSAGE: start a new agent, where WHO is claude, codex, copilot or a role shown by list."),
+        format!("{cmd} start WHO MESSAGE: start a new agent, where WHO is claude, codex, copilot, omp or a role shown by list."),
         "Add --isolated after start to give it its own copy of the last commit, so that several agents can edit files at once.".into(),
         format!("{cmd} notes: what all agents of this project should know. Read them before larger work."),
         format!("{cmd} note TEXT: save a short decision the others need. Never put secrets there."),
@@ -117,6 +117,10 @@ pub fn extras(command: Option<&str>, collab: bool, usage: bool) -> Extras {
                     extras.env.push(("REYNR_GUIDE".into(), value));
                 }
             }
+        }
+        Some("omp") if guide_saved => {
+            extras.args.extend(["--append-system-prompt".into(), shown("guide/AGENTS.md")]);
+            extras.guided = true;
         }
         Some("copilot") if guide_saved => {
             const DIRS: &str = "COPILOT_CUSTOM_INSTRUCTIONS_DIRS";
