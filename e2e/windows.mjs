@@ -186,7 +186,7 @@ async function ask(id, text, seconds = 40) {
 
 function prepare() {
   rmSync(WORK, { recursive: true, force: true });
-  for (const d of [PROJECT, join(HOME, ".claude"), join(HOME, ".codex"), join(HOME, ".copilot")])
+  for (const d of [PROJECT, join(HOME, ".claude"), join(HOME, ".codex"), join(HOME, ".copilot"), join(HOME, ".omp", "agent")])
     mkdirSync(d, { recursive: true });
   writeFileSync(
     join(WORK, "edit.cjs"),
@@ -250,6 +250,22 @@ function prepare() {
       ...[PROJECT, HOME].flatMap((d) => [`[projects.'${d}']`, 'trust_level="trusted"']),
     ].join("\n") + "\n"
   );
+  writeFileSync(
+    join(HOME, ".omp", "agent", "models.yml"),
+    [
+      "providers:",
+      "  fake:",
+      `    baseUrl: http://127.0.0.1:${MODELS}`,
+      "    apiKey: x",
+      "    api: anthropic-messages",
+      "    models:",
+      "      - { id: fake-1, name: Fake, reasoning: false, input: [text], contextWindow: 200000, maxTokens: 8000 }",
+    ].join("\n") + "\n"
+  );
+  writeFileSync(
+    join(HOME, ".omp", "agent", "config.yml"),
+    "startup:\n  setupWizard: false\n  quiet: true\nmodelRoles:\n  default: fake/fake-1\n"
+  );
   const folders = [PROJECT, HOME];
   writeFileSync(join(HOME, ".copilot", "config.json"), JSON.stringify({ trustedFolders: folders, trusted_folders: folders }));
 }
@@ -267,6 +283,7 @@ async function startAgents() {
     ["claude", /Claude Code/],
     ["codex", /Codex/],
     ["copilot", /Copilot/],
+    ["omp", /omp/i],
   ]) {
     await newTask(name);
     ids[cli] = (await until(() => session(cli), 10))?.session_id;
@@ -350,11 +367,11 @@ async function main() {
     await page.reload();
     await sleep(3000);
     ok("project listed", await side().getByText("데모 앱").first().isVisible());
-    ok("finds the three CLIs", (await side().getByRole("button", { name: /에게 바로 질문/ }).count()) === 3);
+    ok("finds the four CLIs", (await side().getByRole("button", { name: /에게 바로 질문/ }).count()) === 4);
   }, true);
 
   await step("agents", startAgents, true);
-  const { claude, codex, copilot } = ids;
+  const { claude, codex, copilot, omp } = ids;
 
   await step("typing", async () => {
     await show(claude);
@@ -363,6 +380,8 @@ async function main() {
     ok("codex answers", await ask(codex, "hello codex"), await screen(codex));
     await show(copilot);
     ok("copilot answers", await ask(copilot, "hello copilot"), await screen(copilot));
+    await show(omp);
+    ok("omp answers", await ask(omp, "hello omp"), await screen(omp));
   }, true);
 
   await step("Korean input method", async () => {
@@ -523,16 +542,30 @@ async function main() {
     ok(".env untouched", read(".env") === "KEY=1\r\n");
   }, true);
 
-  await step("answers page", async () => {
+  await step("chat", async () => {
     await show(claude);
-    await pane(claude).getByRole("button", { name: "답변", exact: true }).click();
+    await pane(claude).getByRole("button", { name: "채팅", exact: true }).click();
     ok("shows the answer", await until(() => pane(claude).getByText(/ANSWER</).first().isVisible(), 10));
-    const box = pane(claude).getByRole("textbox", { name: "질문 입력" });
-    await box.fill("답변 화면에서 질문");
+    const box = pane(claude).getByRole("textbox", { name: "지시 입력" });
+    await box.fill("채팅에서 보낸 지시");
     await box.press("Enter");
-    ok("question is sent", await until(() => models().includes("답변 화면에서 질문"), 12), await pane(claude).innerText());
-    ok("answer appears", await until(() => pane(claude).getByText(/ANSWER<.*답변 화면에서 질문>/).first().isVisible(), 15));
-    await picture("answers");
+    ok("question is sent", await until(() => models().includes("채팅에서 보낸 지시"), 12), await pane(claude).innerText());
+    ok("answer appears", await until(() => pane(claude).getByText(/ANSWER<.*채팅에서 보낸 지시>/).first().isVisible(), 15));
+    await box.fill(`RUN:node "${join(WORK, "edit.cjs").replaceAll("\\", "/")}" b.txt from-chat;;`);
+    await box.press("Enter");
+    const card = pane(claude).getByRole("region", { name: "이 작업이 바꾼 파일" }).last();
+    ok("changed files under the answer", await until(() => card.getByText("b.txt").isVisible(), 25), await pane(claude).innerText());
+    await card.getByRole("button", { name: /b\.txt/ }).first().click();
+    ok("changes open in place", await until(() => card.getByText("from-chat").first().isVisible(), 10));
+    await picture("chat");
+    await card.getByRole("button", { name: "이 작업만 되돌리기" }).click();
+    ok("undone from the chat", await until(() => !read("b.txt").includes("from-chat"), 10));
+    ok("can be applied again", await until(() => card.getByRole("button", { name: "다시 적용" }).isVisible(), 5));
+    await show(omp);
+    await pane(omp).getByRole("button", { name: "채팅", exact: true }).click();
+    ok("omp conversation is read", await until(() => pane(omp).getByText(/ANSWER<.*hello omp>/).first().isVisible(), 10), await pane(omp).innerText());
+    await pane(omp).getByRole("button", { name: "터미널", exact: true }).click();
+    await show(claude);
     await pane(claude).getByRole("button", { name: "터미널", exact: true }).click();
   });
 
@@ -843,7 +876,7 @@ async function main() {
     ok("asks first", await until(() => page.getByRole("alertdialog").isVisible(), 3));
     await page.getByRole("alertdialog").getByRole("button", { name: "모두 종료" }).click();
     await sleep(6000);
-    const left = ps("(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'codex|copilot|claude|reynr.*--daemon' -and $_.CommandLine -notmatch 'e2e|powershell' }).CommandLine");
+    const left = ps("(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'codex|copilot|claude|omp\\.exe|reynr.*--daemon' -and $_.CommandLine -notmatch 'e2e|powershell' }).CommandLine");
     ok("nothing is left running", left === "", left);
     ok("window closes", await close());
   }, true);

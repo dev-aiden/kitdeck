@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { getCheckpointChanges, listGitCheckpoints, type GitCheckpoint, type ReplyTurn } from "./tauri";
+import { getCheckpointChanges, listGitCheckpoints, type ChangedFile, type GitCheckpoint, type ReplyTurn } from "./tauri";
 import type { ReplyCli } from "./terminalText";
 
 export interface TurnDiff {
-  files: number;
+  record: GitCheckpoint;
+  files: ChangedFile[];
   additions: number;
   deletions: number;
 }
@@ -18,18 +19,29 @@ function recent(cwd: string): Promise<GitCheckpoint[]> {
   return list;
 }
 
-/** The record Reynr made of the same work. Not when others changed files at the same time. */
-export function recordOf(list: GitCheckpoint[], cli: ReplyCli, turn: ReplyTurn): GitCheckpoint | null {
+/**
+ * The record Reynr made of the same work. One that also has the changes of other tasks is found
+ * only with the id of the session, for places that say so.
+ */
+export function recordOf(list: GitCheckpoint[], cli: ReplyCli, turn: ReplyTurn, sessionId?: string): GitCheckpoint | null {
   const at = turn.at ? Date.parse(turn.at) : NaN;
   const near = list.filter(
     ({ turn: t }) =>
-      t?.kind === "turn" && t.command?.includes(cli) && t.together.length === 0 && Math.abs(t.started_ms - at) < 5000
+      t?.kind === "turn" &&
+      Math.abs(t.started_ms - at) < 5000 &&
+      (sessionId && t.session ? t.session === sessionId : t.command?.includes(cli) && t.together.length === 0)
   );
   return near.length === 1 ? near[0] : null;
 }
 
 /** Lines changed by a finished turn, from the history Reynr keeps in git. */
-export function useTurnDiff(cwd: string, cli: ReplyCli, turn: ReplyTurn, finished: boolean): TurnDiff | null {
+export function useTurnDiff(
+  cwd: string,
+  cli: ReplyCli,
+  turn: ReplyTurn,
+  finished: boolean,
+  sessionId?: string
+): TurnDiff | null {
   const [diff, setDiff] = useState<TurnDiff | null>(null);
   const { at } = turn;
   useEffect(() => {
@@ -37,12 +49,13 @@ export function useTurnDiff(cwd: string, cli: ReplyCli, turn: ReplyTurn, finishe
     if (!finished || !at) return;
     let stale = false;
     const load = async () => {
-      const record = recordOf(await recent(cwd), cli, { at } as ReplyTurn);
+      const record = recordOf(await recent(cwd), cli, { at } as ReplyTurn, sessionId);
       if (!record || stale) return;
       const files = await getCheckpointChanges(cwd, record.ref_name, false).catch(() => []);
       if (stale || files.length === 0) return;
       setDiff({
-        files: files.length,
+        record,
+        files,
         additions: files.reduce((n, f) => n + f.additions, 0),
         deletions: files.reduce((n, f) => n + f.deletions, 0),
       });
@@ -54,6 +67,6 @@ export function useTurnDiff(cwd: string, cli: ReplyCli, turn: ReplyTurn, finishe
       stale = true;
       clearTimeout(again);
     };
-  }, [cwd, cli, at, finished]);
+  }, [cwd, cli, at, finished, sessionId]);
   return diff;
 }

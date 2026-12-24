@@ -7,6 +7,7 @@ import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./components
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { HandOffDialog } from "./components/HandOffDialog";
 import { FirstRunGuide } from "./components/FirstRunGuide";
+import { saveJson } from "./lib/storage";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { LocalPreviewPanel } from "./components/LocalPreviewPanel";
 import {
@@ -111,7 +112,7 @@ import { watchForUpdates, type UpdateInfo } from "./lib/update";
 
 // The editor is only downloaded into the window when a file is first opened.
 const FileTabPane = lazy(() => import("./components/FileTabPane"));
-const RepliesPane = lazy(() => import("./components/RepliesPane"));
+const ChatPane = lazy(() => import("./components/ChatPane"));
 const CheckpointFilePane = lazy(() => import("./components/CheckpointFilePane"));
 
 interface InAppToast {
@@ -127,6 +128,15 @@ interface InAppToast {
 const isBusy = (status: string) => status === "working" || status === "blocked";
 
 const NOTIFY_STORAGE_KEY = "reynr.notifications.v1";
+const CHAT_VIEWS_KEY = "reynr.chatViews.v1";
+function loadChatViews(): ReadonlySet<string> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(CHAT_VIEWS_KEY) ?? "[]");
+    return new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
 const LEFT_WIDTH_KEY = "reynr.panel.leftWidth.v1";
 const RIGHT_WIDTH_KEY = "reynr.panel.rightWidth.v1";
 const DEFAULT_LEFT_WIDTH = 256;
@@ -984,8 +994,13 @@ export default function App() {
     hideFiles();
     focusTerminal();
   }, [hideFiles, focusTerminal]);
-  /** Sessions showing their answers as a page instead of the terminal. */
-  const [answerViews, setAnswerViews] = useState<ReadonlySet<string>>(() => new Set());
+  /** Sessions shown as a chat instead of the terminal. Kept, so each one opens the way it was left. */
+  const [answerViews, setAnswerViews] = useState<ReadonlySet<string>>(() => loadChatViews());
+  useEffect(() => saveJson(CHAT_VIEWS_KEY, [...answerViews].slice(-200)), [answerViews]);
+  const isFolderBusy = (path: string) =>
+    sessions.some(
+      (s) => (s.status === "working" || s.status === "blocked") && normalizePathKey(s.cwd) === normalizePathKey(path)
+    );
   const showAnswers = useCallback((sessionId: string, on: boolean) => {
     setAnswerViews((prev) => {
       const next = new Set(prev);
@@ -1494,7 +1509,7 @@ export default function App() {
     const more: [ShortcutId, boolean, string][] = [
       ["newTerminal", activeWorkspaceId !== null, "new shell terminal 터미널 셸"],
       ["goToFile", activeProject !== null, "open file name quick 파일 열기"],
-      ["answers", Boolean(activeSession && replyCli(activeSession.command)), "answers terminal reply 답변"],
+      ["answers", Boolean(activeSession && replyCli(activeSession.command)), "chat answers terminal reply 채팅 답변"],
       ["prevTask", activeProjectSessions.length > 1, "previous task tab"],
       ["nextTask", activeProjectSessions.length > 1, "next task tab"],
       ["panel", true, "side panel right 패널"],
@@ -2035,7 +2050,7 @@ export default function App() {
                           {tr(settings.language, "터미널", "Terminal")}
                         </button>
                         <button type="button" title={shortcutText("answers") || undefined} aria-pressed={answers} onClick={() => showAnswers(s.id, true)}>
-                          {tr(settings.language, "답변", "Answers")}
+                          {tr(settings.language, "채팅", "Chat")}
                         </button>
                       </div>
                     )}
@@ -2196,7 +2211,7 @@ export default function App() {
                 {/* Covers the terminal, which keeps running at the same size underneath. */}
                 {answers && isVisible && (
                   <Suspense fallback={null}>
-                    <RepliesPane
+                    <ChatPane
                       key={`${s.id}-${s.run ?? 0}`}
                       lang={settings.language}
                       sessionId={s.id}
@@ -2204,10 +2219,13 @@ export default function App() {
                       cwd={s.cwd}
                       status={s.status}
                       statusMessage={s.statusMessage ?? undefined}
+                      agentBusy={isFolderBusy(s.cwd)}
                       jump={jump?.sessionId === s.id ? jump : null}
                       focusRequest={s.id === activeSessionId && !fileTabs.active && !dialogOpen ? focusTick : null}
                       onShowTerminal={() => showAnswers(s.id, false)}
                       onRenew={() => setRenewing(true)}
+                      onOpenChange={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}
+                      onChanged={() => setGitRefreshTick((n) => n + 1)}
                     />
                   </Suspense>
                 )}
@@ -2552,11 +2570,7 @@ export default function App() {
                   project={inspectedProject}
                   git={git}
                   refreshTrigger={gitRefreshTick}
-                  agentBusy={sessions.some(
-                    (s) =>
-                      (s.status === "working" || s.status === "blocked") &&
-                      normalizePathKey(s.cwd) === normalizePathKey(inspectedProject.path)
-                  )}
+                  agentBusy={isFolderBusy(inspectedProject.path)}
                   focus={historyFocus}
                   active={
                     fileTabs.active?.checkpoint

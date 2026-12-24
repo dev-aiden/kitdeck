@@ -128,8 +128,8 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
               e.preventDefault();
               void send();
             }}
-            aria-label={tr(lang, "질문 입력", "Your question")}
-            placeholder={tr(lang, "이어서 질문하기", "Ask a follow-up")}
+            aria-label={tr(lang, "지시 입력", "Your message")}
+            placeholder={tr(lang, "시킬 일이나 질문을 쓰세요", "Write a task or a question")}
             title={tr(lang, "Enter로 보내기, Shift+Enter로 줄바꿈", "Enter to send, Shift+Enter for a new line")}
             className="flex-1 min-w-0 max-h-40 py-1 resize-none bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />

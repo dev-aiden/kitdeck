@@ -50,5 +50,11 @@ describe("activity", () => {
     expect(recordOf([record(60_000)], "claude", turn(0, 5))).toBeNull();
     expect(recordOf([record(900, ["other"])], "claude", turn(0, 5))).toBeNull();
     expect(recordOf([record(900)], "codex", turn(0, 5))).toBeNull();
+    const mine = record(900, ["other"]);
+    mine.turn!.session = "s1";
+    const other = record(900);
+    other.turn!.session = "s2";
+    expect(recordOf([mine, other], "claude", turn(0, 5), "s1")).toBe(mine);
+    expect(recordOf([mine], "claude", turn(0, 5), "s3")).toBeNull();
   });
 });
