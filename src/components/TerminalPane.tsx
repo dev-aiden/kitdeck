@@ -132,6 +132,15 @@ export function TerminalPane({
       convertEol: false,
       theme: terminalTheme(palette, themeMode),
       minimumContrastRatio: MIN_CONTRAST[themeMode],
+      // 글자 뒤에 주소를 숨긴 링크(OSC 8). 정하지 않으면 xterm이 확인 창을 띄우고 window.open을 쓰는데, Tauri에서는 열리지 않는다.
+      // 보이는 글자와 주소가 다를 수 있어 마우스를 올리면 실제 주소를 보여 준다. http와 https가 아닌 주소는 xterm이 걸러 낸다.
+      linkHandler: {
+        activate: (_event, uri) => void openExternalUrl(uri),
+        hover: (_event, uri) => {
+          container.title = uri;
+        },
+        leave: () => container.removeAttribute("title"),
+      },
     });
 
     const fitAddon = new FitAddon();
