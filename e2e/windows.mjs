@@ -551,7 +551,7 @@ async function main() {
     await box.press("Enter");
     ok("question is sent", await until(() => models().includes("채팅에서 보낸 지시"), 12), await pane(claude).innerText());
     ok("answer appears", await until(() => pane(claude).getByText(/ANSWER<.*채팅에서 보낸 지시>/).first().isVisible(), 15));
-    await box.fill(`RUN:node "${join(WORK, "edit.cjs").replaceAll("\\", "/")}" b.txt from-chat;;`);
+    await box.fill(`RUN:${EDIT} b.txt from-chat;; chat`);
     await box.press("Enter");
     const card = pane(claude).getByRole("region", { name: "이 작업이 바꾼 파일" }).last();
     ok("changed files under the answer", await until(() => card.getByText("b.txt").isVisible(), 25), await pane(claude).innerText());
