@@ -69,10 +69,11 @@ export function SessionKindIcon({
   className = "w-3.5 h-3.5",
 }: IconProps & { command?: string; title?: string; hasWorktree?: boolean }) {
   const cmd = (command ?? "").toLowerCase();
+  // Only says what a terminal without an agent is for. An agent that ended must not keep its icon.
   const label = (title ?? "").toLowerCase();
 
   // Claude Code — warm terracotta/orange spark
-  if (cmd.includes("claude") || label.includes("claude")) {
+  if (cmd.includes("claude")) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <path
@@ -87,7 +88,7 @@ export function SessionKindIcon({
   }
 
   // Codex CLI — emerald hexagon / AI node
-  if (cmd.includes("codex") || label.includes("codex")) {
+  if (cmd.includes("codex")) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <path
@@ -104,7 +105,7 @@ export function SessionKindIcon({
   }
 
   // Copilot CLI: goggles
-  if (cmd.includes("copilot") || label.includes("copilot")) {
+  if (cmd.includes("copilot")) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <path
@@ -121,7 +122,7 @@ export function SessionKindIcon({
   }
 
   // omp: the pi it shows in its own prompt
-  if (/(^|[\\/])omp(\.exe)?$/.test(cmd) || label === "omp") {
+  if (/(^|[\\/])omp(\.exe)?$/.test(cmd)) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <path

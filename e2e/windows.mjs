@@ -401,6 +401,27 @@ async function main() {
     await page.keyboard.press("Enter");
     ok("arrives once", await until(() => /[^글]한글 test-ime/.test(models()), 15), models().slice(-500));
     await until(async () => (await status(claude)) === "done", 20);
+
+    // A busy window must not lose syllables.
+    const typed = "한글로입력하면중간글자가빠지는지확인한다";
+    const busy = await page.evaluate(() =>
+      setInterval(() => {
+        const end = performance.now() + 150;
+        while (performance.now() < end);
+      }, 200)
+    );
+    const sends = [];
+    for (const syllable of typed) {
+      sends.push(cdp.send("Input.imeSetComposition", { text: syllable, selectionStart: 1, selectionEnd: 1 }));
+      await sleep(25);
+      sends.push(cdp.send("Input.insertText", { text: syllable }));
+    }
+    await Promise.all(sends);
+    await page.evaluate((timer) => clearInterval(timer), busy);
+    await sleep(400);
+    await page.keyboard.press("Enter");
+    ok("nothing is lost while the window is busy", await until(() => models().includes(typed), 15), models().slice(-500));
+    await until(async () => (await status(claude)) === "done", 20);
   });
 
   await step("copy and paste", async () => {

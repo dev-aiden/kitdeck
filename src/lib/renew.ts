@@ -1,4 +1,5 @@
 import { resumeArgs, type TerminalSession } from "./sessions";
+import { movedConversation } from "./knownConversations";
 import { readReplies } from "./tauri";
 import { replyCli, terminalText } from "./terminalText";
 
@@ -22,12 +23,33 @@ export function conversationArgs(command: string | undefined, conversation: stri
   }
 }
 
+/**
+ * Arguments that continue a conversation in another folder. Claude Code and omp look for one in the
+ * folder they run in, so they get a copy there. Codex and Copilot go on with the same one.
+ */
+export function movedArgs(command: string | undefined, conversation: string | undefined, folder: string): string[] {
+  const id = conversation && UUID_AT_END.exec(conversation)?.[0];
+  if (!id) return [];
+  switch (command) {
+    case "claude":
+      return ["--resume", id, "--fork-session"];
+    case "omp":
+      return ["--fork", id];
+    case "codex":
+      return ["resume", "-C", folder, id];
+    case "copilot":
+      return ["-C", folder, `--resume=${id}`];
+    default:
+      return [];
+  }
+}
+
 /** The conversation each agent shows now. One that can't be told for sure is left out. */
 export async function shownConversations(sessions: TerminalSession[]): Promise<Map<string, string>> {
   const found = await Promise.all(
     sessions.map(async (s) => {
       const cli = replyCli(s.command);
-      const replies = cli && (await readReplies(cli, s.cwd, terminalText(s.id), null, false).catch(() => null));
+      const replies = cli && (await readReplies(cli, s.cwd, terminalText(s.id), movedConversation(s.id), false).catch(() => null));
       return [s.id, replies ? replies.id : null] as const;
     })
   );

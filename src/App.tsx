@@ -6,6 +6,7 @@ import { FileTabStrip } from "./components/FileTabStrip";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { HandOffDialog } from "./components/HandOffDialog";
+import { MoveDialog } from "./components/MoveDialog";
 import { FirstRunGuide } from "./components/FirstRunGuide";
 import { saveJson } from "./lib/storage";
 import { HistoryPanel } from "./components/HistoryPanel";
@@ -42,6 +43,7 @@ import { statusLabel, t, tr } from "./lib/i18n";
 import { closeMenu, openMenu, openMenuBelow, type MenuEntry } from "./lib/contextMenu";
 import { clampRatio, loadRatio, saveRatio, type SplitSide } from "./lib/split";
 import { saveTaskName, taskName } from "./lib/taskNames";
+import { saveMovedConversation } from "./lib/knownConversations";
 import { insertPath } from "./lib/drop";
 import { ContextMenu } from "./components/ContextMenu";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
@@ -49,13 +51,14 @@ import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prom
 import {
   loadQuickFolder,
   QUICK_CHAT_PROJECT_ID,
+  canMove,
   saveQuickFolder,
   sessionsFromMetas,
   STATUS_BADGE,
   withResumeArgs,
   type TerminalSession,
 } from "./lib/sessions";
-import { shownConversations, startedAgain } from "./lib/renew";
+import { movedArgs, shownConversations, startedAgain } from "./lib/renew";
 import { RenewDialog } from "./components/RenewDialog";
 import {
   loadSettings,
@@ -78,6 +81,7 @@ import {
   listSessions,
   mergeGitWorktree,
   onHistorySaved,
+  onPtyProgram,
   onMenuCloseTab,
   onSessionSpawned,
   openExternalUrl,
@@ -208,7 +212,7 @@ export default function App() {
   const [rightTab, setRightTab] = useState<"explorer" | "git" | "history" | "preview" | "team">("explorer");
   const [historyFocus, setHistoryFocus] = useState<{ refName: string } | null>(null);
   /** Open dialog about one session. */
-  const [sessionDialog, setSessionDialog] = useState<{ kind: "handoff" | "remote"; id: string } | null>(null);
+  const [sessionDialog, setSessionDialog] = useState<{ kind: "handoff" | "remote" | "move"; id: string } | null>(null);
   const [collabIds, setCollabIds] = useState<string[]>(loadCollabProjects);
   const [leftWidth, setLeftWidth] = useState<number>(() =>
     loadPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH)
@@ -417,6 +421,13 @@ export default function App() {
       onSessionSpawned((meta) => {
         addSessions([meta], (list) => list.map((s) => ({ ...s, reattached: true })));
       }),
+      onPtyProgram(({ session_id, command }) => {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === session_id ? { ...s, command: command ?? undefined, modelArgs: undefined, statusKnown: command ? s.statusKnown : false } : s
+          )
+        );
+      }),
       onHistorySaved((sessionId) => {
         setGitRefreshTick((n) => n + 1);
         autoCheckRef.current(sessionId);
@@ -502,16 +513,14 @@ export default function App() {
     });
   }, [projects.length, refreshProjectGit]);
 
-  const handleAddProject = useCallback(async () => {
+  /** Ask for a folder and list it as a project. Returns its id, and whether it is a new one. */
+  const pickProject = useCallback(async () => {
     const picked = await pickProjectDirectory(langRef.current);
-    if (!picked) return;
+    if (!picked) return null;
 
     const key = normalizePathKey(picked);
     const existing = projects.find((p) => normalizePathKey(p.path) === key);
-    if (existing) {
-      setActiveProjectId(existing.id);
-      return;
-    }
+    if (existing) return { id: existing.id, added: false };
 
     const newProject: Project = {
       id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -522,10 +531,16 @@ export default function App() {
     };
 
     setProjects((prev) => [...prev, newProject]);
-    setActiveProjectId(newProject.id);
-    setModalProjectId(newProject.id);
     refreshProjectGit(newProject.id, newProject.path);
+    return { id: newProject.id, added: true };
   }, [projects, refreshProjectGit]);
+
+  const handleAddProject = useCallback(async () => {
+    const picked = await pickProject();
+    if (!picked) return;
+    setActiveProjectId(picked.id);
+    if (picked.added) setModalProjectId(picked.id);
+  }, [pickProject]);
 
   const handleRemoveProject = useCallback(
     (projectId: string) => {
@@ -1256,6 +1271,36 @@ export default function App() {
     const kept = saveTaskName(sessionId, name);
     setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, name: kept } : s)));
   };
+  /** End a quick question and go on with it in a project, as a task of its own. */
+  const moveToProject = async (s: TerminalSession, projectId: string, conversation: string | undefined) => {
+    const project = projectsRef.current.find((p) => p.id === projectId);
+    if (!project) return;
+    if (!(await isDirectory(project.path))) throw new Error(tr(settings.language, "프로젝트 폴더를 찾을 수 없습니다.", "The project folder is missing."));
+    // The conversation must be complete before it is opened a second time.
+    await killSession(s.id);
+    const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const cli = replyCli(s.command);
+    if (s.name) saveTaskName(id, s.name);
+    if (conversation && (cli === "codex" || cli === "copilot")) saveMovedConversation(id, conversation);
+    const next: TerminalSession = {
+      id,
+      projectId,
+      title: s.title,
+      name: s.name,
+      cwd: project.path,
+      command: s.command,
+      args: movedArgs(s.command, conversation, project.path),
+      modelArgs: s.modelArgs,
+      status: "idle",
+      statusMessage: null,
+    };
+    if (answerViews.has(s.id)) showAnswers(id, true);
+    closeSession(s.id);
+    setSessions((prev) => [...prev, next]);
+    setActiveProjectId(projectId);
+    setActiveSessionByProject((prev) => ({ ...prev, [projectId]: id }));
+    showTerminal();
+  };
   const swapPanes = () => {
     if (!activeWorkspaceId || !activeSessionId || !effectiveSecondaryId) return;
     setActiveSessionByProject((prev) => ({ ...prev, [activeWorkspaceId]: effectiveSecondaryId }));
@@ -1272,6 +1317,9 @@ export default function App() {
     ...splitMenu(),
     ...(effectiveSecondaryId ? [{ label: tr(settings.language, "자리 바꾸기", "Swap places"), onSelect: swapPanes }] : []),
     "line",
+    ...(s.projectId === QUICK_CHAT_PROJECT_ID
+      ? [{ label: tr(settings.language, "프로젝트로 옮기기", "Move to a project"), disabled: !canMove(s), onSelect: () => setSessionDialog({ kind: "move" as const, id: s.id }) }]
+      : []),
     ...(replyCli(s.command) && s.projectId !== QUICK_CHAT_PROJECT_ID
       ? [{ label: tr(settings.language, "다른 작업에 맡기기", "Hand over to another task"), onSelect: () => setSessionDialog({ kind: "handoff" as const, id: s.id }) }]
       : []),
@@ -1781,6 +1829,7 @@ export default function App() {
           onCloseSession={requestClose}
           onSplitSession={openBeside}
           onRenameSession={renameSession}
+          onMoveSession={(id) => setSessionDialog({ kind: "move", id })}
           onOpenNewSession={(projectId) => setModalProjectId(projectId)}
           onLaunchQuickChat={(title, command) => void launchQuickChat(title, command)}
           quickFolder={quickFolder}
@@ -2063,6 +2112,18 @@ export default function App() {
                         title={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
                       >
                         <LineIcon name="handoff" />
+                      </button>
+                    )}
+                    {s.projectId === QUICK_CHAT_PROJECT_ID && (
+                      <button
+                        type="button"
+                        disabled={!canMove(s)}
+                        onClick={() => setSessionDialog({ kind: "move", id: s.id })}
+                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : "@max-[340px]:hidden!"}`}
+                        aria-label={tr(settings.language, "프로젝트로 옮기기", "Move to a project")}
+                        title={tr(settings.language, "프로젝트로 옮기기", "Move to a project")}
+                      >
+                        <LineIcon name="folder" />
                       </button>
                     )}
                     {remoteCommand(cli) && (
@@ -2691,6 +2752,16 @@ export default function App() {
           }
           onDone={showNotice}
           onRenew={() => setRenewing(true)}
+          onClose={closeSessionDialog}
+        />
+      )}
+      {dialogSession && sessionDialog?.kind === "move" && (
+        <MoveDialog
+          lang={settings.language}
+          session={dialogSession}
+          projects={projects}
+          onAddProject={async () => (await pickProject())?.id ?? null}
+          onMove={(projectId, conversation) => moveToProject(dialogSession, projectId, conversation)}
           onClose={closeSessionDialog}
         />
       )}

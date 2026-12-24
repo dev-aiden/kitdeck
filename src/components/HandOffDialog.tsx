@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { SessionKindIcon, StatusMark } from "./Icons";
 import { AGENT_CLIS } from "../lib/clis";
 import { collabRequest, withContext, type CollabAction } from "../lib/collab";
+import { movedConversation } from "../lib/knownConversations";
 import { taskName } from "../lib/taskNames";
 import type { TerminalSession } from "../lib/sessions";
 import { roleSummary, type Role } from "../lib/roles";
@@ -29,7 +30,7 @@ export interface HandOffDialogProps {
 async function lastAnswer(s: TerminalSession): Promise<string | null> {
   const cli = replyCli(s.command);
   if (!cli) return null;
-  const found = await readReplies(cli, s.cwd, terminalText(s.id), null, false).catch(() => null);
+  const found = await readReplies(cli, s.cwd, terminalText(s.id), movedConversation(s.id), false).catch(() => null);
   return found?.turns.filter((t) => t.reply).pop()?.reply ?? null;
 }
 

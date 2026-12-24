@@ -10,7 +10,7 @@ import type { SplitSide } from "../lib/split";
 import { taskName } from "../lib/taskNames";
 import { folderNameFromPath, type Project } from "../lib/projects";
 import {
-  QUICK_CHAT_PROJECT_ID,
+  canMove, QUICK_CHAT_PROJECT_ID,
   type TerminalSession,
 } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
@@ -46,6 +46,7 @@ export interface ProjectSidebarProps {
   onCloseSession: (sessionId: string) => void;
   onSplitSession: (session: TerminalSession, side: SplitSide) => void;
   onRenameSession: (sessionId: string, name: string) => void;
+  onMoveSession: (sessionId: string) => void;
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
   /** Where Quick Chat starts; null is the home folder. */
@@ -84,6 +85,7 @@ export function ProjectSidebar({
   onCloseSession,
   onSplitSession,
   onRenameSession,
+  onMoveSession,
   onOpenNewSession,
   onLaunchQuickChat,
   quickFolder,
@@ -145,6 +147,9 @@ export function ProjectSidebar({
     { label: isKo ? "아래에 나란히 열기" : "Open below", disabled: s.id === activeSessionId, onSelect: () => onSplitSession(s, "down") },
     "line",
     { label: isKo ? "이름 바꾸기" : "Rename", onSelect: () => setRenamingId(s.id) },
+    ...(s.projectId === QUICK_CHAT_PROJECT_ID
+      ? [{ label: isKo ? "프로젝트로 옮기기" : "Move to a project", disabled: !canMove(s), onSelect: () => onMoveSession(s.id) }]
+      : []),
     "line",
     { label: isKo ? "작업 닫기" : "Close task", onSelect: () => onCloseSession(s.id) },
   ];

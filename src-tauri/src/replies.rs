@@ -867,10 +867,24 @@ pub fn find_replies(
         }
         _ => return None,
     };
+    let mut files = files;
+    if let Some(id) = known.filter(|id| !files.iter().any(|p| conversation_id(p).as_deref() == Some(id))) {
+        files.extend(began_elsewhere(command, &root, id));
+    }
     let mut replies = pick(files.clone(), parse, screen, known, quick)?;
     let path = files.iter().find(|p| conversation_id(p).as_deref() == Some(&replies.id))?;
     add_helpers(command, &root, path, &mut replies);
     Some(replies)
+}
+
+/// A conversation that went on in this folder but began in another one, where its file says it is.
+fn began_elsewhere(command: &str, root: &Path, id: &str) -> Option<PathBuf> {
+    let files = match command {
+        "codex" => codex_sessions(root),
+        "copilot" => vec![root.join("session-state").join(id).join("events.jsonl")],
+        _ => return None,
+    };
+    files.into_iter().find(|p| conversation_id(p).as_deref() == Some(id) && p.is_file())
 }
 
 fn add_helpers(command: &str, root: &Path, path: &Path, replies: &mut Replies) {
@@ -962,6 +976,21 @@ mod tests {
         assert_eq!(find("$ npm run dev", Some("one")).unwrap().id, "one");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finds_a_conversation_that_was_moved_here() {
+        let root = std::env::temp_dir().join(format!("reynr-moved-{}", std::process::id()));
+        let id = "rollout-2026-12-24T10-00-00-0199a1b2-1111-7222-8333-444455556666";
+        let codex = root.join("sessions/2026/12/24").join(format!("{id}.jsonl"));
+        write(&codex, &[json!({"type": "session_meta", "payload": {"cwd": "/old"}})]);
+        let copilot = root.join("session-state/one/events.jsonl");
+        write(&copilot, &[json!({"type": "session.start"})]);
+        assert_eq!(began_elsewhere("codex", &root, id), Some(codex));
+        assert_eq!(began_elsewhere("copilot", &root, "one"), Some(copilot));
+        assert_eq!(began_elsewhere("copilot", &root, "two"), None);
+        assert_eq!(began_elsewhere("claude", &root, "one"), None);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

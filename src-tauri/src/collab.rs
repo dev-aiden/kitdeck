@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const AGENT_CLIS: [&str; 4] = ["claude", "codex", "copilot", "omp"];
+pub(crate) const AGENT_CLIS: [&str; 4] = ["claude", "codex", "copilot", "omp"];
 const MAX_MESSAGE_CHARS: usize = 8_000;
 const MAX_REPLY_CHARS: usize = 6_000;
 /// Requests agents may make before the user types something in that project again.

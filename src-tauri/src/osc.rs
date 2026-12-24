@@ -50,6 +50,8 @@ pub enum OscEvent {
 #[derive(Default)]
 pub struct OscScanner {
     carry: String,
+    /// The program that reported last, by its own name.
+    pub app: Option<String>,
 }
 
 impl OscScanner {
@@ -73,7 +75,11 @@ impl OscScanner {
                 }
                 return events;
             };
-            events.extend(parse_payload(&after[..end]));
+            let payload = &after[..end];
+            events.extend(parse_payload(payload));
+            if let Some(app) = app_name(payload) {
+                self.app = Some(app.to_string());
+            }
             rest = &after[end + term_len..];
         }
 
@@ -86,6 +92,11 @@ impl OscScanner {
         }
         events
     }
+}
+
+fn app_name(payload: &str) -> Option<&str> {
+    let field = |key: &str| payload.split(':').find_map(|f| f.strip_prefix(key));
+    if field("id=").is_some() || field("state=") == Some("clear") { None } else { field("app=") }
 }
 
 fn osc_status(status: AgentStatus, message: Option<String>) -> OscEvent {
@@ -318,6 +329,15 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn remembers_which_program_reports() {
+        let mut scanner = OscScanner::default();
+        scanner.feed("\x1b]7501;state=idle:app=codex\x07");
+        assert_eq!(scanner.app.take().as_deref(), Some("codex"));
+        scanner.feed("\x1b]7501;state=clear:app=codex\x07\x1b]7501;state=done:id=1:app=x\x07\x1b]7501;?\x07");
+        assert_eq!(scanner.app, None);
     }
 
     #[test]

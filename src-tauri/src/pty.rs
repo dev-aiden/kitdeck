@@ -14,6 +14,12 @@ pub struct PtyStatusEvent {
 }
 
 #[derive(Clone, Serialize)]
+pub struct PtyProgramEvent {
+    pub session_id: String,
+    pub command: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
 pub struct PtyUrlEvent {
     pub session_id: String,
     pub url: String,
