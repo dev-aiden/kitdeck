@@ -1,4 +1,5 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   isPermissionGranted,
@@ -822,6 +823,11 @@ export async function writeProjectFile(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("write_project_file", { projectDir, relPath, content, expected });
+}
+
+/** Draws the whole window larger or smaller, 1 being the normal size. */
+export async function setWindowScale(scale: number): Promise<void> {
+  if (isTauriRuntime()) await getCurrentWebview().setZoom(scale);
 }
 
 /** Rejection of writeProjectFile when the file no longer matches `expected`. */

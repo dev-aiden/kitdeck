@@ -587,6 +587,12 @@ async function main() {
     ok("can be applied again", await until(() => card.getByRole("button", { name: "다시 적용" }).isVisible(), 5));
     await show(omp);
     await pane(omp).getByRole("button", { name: "채팅", exact: true }).click();
+    const size = () => pane(omp).locator(".reynr-prose").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    await until(() => pane(omp).locator(".reynr-prose").first().isVisible(), 10);
+    const normal = await size();
+    await page.keyboard.press("Control+=");
+    ok("Ctrl+= makes the chat larger", await until(async () => (await size()) > normal, 3));
+    await page.keyboard.press("Control+0");
     ok("omp conversation is read", await until(() => pane(omp).getByText(/ANSWER<.*hello omp>/).first().isVisible(), 10), await pane(omp).innerText());
     await pane(omp).getByRole("button", { name: "터미널", exact: true }).click();
     await show(claude);
@@ -922,6 +928,13 @@ async function main() {
     await sleep(400);
     await page.getByRole("button", { name: "라이트", exact: true }).click();
     await page.getByRole("button", { name: "English", exact: true }).click();
+    const wide = await page.evaluate(() => innerWidth);
+    await page.getByRole("button", { name: "125%", exact: true }).click();
+    ok("everything grows", await until(async () => Math.abs((await page.evaluate(() => innerWidth)) * 1.25 - wide) < 3, 5), await page.evaluate(() => innerWidth));
+    await sleep(500);
+    await picture("zoom 125");
+    await page.getByRole("button", { name: "100%", exact: true }).click();
+    ok("and goes back", await until(async () => (await page.evaluate(() => innerWidth)) === wide, 5));
     ok("English", await until(() => side().getByText("Projects").first().isVisible(), 3));
     await escape();
     await picture("light");

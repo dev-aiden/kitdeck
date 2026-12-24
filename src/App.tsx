@@ -97,6 +97,7 @@ import {
   type SessionMeta,
   type StatusUpdate,
   findSymbol,
+  setWindowScale,
 } from "./lib/tauri";
 import { applyTheme } from "./lib/themes";
 import { isFullScreen, jumpToEntered, replyCli } from "./lib/terminalText";
@@ -479,6 +480,12 @@ export default function App() {
     applyTheme(settings.palette, resolveTheme(settings.theme));
     document.documentElement.lang = settings.language;
   }, [settings]);
+
+  useEffect(() => {
+    // The Mac's own window buttons do not grow, so the title bar needs to know how much it did.
+    document.documentElement.style.setProperty("--scale", String(settings.scale / 100));
+    void setWindowScale(settings.scale / 100).catch(() => {});
+  }, [settings.scale]);
 
   useEffect(() => {
     saveQuickPrompts(quickPrompts);
@@ -1674,7 +1681,7 @@ export default function App() {
       {resizingSide && <div className="fixed inset-0 z-50 cursor-col-resize" />}
       <header
         data-tauri-drag-region
-        className={`h-11 shrink-0 pr-2.5 flex items-center justify-between gap-2 text-zinc-100 ${mac ? "pl-[84px]" : "pl-3"}`}
+        className={`h-11 shrink-0 pr-2.5 flex items-center justify-between gap-2 text-zinc-100 ${mac ? "pl-[calc(84px/var(--scale,1))]" : "pl-3"}`}
       >
         <div data-tauri-drag-region className="flex-1 flex items-center gap-2 min-w-0">
           <img src={logoUrl} alt="Reynr" className="w-6 h-6 shrink-0 pointer-events-none" />

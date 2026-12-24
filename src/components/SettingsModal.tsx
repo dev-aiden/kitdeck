@@ -5,6 +5,7 @@ import type { Role } from "../lib/roles";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import {
   resolveTheme,
+  SCALES,
   TERMINAL_FONT_PRESETS,
   type AppSettings,
   type ThemeMode,
@@ -189,6 +190,23 @@ export function SettingsModal({
                   <button type="button" aria-pressed={settings.theme === "system"} onClick={() => setTheme("system")}>
                     {isKo ? "시스템" : "System"}
                   </button>
+                </div>
+              </div>
+
+              {/* Size of everything */}
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-medium text-zinc-200">{isKo ? "화면 배율" : "Zoom"}</div>
+                  <div className="mt-0.5 text-xs text-zinc-400">
+                    {isKo ? "양쪽 패널과 버튼까지 함께 바뀝니다" : "Side panels and buttons change too"}
+                  </div>
+                </div>
+                <div className="reynr-segment shrink-0" role="group" aria-label={isKo ? "화면 배율" : "Zoom"}>
+                  {SCALES.map((scale) => (
+                    <button key={scale} type="button" aria-pressed={settings.scale === scale} onClick={() => onChange({ ...settings, scale })}>
+                      {scale}%
+                    </button>
+                  ))}
                 </div>
               </div>
 

@@ -47,8 +47,10 @@ export function listenForDroppedFiles(): () => void {
   if (!isTauriRuntime()) return () => {};
   const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
     if (payload.type === "leave") return show(null);
-    // Only Windows reports screen pixels; macOS and Linux already use the units of the page.
-    const scale = isWindows() ? window.devicePixelRatio : 1;
+    // Windows reports screen pixels, macOS and Linux the units of a page that is not scaled (App.tsx).
+    const scale = isWindows()
+      ? window.devicePixelRatio
+      : Number(document.documentElement.style.getPropertyValue("--scale")) || 1;
     const { x, y } = payload.position;
     if (payload.type === "drop") drop(payload.paths, x / scale, y / scale);
     else show(pane(x / scale, y / scale));
