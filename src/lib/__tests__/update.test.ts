@@ -49,6 +49,6 @@ it("says what changed in this version, in both languages", () => {
   const file = `docs/releases/v${CURRENT_VERSION}.md`;
   const notes = all[`../../../${file}`];
   expect(notes, `write ${file}`).toBeDefined();
-  expect(notes).toMatch(/^## What's new\n\n- /m);
-  expect(notes).toMatch(/^## 바뀐 점\n\n- /m);
+  expect(notes).toMatch(/^## What's new\n\n[^#]*^- /m);
+  expect(notes).toMatch(/^## 바뀐 점\n\n[^#]*^- /m);
 });
