@@ -529,21 +529,14 @@ input[type="checkbox"] {
   color: white;
 }
 
-/* The Hangul syllable being typed, before it is sent to the terminal (macOS). */
-.reynr-hangul {
+/* Japanese or Chinese text that is still being composed, at the cursor of the terminal. */
+.reynr-composing {
   position: absolute;
   z-index: 10;
   text-decoration: underline;
   text-underline-offset: 2px;
   white-space: pre;
   pointer-events: none;
-  /* Drawn like the text in the terminal, or a syllable would move and thin out when it is done. */
-  -webkit-font-smoothing: auto;
-}
-.reynr-hangul span {
-  display: inline-block;
-  text-align: left;
-  text-decoration: inherit;
 }
 /* Kept in the layout, because xterm.js measures it to place the candidate window. */
 .reynr-ime .composition-view {

@@ -1,3 +1,4 @@
+import { AGENT_CLIS } from "./clis";
 import { displaySessionTitle } from "./i18n";
 import type { UiLanguage } from "./settings";
 import { saveJson } from "./storage";
@@ -27,6 +28,11 @@ export function saveTaskName(sessionId: string, name: string): string | undefine
   return kept;
 }
 
-export function taskName(lang: UiLanguage, session: { title: string; name?: string }): string {
-  return session.name ?? displaySessionTitle(lang, session.title);
+const SHELL_TITLES = ["일반 셸", "Shell"];
+
+export function taskName(lang: UiLanguage, session: { title: string; name?: string; command?: string }): string {
+  if (session.name) return session.name;
+  // An agent that the user started in a plain shell. Its name goes away with it.
+  const agent = SHELL_TITLES.includes(session.title) && AGENT_CLIS.find((c) => c.id === session.command);
+  return agent ? agent.name : displaySessionTitle(lang, session.title);
 }
