@@ -11,6 +11,12 @@ export function quotePath(path: string, windows: boolean): string | null {
   return path.replace(/[^\p{L}\p{M}\p{N}_./~@%+=:,-]/gu, "\\$&");
 }
 
+/** For a message box, where backslashes before spaces would only be hard to read. */
+export function pathInMessage(path: string, windows: boolean): string | null {
+  const quoted = quotePath(path, windows);
+  return quoted === null || quoted === path || path.includes('"') ? quoted : `"${path}"`;
+}
+
 const pane = (x: number, y: number) =>
   document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop-terminal]") ?? null;
 
@@ -32,15 +38,21 @@ export function takePaths(sessionId: string, insert: (text: string) => void): ()
   };
 }
 
-const insert = (sessionId: string, text: string) => (boxes.get(sessionId) ?? ((t) => insertText(sessionId, t)))(text);
+function insert(sessionId: string, paths: string[]): void {
+  const box = boxes.get(sessionId);
+  const quote = box ? pathInMessage : quotePath;
+  const quoted = paths.map((p) => quote(p, isWindows())).filter((p) => p !== null);
+  if (quoted.length === 0) return;
+  const text = `${quoted.join(" ")} `;
+  if (box) box(text);
+  else insertText(sessionId, text);
+}
 
 /** Write the paths where they were let go, and leave pressing Enter to the user. */
 function drop(paths: string[], x: number, y: number): void {
   const target = pane(x, y);
   show(null);
-  const quoted = paths.map((p) => quotePath(p, isWindows())).filter((p) => p !== null);
-  if (!target || quoted.length === 0) return;
-  insert(target.dataset.dropTerminal!, `${quoted.join(" ")} `);
+  if (target) insert(target.dataset.dropTerminal!, paths);
 }
 
 /** Full path of a file of the project, the way this system writes it. */
@@ -50,8 +62,7 @@ export function fullPath(root: string, relPath: string, windows = isWindows()): 
 
 /** Write a path into a task, and leave pressing Enter to the user. */
 export function insertPath(sessionId: string, path: string): void {
-  const quoted = quotePath(path, isWindows());
-  if (quoted !== null) insert(sessionId, `${quoted} `);
+  insert(sessionId, [path]);
 }
 
 /** Files dragged in from outside, such as a screenshot. */

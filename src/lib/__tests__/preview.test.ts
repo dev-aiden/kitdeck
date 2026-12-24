@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quotePath } from "../drop";
+import { pathInMessage, quotePath } from "../drop";
 import { formatPicks, linkedPath, readPicked } from "../preview";
 import { currentUsage, untilReset, windowName } from "../usage";
 
@@ -60,5 +60,15 @@ describe("usage", () => {
   it("names times", () => {
     expect([300, 10080, 1440, 90].map((m) => windowName("ko", m))).toEqual(["5시간", "1주", "1일", "90분"]);
     expect(untilReset("ko", 3 * 3600 + 120)).toBe("3시간 2분 뒤 초기화");
+  });
+});
+
+describe("a path in a message", () => {
+  it("is put in quotes only when it needs them", () => {
+    expect(pathInMessage("/a/스크린샷 2026 오전 1.png", false)).toBe('"/a/스크린샷 2026 오전 1.png"');
+    expect(pathInMessage("/a/shot.png", false)).toBe("/a/shot.png");
+    expect(pathInMessage("C:\\My Files\\a.png", true)).toBe('"C:\\My Files\\a.png"');
+    expect(pathInMessage('/a/one "two".png', false)).toBe('/a/one\\ \\"two\\".png');
+    expect(pathInMessage("/a/b\r.png", false)).toBeNull();
   });
 });
