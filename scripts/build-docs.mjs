@@ -214,7 +214,7 @@ const GROUPS = [
         h("history", "기록이 쌓이지 않습니다", "History stays empty") + p("프로젝트가 Git 저장소인지 확인하세요. 아니라면 <b>변경</b> 탭에서 <b>Git 시작하기</b>를 누릅니다. 저장소가 맞다면 CLI를 최신 버전으로 올려 보세요. 예전 버전은 작업이 끝난 때를 알려 주지 않습니다.", "Check that the project is a Git repository. If not, press <b>Initialize Git</b> in the <b>Changes</b> tab. If it is, update your CLI: older versions do not report when a task ends.") +
         h("undo", "되돌리기 버튼을 누를 수 없습니다", "The undo button is disabled") + p("AI가 그 폴더에서 일하는 중입니다. 끝난 뒤에 누르세요.", "An agent is working in that folder. Wait until it finishes.") +
         h("preview", "미리보기가 비어 있습니다", "Preview is empty") + p("개발 서버가 켜져 있는지 확인하고 <b>다시 시도</b>를 누르세요.", "Check that your dev server is running, then press <b>Retry</b>.") +
-        h("more", "해결되지 않나요?", "Still stuck?") + p(`<a href="${REPO}/issues">GitHub에 알려 주세요</a>. Reynr 버전과 운영체제를 함께 적어 주시면 빨리 찾을 수 있습니다.`, `<a href="${REPO}/issues">Tell us on GitHub</a>. Your Reynr version and operating system help us find it quickly.`) },
+        h("more", "해결되지 않나요?", "Still stuck?") + p(`<a href="${REPO}/issues/new/choose">GitHub에 알려 주세요</a>. Reynr 버전과 운영체제를 함께 적어 주시면 빨리 찾을 수 있습니다.`, `<a href="${REPO}/issues/new/choose">Tell us on GitHub</a>. Your Reynr version and operating system help us find it quickly.`) },
   ]],
 ];
 
