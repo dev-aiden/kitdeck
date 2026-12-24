@@ -45,12 +45,10 @@ Download the latest installer for your OS from **[Releases](https://github.com/r
 brew tap reynrhq/reynr https://github.com/reynrhq/reynr.git
 brew trust reynrhq/reynr
 brew install --cask reynr
-xattr -cr /Applications/Reynr.app
 ```
 
-> **Unsigned beta notice:** Early beta builds are not code-signed yet.
-> - **macOS**: Run `xattr -cr /Applications/Reynr.app` once in Terminal after installing (whether via Homebrew or `.dmg`).
-> - **Windows**: In SmartScreen, click **More info → Run anyway**.
+> - **macOS**: Signed and notarised since v0.9.11. It opens without any extra command.
+> - **Windows**: Not signed yet. In SmartScreen, click **More info → Run anyway**.
 
 ## Privacy & Security
 

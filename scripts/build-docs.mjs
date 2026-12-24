@@ -64,10 +64,9 @@ const GROUPS = [
         h("need", "필요한 것", "What you need") +
         ul(["Claude Code, Codex, Copilot CLI 중 하나와 그 서비스의 계정", "One of Claude Code, Codex or Copilot CLI, and an account for it"], ["Git 2.38 이상", "Git 2.38 or later"]) +
         p("CLI가 아직 없으면 Reynr의 <b>설정</b> → <b>AI CLI</b>에서 설치할 수 있습니다. 이때 npm이 필요합니다.", "If you have no CLI yet, install one from <b>Settings</b> → <b>AI CLIs</b> in Reynr. That needs npm.") +
-        h("macos", "macOS", "macOS") + p("터미널에 네 줄을 붙여 넣습니다.", "Paste these four lines into Terminal.") +
-        code(`brew tap reynrhq/reynr ${REPO}.git\nbrew trust reynrhq/reynr\nbrew install --cask reynr\nxattr -cr /Applications/Reynr.app`) +
-        note("베타 버전은 아직 서명되지 않아 macOS가 실행을 막습니다. 마지막 줄이 그 표시를 지웁니다.", "Beta builds are not signed yet, so macOS blocks them. The last line removes that mark.") +
-        p(`Homebrew를 쓰지 않으면 <a href="${REPO}/releases/latest">최신 버전</a>에서 <code>.dmg</code>를 받으세요. Apple Silicon은 <code>aarch64</code>, Intel은 <code>x64</code>입니다. 설치한 뒤 마지막 줄만 실행합니다.`, `Without Homebrew, get the <code>.dmg</code> from the <a href="${REPO}/releases/latest">latest release</a>: <code>aarch64</code> for Apple Silicon, <code>x64</code> for Intel. Then run only the last line.`) +
+        h("macos", "macOS", "macOS") + p("터미널에 세 줄을 붙여 넣습니다.", "Paste these three lines into Terminal.") +
+        code(`brew tap reynrhq/reynr ${REPO}.git\nbrew trust reynrhq/reynr\nbrew install --cask reynr`) +
+        p(`Homebrew를 쓰지 않으면 <a href="${REPO}/releases/latest">최신 버전</a>에서 <code>.dmg</code>를 받으세요. Apple Silicon은 <code>aarch64</code>, Intel은 <code>x64</code>입니다. 열어서 Reynr를 응용 프로그램 폴더로 옮기면 됩니다.`, `Without Homebrew, get the <code>.dmg</code> from the <a href="${REPO}/releases/latest">latest release</a>: <code>aarch64</code> for Apple Silicon, <code>x64</code> for Intel. Open it and drag Reynr to Applications.`) +
         h("windows", "Windows", "Windows") +
         steps([`<a href="${REPO}/releases/latest">최신 버전</a>에서 <code>x64-setup.exe</code>를 받아 실행합니다.`, `Get <code>x64-setup.exe</code> from the <a href="${REPO}/releases/latest">latest release</a> and run it.`],
           ["파란 경고 창이 나오면 <b>추가 정보</b>, <b>실행</b>을 차례로 누릅니다.", "If a blue warning appears, choose <b>More info</b>, then <b>Run anyway</b>."]) },
@@ -187,7 +186,7 @@ const GROUPS = [
         h("reboot", "컴퓨터를 껐다 켰을 때", "After restarting the computer") +
         p("왼쪽에 <b>중단된 작업</b>이 나옵니다. <b>모두 이어하기</b>를 누르면 같은 폴더에서 이전 대화를 이어 갑니다.", "The interrupted tasks are listed on the left. Press <b>Resume all</b> to continue the same conversations in the same folders.") +
         h("update", "업데이트하기", "Updating") + p("macOS에서는 터미널에 붙여 넣습니다. Windows에서는 새 설치 파일을 받아 실행합니다.", "On macOS, paste this into Terminal. On Windows, download and run the new installer.") +
-        code("brew update\nbrew upgrade --cask reynr\nxattr -cr /Applications/Reynr.app") +
+        code("brew update\nbrew upgrade --cask reynr") +
         p("앱을 껐다 켠 뒤 <b>새 버전으로 바꾸고 이어하기</b>가 보이면, 하던 작업이 끝났을 때 누르세요. 터미널에 쓰다 만 글은 사라지고, 돌리던 서버는 다시 실행해야 합니다.", "Quit and reopen the app. If <b>Switch to the new version and resume</b> appears, press it when your tasks are done. Unsent text is lost, and servers need to be started again.") +
         h("remote", "다른 기기에서 이어 하기", "Continue on another device") +
         p("Claude Code와 Copilot 작업은 터미널 위의 <b>다른 기기에서 이어 하기</b>로 휴대폰에서도 볼 수 있습니다. 각 회사의 원격 기능을 켜는 것이라 대화가 Anthropic이나 GitHub 서버를 거칩니다. 컴퓨터는 켜져 있어야 합니다.", "Claude Code and Copilot tasks can be opened on your phone with <b>Continue on another device</b> above the terminal. It turns on each company's own remote feature, so the conversation goes through Anthropic or GitHub. Your computer has to stay on.") },
@@ -209,7 +208,7 @@ const GROUPS = [
     { slug: "troubleshooting", ko: "문제 해결", en: "Troubleshooting",
       dko: "자주 겪는 문제와 푸는 방법입니다.", den: "Common problems and how to fix them.",
       body: () =>
-        h("open", "macOS가 앱을 열지 못하게 합니다", "macOS will not open the app") + p("터미널에서 실행한 뒤 다시 여세요.", "Run this in Terminal, then open it again.") + code("xattr -cr /Applications/Reynr.app") +
+        h("open", "macOS가 앱을 열지 못하게 합니다", "macOS will not open the app") + p("v0.9.11부터는 그대로 열립니다. 새 버전으로 바꿔 주세요. 이전 버전을 쓴다면 터미널에서 실행한 뒤 다시 여세요.", "Reynr opens as it is since v0.9.11, so please update. With an older version, run this in Terminal, then open it again.") + code("xattr -cr /Applications/Reynr.app") +
         h("cli", "설치한 CLI가 보이지 않습니다", "A CLI I installed does not show up") + p("<b>설정</b> → <b>AI CLI</b>에서 <b>다시 확인</b>을 누르세요.", "In <b>Settings</b>, open <b>AI CLIs</b> and press <b>Re-check</b>.") +
         h("history", "기록이 쌓이지 않습니다", "History stays empty") + p("프로젝트가 Git 저장소인지 확인하세요. 아니라면 <b>변경</b> 탭에서 <b>Git 시작하기</b>를 누릅니다. 저장소가 맞다면 CLI를 최신 버전으로 올려 보세요. 예전 버전은 작업이 끝난 때를 알려 주지 않습니다.", "Check that the project is a Git repository. If not, press <b>Initialize Git</b> in the <b>Changes</b> tab. If it is, update your CLI: older versions do not report when a task ends.") +
         h("undo", "되돌리기 버튼을 누를 수 없습니다", "The undo button is disabled") + p("AI가 그 폴더에서 일하는 중입니다. 끝난 뒤에 누르세요.", "An agent is working in that folder. Wait until it finishes.") +
