@@ -8,6 +8,8 @@ import { oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri"
 
 /** Unsent text of each session, kept while the terminal is shown. */
 const drafts = new Map<string, string>();
+/** Where the cursor was in it. */
+const carets = new Map<string, [start: number, end: number]>();
 
 export interface ComposerProps {
   lang: UiLanguage;
@@ -35,6 +37,14 @@ export function Composer({ lang, sessionId, status, focusRequest, scale, onSent,
     setError(null);
   };
 
+  // A new box starts with the cursor in front of the text.
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const [start, end] = carets.get(sessionId) ?? [box.value.length, box.value.length];
+    box.setSelectionRange(start, end);
+    return () => void carets.set(sessionId, [box.selectionStart, box.selectionEnd]);
+  }, [sessionId]);
   useEffect(() => {
     if (focusRequest !== null) boxRef.current?.focus();
   }, [focusRequest]);
