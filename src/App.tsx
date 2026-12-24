@@ -2127,11 +2127,12 @@ export default function App() {
                         type="button"
                         disabled={!canMove(s)}
                         onClick={() => setSessionDialog({ kind: "move", id: s.id })}
-                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : "@max-[340px]:hidden!"}`}
+                        className="reynr-btn-soft @max-[480px]:px-2!"
                         aria-label={tr(settings.language, "프로젝트로 옮기기", "Move to a project")}
                         title={tr(settings.language, "프로젝트로 옮기기", "Move to a project")}
                       >
                         <LineIcon name="folder" />
+                        <span className="@max-[480px]:hidden">{tr(settings.language, "프로젝트로 옮기기", "Move to a project")}</span>
                       </button>
                     )}
                     {remoteCommand(cli) && (
