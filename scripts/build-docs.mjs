@@ -66,9 +66,9 @@ const GROUPS = [
         p("CLI가 아직 없으면 Reynr의 <b>설정</b> → <b>AI CLI</b>에서 설치할 수 있습니다. 이때 npm이 필요합니다.", "If you have no CLI yet, install one from <b>Settings</b> → <b>AI CLIs</b> in Reynr. That needs npm.") +
         h("macos", "macOS", "macOS") + p("터미널에 세 줄을 붙여 넣습니다.", "Paste these three lines into Terminal.") +
         code(`brew tap reynrhq/reynr ${REPO}.git\nbrew trust reynrhq/reynr\nbrew install --cask reynr`) +
-        p(`Homebrew를 쓰지 않으면 <a href="${REPO}/releases/latest">최신 버전</a>에서 <code>.dmg</code>를 받으세요. Apple Silicon은 <code>aarch64</code>, Intel은 <code>x64</code>입니다. 열어서 Reynr를 응용 프로그램 폴더로 옮기면 됩니다.`, `Without Homebrew, get the <code>.dmg</code> from the <a href="${REPO}/releases/latest">latest release</a>: <code>aarch64</code> for Apple Silicon, <code>x64</code> for Intel. Open it and drag Reynr to Applications.`) +
+        p(`Homebrew를 쓰지 않으면 <a href="@/../download/">내려받기</a>에서 Mac에 맞는 파일을 받으세요. M1 이후 Mac은 Apple Silicon, 그 전은 Intel입니다. 열어서 Reynr를 응용 프로그램 폴더로 옮기면 됩니다.`, `Without Homebrew, <a href="@/../download/">download</a> the file for your Mac: Apple Silicon for M1 or later, Intel for older ones. Open it and drag Reynr to Applications.`) +
         h("windows", "Windows", "Windows") +
-        steps([`<a href="${REPO}/releases/latest">최신 버전</a>에서 <code>x64-setup.exe</code>를 받아 실행합니다.`, `Get <code>x64-setup.exe</code> from the <a href="${REPO}/releases/latest">latest release</a> and run it.`],
+        steps([`<a href="@/../download/">내려받기</a>에서 Windows 파일을 받아 실행합니다.`, `<a href="@/../download/">Download</a> the Windows file and run it.`],
           ["파란 경고 창이 나오면 <b>추가 정보</b>, <b>실행</b>을 차례로 누릅니다.", "If a blue warning appears, choose <b>More info</b>, then <b>Run anyway</b>."]) },
     { slug: "first-task", ko: "첫 작업 맡기기", en: "Your first task",
       dko: "폴더를 고르고, AI에게 일을 맡기고, 결과를 봅니다.", den: "Choose a folder, hand over some work and look at the result.",
@@ -192,7 +192,7 @@ const GROUPS = [
         p("Claude Code와 Copilot 작업은 터미널 위의 <b>다른 기기에서 이어 하기</b>로 휴대폰에서도 볼 수 있습니다. 각 회사의 원격 기능을 켜는 것이라 대화가 Anthropic이나 GitHub 서버를 거칩니다. 컴퓨터는 켜져 있어야 합니다.", "Claude Code and Copilot tasks can be opened on your phone with <b>Continue on another device</b> above the terminal. It turns on each company's own remote feature, so the conversation goes through Anthropic or GitHub. Your computer has to stay on.") },
     { slug: "shortcuts", ko: "단축키", en: "Shortcuts",
       dko: "외우지 않아도 되지만, 알면 빠릅니다.", den: "You never need them, but they are quicker.",
-      body: () => p("앱의 <b>단축키 목록</b>에서 원하는 키로 바꿀 수 있습니다.", "Change most of them in the app under <b>Keyboard shortcuts</b>.") + shortcutTables() },
+      body: () => p("<b>설정</b> → <b>단축키</b>에서 원하는 키로 바꿀 수 있습니다.", "Change most of them in <b>Settings</b> → <b>Keyboard shortcuts</b>.") + shortcutTables() },
     { slug: "privacy", ko: "데이터와 보안", en: "Data and privacy",
       dko: "무엇이 어디에 저장되고, 무엇이 밖으로 나가는지 설명합니다.", den: "What is stored where, and what leaves your computer.",
       body: () =>
@@ -246,7 +246,7 @@ pages.forEach((page, i) => {
 <script>{let l;try{l=localStorage.getItem('reynr.lang')}catch{}document.documentElement.lang=l||(/^ko/.test(navigator.language)?'ko':'en')}</script>
 <script defer src="@/search.js"></script><script defer src="@/docs.js"></script></head>
 <body data-root="@">
-<nav><a class="logo" href="@/../index.html"><img src="@/../img/icon.png" alt="" width="32" height="32">Reynr</a><a class="docs" href="${to("")}">${t("문서", "Docs")}</a><button type="button" id="find"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.4 10.4l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="lb">${t("문서 검색", "Search docs")}</span><kbd id="findkey"></kbd></button>${STAR}<button type="button" id="lang"></button><a class="get" href="@/../index.html#install">${t("내려받기", "Download")}</a></nav>
+<nav><a class="logo" href="@/../index.html"><img src="@/../img/icon.png" alt="" width="32" height="32">Reynr</a><a class="docs" href="${to("")}">${t("문서", "Docs")}</a><button type="button" id="find"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M7 2.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM10.4 10.4l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="lb">${t("문서 검색", "Search docs")}</span><kbd id="findkey"></kbd></button>${STAR}<button type="button" id="lang"></button><a class="get" href="@/../download/">${t("내려받기", "Download")}</a></nav>
 <button type="button" id="menu" aria-expanded="false" aria-controls="side">${t("전체 목차", "All pages")}<span>${t(page.ko, page.en)}</span></button>
 <div class="shell"><aside id="side">${side}</aside>
 <main><h1>${t(page.ko, page.en)}</h1><p class="lead">${t(page.dko, page.den)}</p>

@@ -54,7 +54,7 @@ Windows의 기본 동작은 `windows-e2e.yml`이 실제 설치와 진짜 CLI로 
 ## 홈페이지
 - `site/`가 홈페이지와 사용 설명서다. `main`에 머지하면 `.github/workflows/pages.yml`이 GitHub Pages에 올린다 (저장소 Settings → Pages → Source가 GitHub Actions여야 한다)
 - 주소는 https://reynr.dev 다. 도메인과 DNS는 Cloudflare에 있고 프록시는 끈다. DNS의 `_github-pages-challenge-reynrhq` TXT는 소유 확인용이라 지우지 않는다
-- 첫 화면은 `site/index.html`을 직접 고친다
+- 첫 화면은 `site/index.html`, 내려받기 페이지는 `site/download/index.html`을 직접 고친다. 내려받기는 최신 릴리스의 파일을 바로 받는다. 설치 파일 이름이 바뀌면 이 페이지의 `FILES`도 고친다
 - 링크 미리보기 이미지는 `site/img/share.png`(1200×630)다. 첫 화면의 문구를 바꾸면 이 그림도 다시 만든다
 - 설명서(`site/docs/`)의 HTML과 `search.js`는 만들어진 파일이다. 내용은 `scripts/build-docs.mjs`에서 고치고 `node scripts/build-docs.mjs`를 실행한다. 단축키 표는 `src/lib/shortcuts.ts`에서 읽는다
 - 화면의 버튼 이름이나 단축키를 바꾸면 설명서도 같은 PR에서 고친다
