@@ -33,7 +33,8 @@ export const SHORTCUTS = {
   nextInstruction: define("go", "다음 지시", "Next instruction", "Mod+Down", "Mod+Shift+Down"),
 
   answers: define("view", "터미널과 답변 전환", "Switch terminal and answers", "Mod+J", "Mod+Shift+J"),
-  split: define("view", "화면 나누기", "Split view", "Mod+\\", "Mod+\\"),
+  split: define("view", "오른쪽에 나누기", "Split right", "Mod+\\", "Mod+\\"),
+  splitDown: define("view", "아래에 나누기", "Split down", "Mod+Shift+\\", "Mod+Shift+\\"),
   panel: define("view", "오른쪽 패널 열고 닫기", "Show or hide the right panel", "Mod+L", "Mod+Shift+L"),
   explorer: define("view", "탐색", "Files", "Mod+Shift+E", "Mod+Shift+E"),
   changes: define("view", "변경", "Changes", "Mod+Shift+G", "Mod+Shift+G"),

@@ -68,6 +68,43 @@ async fn open_project_window(
     Ok(())
 }
 
+/// 우클릭 메뉴의 붙여넣기. 웹뷰에서 읽으면 macOS가 확인 버튼을 띄우므로 앱이 읽는다.
+#[tauri::command]
+async fn read_clipboard_text() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "macos")]
+        let mut cmd = {
+            let mut cmd = std::process::Command::new("/usr/bin/pbpaste");
+            // Finder에서 켠 앱에는 언어 설정이 없어 한글이 깨진다.
+            cmd.env("LC_CTYPE", "UTF-8");
+            cmd
+        };
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            use std::os::windows::process::CommandExt;
+            let mut cmd = std::process::Command::new("powershell.exe");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.Write((Get-Clipboard -Raw))",
+            ])
+            .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            cmd
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let mut cmd = {
+            let mut cmd = std::process::Command::new("xclip");
+            cmd.args(["-selection", "clipboard", "-o"]);
+            cmd
+        };
+        let out = cmd.output().map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 미리보기 전에 로컬 개발 서버 포트가 열려 있는지 확인한다 (localhost 전용, 0.8초 제한).
 #[tauri::command]
 async fn probe_local_port(port: u16) -> bool {
@@ -210,6 +247,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_project_window,
             probe_local_port,
+            read_clipboard_text,
             cli::detect_clis,
             cli::npm_available,
             git::git_status,

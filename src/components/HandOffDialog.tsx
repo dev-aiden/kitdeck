@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { SessionKindIcon, StatusMark } from "./Icons";
 import { AGENT_CLIS } from "../lib/clis";
 import { collabRequest, withContext, type CollabAction } from "../lib/collab";
-import { displaySessionTitle } from "../lib/i18n";
+import { taskName } from "../lib/taskNames";
 import type { TerminalSession } from "../lib/sessions";
 import { roleSummary, type Role } from "../lib/roles";
 import type { UiLanguage } from "../lib/settings";
@@ -70,7 +70,7 @@ export function HandOffDialog({
     if (!text.trim() || busy) return;
     setBusy(true);
     setError(null);
-    const title = displaySessionTitle(lang, from.title);
+    const title = taskName(lang, from);
     const message = withContext(lang, text, title, attach ? (answer ?? null) : null);
     const action: CollabAction = target.startsWith("new:")
       ? { do: "start", cli: target.slice(4), text: message, isolated }
@@ -132,7 +132,7 @@ export function HandOffDialog({
             option(
               s.id,
               <SessionKindIcon command={s.command} title={s.title} />,
-              displaySessionTitle(lang, s.title),
+              taskName(lang, s),
               <StatusMark status={s.status} lang={lang} />
             )
           )}

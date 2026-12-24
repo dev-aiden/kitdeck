@@ -31,6 +31,17 @@ function drop(paths: string[], x: number, y: number): void {
   insertText(target.dataset.dropTerminal!, `${quoted.join(" ")} `);
 }
 
+/** Full path of a file of the project, the way this system writes it. */
+export function fullPath(root: string, relPath: string, windows = isWindows()): string {
+  return [root.replace(/[\\/]$/, ""), ...relPath.split("/")].join(windows ? "\\" : "/");
+}
+
+/** Write a path into a terminal, and leave pressing Enter to the user. */
+export function insertPath(sessionId: string, path: string): void {
+  const quoted = quotePath(path, isWindows());
+  if (quoted !== null) insertText(sessionId, `${quoted} `);
+}
+
 /** Files dragged in from outside, such as a screenshot. */
 export function listenForDroppedFiles(): () => void {
   if (!isTauriRuntime()) return () => {};
@@ -77,8 +88,7 @@ export function startFileDrag(e: React.PointerEvent<HTMLElement>, root: string, 
     row.addEventListener("click", swallow, { capture: true, once: true });
     setTimeout(() => row.removeEventListener("click", swallow, true));
     if (ev instanceof PointerEvent && ev.type === "pointerup") {
-      const separator = isWindows() ? "\\" : "/";
-      drop([[root.replace(/[\\/]$/, ""), ...relPath.split("/")].join(separator)], ev.clientX, ev.clientY);
+      drop([fullPath(root, relPath)], ev.clientX, ev.clientY);
     } else {
       show(null);
     }

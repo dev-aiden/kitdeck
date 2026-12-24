@@ -1,9 +1,9 @@
 import logoUrl from "./assets/reynr-logo.png";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
 import { matchShortcut, shortcutLabel, shortcutText, useShortcuts, withShortcut, type ShortcutId } from "./lib/shortcuts";
 import { FileTabStrip } from "./components/FileTabStrip";
-import { LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
+import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { HandOffDialog } from "./components/HandOffDialog";
 import { FirstRunGuide } from "./components/FirstRunGuide";
@@ -37,7 +37,12 @@ import { forgetConversation } from "./lib/useConversation";
 import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
 import { defaultRoles, loadRoles, modelArgs, REVIEW_ROLE, saveRoles, usableRoles, type Role } from "./lib/roles";
 import { loadFirstRun, saveFirstRun, type FirstRun } from "./lib/firstRun";
-import { displaySessionTitle, statusLabel, t, tr } from "./lib/i18n";
+import { statusLabel, t, tr } from "./lib/i18n";
+import { closeMenu, openMenu, openMenuBelow, type MenuEntry } from "./lib/contextMenu";
+import { clampRatio, loadRatio, saveRatio, type SplitSide } from "./lib/split";
+import { saveTaskName, taskName } from "./lib/taskNames";
+import { insertPath } from "./lib/drop";
+import { ContextMenu } from "./components/ContextMenu";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
 import { loadQuickPrompts, saveQuickPrompts, type QuickPrompt } from "./lib/prompts";
 import {
@@ -184,7 +189,11 @@ export default function App() {
     Record<string, string | null>
   >({});
 
-  const [splitOpen, setSplitOpen] = useState(false);
+  /** Which side the second pane of a project is on. A project that is not split is not in here. */
+  const [splitByProject, setSplitByProject] = useState<Record<string, SplitSide | null>>({});
+  const [ratio, setRatio] = useState(loadRatio);
+  /** The second pane now on screen, for closing it along with its task. */
+  const secondPaneRef = useRef<string | null>(null);
   const [rightOpen, setRightOpen] = useState(true);
   const [rightTab, setRightTab] = useState<"explorer" | "git" | "history" | "preview" | "team">("explorer");
   const [historyFocus, setHistoryFocus] = useState<{ refName: string } | null>(null);
@@ -602,13 +611,13 @@ export default function App() {
 
       const currentPrimary = activeSessionByProject[proj.id];
       const currentSecondary = secondarySessionByProject[proj.id];
-      if (splitOpen && currentPrimary && !currentSecondary) {
+      if (splitByProject[proj.id] && currentPrimary && !currentSecondary) {
         setSecondarySessionByProject((prev) => ({ ...prev, [proj.id]: id }));
       } else {
         setActiveSessionByProject((prev) => ({ ...prev, [proj.id]: id }));
       }
     },
-    [projects, splitOpen, activeSessionByProject, secondarySessionByProject]
+    [projects, splitByProject, activeSessionByProject, secondarySessionByProject]
   );
 
   const launchPreset = useCallback(
@@ -645,7 +654,7 @@ export default function App() {
       setActiveProjectId(proj.id);
       setActiveSessionByProject((prev) => ({ ...prev, [proj.id]: primaryId }));
       setSecondarySessionByProject((prev) => ({ ...prev, [proj.id]: secondaryId }));
-      setSplitOpen(true);
+      setSplitByProject((prev) => ({ ...prev, [proj.id]: prev[proj.id] ?? "right" }));
     },
     [projects]
   );
@@ -653,6 +662,10 @@ export default function App() {
   const closeSession = useCallback((sessionId: string) => {
     void killSession(sessionId);
     forgetConversation(sessionId);
+    // Closing one of two panes leaves the other one with the whole space.
+    const second = secondPaneRef.current;
+    const wasSplit = second !== null && visibleIdsRef.current.has(sessionId);
+    const left = wasSplit && second !== sessionId ? second : null;
     setSessions((prev) => {
       const target = prev.find((s) => s.id === sessionId);
       const remaining = prev.filter((s) => s.id !== sessionId);
@@ -660,9 +673,10 @@ export default function App() {
         const projSessions = remaining.filter((s) => s.projectId === target.projectId);
         setActiveSessionByProject((map) =>
           map[target.projectId] === sessionId
-            ? { ...map, [target.projectId]: projSessions[0]?.id ?? "" }
+            ? { ...map, [target.projectId]: left ?? projSessions[0]?.id ?? "" }
             : map
         );
+        if (wasSplit) setSplitByProject((map) => ({ ...map, [target.projectId]: null }));
         setSecondarySessionByProject((map) =>
           map[target.projectId] === sessionId ? { ...map, [target.projectId]: null } : map
         );
@@ -674,7 +688,7 @@ export default function App() {
   /** End a task, asking first when an agent would lose what it is in the middle of. */
   const endTask = (session: TerminalSession, end: () => void) => {
     if (!session.command || !isBusy(session.status) || isStatusUnknown(session)) return end();
-    const name = displaySessionTitle(settings.language, session.title);
+    const name = taskName(settings.language, session);
     setConfirmation({
       title: tr(settings.language, `${name} 작업을 종료할까요?`, `End ${name}?`),
       body: tr(settings.language, "아직 끝나지 않은 일이 있습니다. 종료하면 여기서 멈춥니다.", "It is not finished yet. Ending it stops the work here."),
@@ -787,8 +801,8 @@ export default function App() {
 
         const title =
           update.status === "blocked"
-            ? tr(langRef.current, `${target.title} 확인 필요 (${projName})`, `${target.title} needs attention (${projName})`)
-            : tr(langRef.current, `${target.title} 작업 완료 (${projName})`, `${target.title} finished (${projName})`);
+            ? tr(langRef.current, `${target.name ?? target.title} 확인 필요 (${projName})`, `${target.name ?? target.title} needs attention (${projName})`)
+            : tr(langRef.current, `${target.name ?? target.title} 작업 완료 (${projName})`, `${target.name ?? target.title} finished (${projName})`);
         const body =
           update.message ??
           (update.status === "blocked"
@@ -855,14 +869,14 @@ export default function App() {
       setActiveProjectId(QUICK_CHAT_PROJECT_ID);
       const currentPrimary = activeSessionByProject[QUICK_CHAT_PROJECT_ID];
       const currentSecondary = secondarySessionByProject[QUICK_CHAT_PROJECT_ID];
-      if (splitOpen && currentPrimary && !currentSecondary) {
+      if (splitByProject[QUICK_CHAT_PROJECT_ID] && currentPrimary && !currentSecondary) {
         setSecondarySessionByProject((prev) => ({ ...prev, [QUICK_CHAT_PROJECT_ID]: id }));
       } else {
         setActiveSessionByProject((prev) => ({ ...prev, [QUICK_CHAT_PROJECT_ID]: id }));
       }
       return id;
     },
-    [splitOpen, activeSessionByProject, secondarySessionByProject, quickFolder]
+    [splitByProject, activeSessionByProject, secondarySessionByProject, quickFolder]
   );
 
   // Say so once a CLI is ready, and stop looking when its terminal is closed.
@@ -900,20 +914,24 @@ export default function App() {
       : activeProjectSessions[0]?.id ?? null
     : null;
 
+  const split: SplitSide | null = (activeSessionId && activeWorkspaceId && splitByProject[activeWorkspaceId]) || null;
+  // Null while the second pane still asks which task to show.
+  const savedSecondary = activeWorkspaceId ? secondarySessionByProject[activeWorkspaceId] : null;
   const effectiveSecondaryId =
-    splitOpen && activeWorkspaceId && activeProjectSessions.length > 1
-      ? (() => {
-          const savedSec = secondarySessionByProject[activeWorkspaceId];
-          if (
-            savedSec &&
-            savedSec !== activeSessionId &&
-            activeProjectSessions.some((s) => s.id === savedSec)
-          ) {
-            return savedSec;
-          }
-          return activeProjectSessions.find((s) => s.id !== activeSessionId)?.id ?? null;
-        })()
+    split && savedSecondary && savedSecondary !== activeSessionId && activeProjectSessions.some((s) => s.id === savedSecondary)
+      ? savedSecondary
       : null;
+  secondPaneRef.current = effectiveSecondaryId;
+
+  // Bringing the task of the second pane to the front swaps the two, so that both stay on screen.
+  const lastActiveRef = useRef<{ workspace: string | null; id: string | null }>({ workspace: null, id: null });
+  useLayoutEffect(() => {
+    const last = lastActiveRef.current;
+    lastActiveRef.current = { workspace: activeWorkspaceId, id: activeSessionId };
+    if (!split || !activeWorkspaceId || last.workspace !== activeWorkspaceId || last.id === activeSessionId) return;
+    if (savedSecondary !== activeSessionId || !activeProjectSessions.some((s) => s.id === last.id)) return;
+    setSecondarySessionByProject((prev) => ({ ...prev, [activeWorkspaceId]: last.id }));
+  });
 
   const nextVisible = new Set<string>();
   if (activeSessionId) nextVisible.add(activeSessionId);
@@ -977,6 +995,24 @@ export default function App() {
     });
     if (!on) setFocusTick((n) => n + 1);
   }, []);
+  // Elsewhere the webview would offer its own menu, with "Reload" in it. Text keeps copy and paste.
+  useEffect(() => {
+    const block = (e: MouseEvent) => {
+      const field = (e.target as HTMLElement).closest?.("input, textarea, [contenteditable=true]");
+      if (!field && !window.getSelection()?.toString()) e.preventDefault();
+    };
+    // A right click leaves the cursor where it was, so the terminal has it back when the menu closes.
+    const keepCursor = (e: MouseEvent) => {
+      if (e.button === 2 && !(e.target as HTMLElement).closest?.("input, textarea, [contenteditable=true]")) e.preventDefault();
+    };
+    window.addEventListener("contextmenu", block);
+    window.addEventListener("mousedown", keepCursor, true);
+    return () => {
+      window.removeEventListener("contextmenu", block);
+      window.removeEventListener("mousedown", keepCursor, true);
+    };
+  }, []);
+
   const dialogOpen =
     installDialog !== null || renewing || settingsTab !== null || paletteOpen || modalProjectId !== null || sessionDialog !== null || confirmation !== null;
 
@@ -1104,9 +1140,10 @@ export default function App() {
   const dialogSession = sessionDialog ? (sessions.find((s) => s.id === sessionDialog.id) ?? null) : null;
 
   // ⌘W (macOS 메뉴) / Ctrl+Shift+W: 앱을 끄지 않고 보고 있는 파일 탭이나 포커스된 터미널 탭(세션)만 닫는다.
-  // 2분할이면 키보드 포커스가 있는 쪽 패인을 닫고, 없으면 주 패인을 닫는다.
+  // 화면을 나눴으면 키보드 포커스가 있는 쪽 패인을 닫고, 없으면 주 패인을 닫는다.
   const closeFocusedTabRef = useRef<() => void>(() => {});
   closeFocusedTabRef.current = () => {
+    closeMenu();
     if (document.querySelector(".reynr-overlay")) return;
     if (fileTabs.active) {
       fileTabs.close(fileTabs.active.id);
@@ -1187,6 +1224,69 @@ export default function App() {
     setRightTab(tab);
     setRightOpen(!(rightOpen && rightTab === tab));
   };
+  const setSplit = (side: SplitSide | null) => {
+    if (!activeWorkspaceId || !activeSessionId) return;
+    setSplitByProject((prev) => ({ ...prev, [activeWorkspaceId]: side }));
+    showTerminal();
+  };
+  const toggleSplit = (side: SplitSide) => setSplit(split === side ? null : side);
+  /** Show a task next to the one in front of its project. */
+  const openBeside = (s: TerminalSession, side: SplitSide) => {
+    setActiveProjectId(s.projectId);
+    setSecondarySessionByProject((prev) => ({ ...prev, [s.projectId]: s.id }));
+    setSplitByProject((prev) => ({ ...prev, [s.projectId]: side }));
+    showTerminal();
+  };
+  const renameSession = (sessionId: string, name: string) => {
+    const kept = saveTaskName(sessionId, name);
+    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, name: kept } : s)));
+  };
+  const swapPanes = () => {
+    if (!activeWorkspaceId || !activeSessionId || !effectiveSecondaryId) return;
+    setActiveSessionByProject((prev) => ({ ...prev, [activeWorkspaceId]: effectiveSecondaryId }));
+    setSecondarySessionByProject((prev) => ({ ...prev, [activeWorkspaceId]: activeSessionId }));
+  };
+  const splitMenu = (): MenuEntry[] => [
+    { label: shortcutLabel("split", settings.language), keys: split === "right" ? undefined : shortcutText("split"), disabled: split === "right", onSelect: () => setSplit("right") },
+    { label: shortcutLabel("splitDown", settings.language), keys: split === "down" ? undefined : shortcutText("splitDown"), disabled: split === "down", onSelect: () => setSplit("down") },
+    ...(split
+      ? [{ label: t(settings.language, "closeSplit"), keys: shortcutText(split === "right" ? "split" : "splitDown"), onSelect: () => setSplit(null) }]
+      : []),
+  ];
+  const paneMenu = (s: TerminalSession): MenuEntry[] => [
+    ...splitMenu(),
+    ...(effectiveSecondaryId ? [{ label: tr(settings.language, "자리 바꾸기", "Swap places"), onSelect: swapPanes }] : []),
+    "line",
+    ...(replyCli(s.command) && s.projectId !== QUICK_CHAT_PROJECT_ID
+      ? [{ label: tr(settings.language, "다른 작업에 맡기기", "Hand over to another task"), onSelect: () => setSessionDialog({ kind: "handoff" as const, id: s.id }) }]
+      : []),
+    ...(remoteCommand(replyCli(s.command))
+      ? [{ label: tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device"), onSelect: () => setSessionDialog({ kind: "remote" as const, id: s.id }) }]
+      : []),
+    { label: tr(settings.language, "작업 닫기", "Close task"), onSelect: () => requestClose(s.id) },
+  ];
+  const dragSplit = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const area = handle.parentElement!;
+    const box = area.getBoundingClientRect();
+    const down = getComputedStyle(area).flexDirection === "column";
+    let now = ratio;
+    handle.setPointerCapture(e.pointerId);
+    handle.dataset.dragging = "";
+    handle.onpointermove = (ev) => {
+      now = clampRatio(down ? (ev.clientY - box.top) / box.height : (ev.clientX - box.left) / box.width);
+      setRatio(now);
+    };
+    handle.onlostpointercapture = () => {
+      handle.onpointermove = null;
+      handle.onlostpointercapture = null;
+      delete handle.dataset.dragging;
+      saveRatio(now);
+    };
+  };
+
   const actions: Record<ShortcutId, () => void> = {
     palette: () => setPaletteOpen((v) => !v),
     goToFile: () => {
@@ -1208,7 +1308,8 @@ export default function App() {
       hideFiles();
       showAnswers(activeSession.id, Boolean(fileTabs.active) || !answerViews.has(activeSession.id));
     },
-    split: () => setSplitOpen((v) => !v),
+    split: () => toggleSplit("right"),
+    splitDown: () => toggleSplit("down"),
     panel: () => setRightOpen((v) => !v),
     explorer: () => togglePanel("explorer"),
     changes: () => togglePanel("git"),
@@ -1306,14 +1407,19 @@ export default function App() {
       onSelect: () => updateFirstRun({ startedAt: Date.now(), ended: false }),
     });
 
-    items.push({
-      id: "act-toggle-split",
-      group: isKo ? "빠른 실행" : "Quick Actions",
-      label: isKo ? (splitOpen ? "2분할 닫기" : "2분할 열기") : splitOpen ? "Close split view" : "Open 2-pane split",
-      shortcut: shortcutText("split"),
-      keywords: "split pane two",
-      onSelect: () => setSplitOpen((v) => !v),
-    });
+    if (activeSession) {
+      for (const [id, side] of [["split", "right"], ["splitDown", "down"]] as const) {
+        const on = split === side;
+        items.push({
+          id: `act-${id}`,
+          group: isKo ? "빠른 실행" : "Quick Actions",
+          label: on ? t(settings.language, "closeSplit") : shortcutLabel(id, settings.language),
+          shortcut: shortcutText(id),
+          keywords: "split pane two 2분할 화면 나누기 분할",
+          onSelect: () => actionsRef.current[id](),
+        });
+      }
+    }
 
     items.push({
       id: "act-toggle-preview",
@@ -1457,7 +1563,7 @@ export default function App() {
       items.push({
         id: `sess-${sess.id}`,
         group: isKo ? "실행 중인 세션" : "Active Sessions",
-        label: `${displaySessionTitle(settings.language, sess.title)} · ${statusLabel(settings.language, sess.status)}`,
+        label: `${taskName(settings.language, sess)} · ${statusLabel(settings.language, sess.status)}`,
         detail: projName ? `${projName} — ${sess.cwd}` : sess.cwd,
         keywords: `session ${sess.command ?? "shell"} ${projName}`,
         onSelect: () => {
@@ -1475,7 +1581,7 @@ export default function App() {
     activeSessionId,
     ownShortcuts,
     activeSession,
-    splitOpen,
+    split,
     rightOpen,
     rightTab,
     projects,
@@ -1587,17 +1693,6 @@ export default function App() {
               <span>{t(settings.language, "checkpoint")}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setSplitOpen((v) => !v)}
-            className="reynr-icon-btn"
-            data-on={splitOpen}
-            aria-pressed={splitOpen}
-            title={withShortcut(t(settings.language, "splitView"), "split")}
-            aria-label={t(settings.language, "splitView")}
-          >
-            <LineIcon name="split" />
-          </button>
           {/* 탐색·변경·미리보기 탭은 오른쪽 패널 위에만 둔다. 헤더에는 패널 열고 닫기 하나만. */}
           <button
             type="button"
@@ -1666,6 +1761,8 @@ export default function App() {
             showTerminal();
           }}
           onCloseSession={requestClose}
+          onSplitSession={openBeside}
+          onRenameSession={renameSession}
           onOpenNewSession={(projectId) => setModalProjectId(projectId)}
           onLaunchQuickChat={(title, command) => void launchQuickChat(title, command)}
           quickFolder={quickFolder}
@@ -1733,14 +1830,14 @@ export default function App() {
               lang={settings.language}
               tabs={visibleTabs}
               activeId={fileTabs.active?.id ?? null}
-              terminalTitle={activeSession ? displaySessionTitle(settings.language, activeSession.title) : null}
+              terminalTitle={activeSession ? taskName(settings.language, activeSession) : null}
               terminalDot={activeSession ? STATUS_BADGE[activeSession.status].dot : null}
               onShowTerminal={showTerminal}
               onActivate={fileTabs.activate}
               onClose={fileTabs.close}
             />
           )}
-          <main className={`flex-1 flex min-w-0 min-h-0 relative ${effectiveSecondaryId ? "@max-[560px]:flex-col" : ""}`}>
+          <main className={`flex-1 flex min-w-0 min-h-0 relative ${split === "down" ? "flex-col" : split ? "@max-[560px]:flex-col" : ""}`}>
           {!activeWorkspaceId ? (
             <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-zinc-100">
               <div className="max-w-md w-full space-y-5">
@@ -1868,11 +1965,22 @@ export default function App() {
                 className={`${
                   isVisible ? "flex" : "hidden"
                 } flex-1 flex-col min-w-0 min-h-0 ${
-                  isSecondary ? "order-2 border-l border-hairline @max-[560px]:border-l-0 @max-[560px]:border-t" : "order-1"
+                  isSecondary ? "order-3" : "order-1"
                 }`}
+                style={split && isVisible ? { flex: `${isSecondary ? 1 - ratio : ratio} 1 0%` } : undefined}
+                onContextMenu={(e) => {
+                  if ((e.target as HTMLElement).closest("input, textarea, select")) return;
+                  const picked = window.getSelection()?.toString() ?? "";
+                  openMenu(e, [
+                    ...(picked
+                      ? ([{ label: tr(settings.language, "복사", "Copy"), onSelect: () => void navigator.clipboard.writeText(picked) }, "line"] satisfies MenuEntry[])
+                      : []),
+                    ...paneMenu(s),
+                  ]);
+                }}
               >
                 <div
-                  className="text-zinc-100 min-h-10 py-1.5 shrink-0 pl-3.5 pr-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
+                  className="@container text-zinc-100 min-h-10 py-1.5 shrink-0 pl-3.5 pr-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
                   onClick={(e) => {
                     if ((e.target as HTMLElement).closest("button, select")) return;
                     e.currentTarget.parentElement
@@ -1887,26 +1995,28 @@ export default function App() {
                       hasWorktree={Boolean(s.worktreePath)}
                     />
                     {isSecondary && activeWorkspaceId && otherSessions.length > 1 ? (
-                      <select
-                        value={s.id}
-                        onChange={(e) =>
-                          setSecondarySessionByProject((prev) => ({
-                            ...prev,
-                            [activeWorkspaceId]: e.target.value,
-                          }))
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        title={tr(settings.language, "여기에 띄울 작업 바꾸기", "Change the task shown here")}
+                        onClick={(e) =>
+                          openMenuBelow(
+                            e.currentTarget,
+                            otherSessions.map((opt) => ({
+                              label: taskName(settings.language, opt),
+                              disabled: opt.id === s.id,
+                              onSelect: () => setSecondarySessionByProject((prev) => ({ ...prev, [activeWorkspaceId]: opt.id })),
+                            }))
+                          )
                         }
-                        className="bg-zinc-800 border border-zinc-700 rounded px-1.5 py-0.5 text-xs font-medium text-zinc-100 focus:outline-none focus:border-blue-500 cursor-pointer max-w-40"
-                        title={settings.language === "ko" ? "보조 패인 세션 선택" : "Select secondary pane"}
+                        className="min-w-0 -mx-1 px-1 h-6 rounded-md flex items-center gap-1 font-medium hover:bg-zinc-800 transition"
                       >
-                        {otherSessions.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {displaySessionTitle(settings.language, opt.title)}
-                          </option>
-                        ))}
-                      </select>
+                        <span className="truncate">{taskName(settings.language, s)}</span>
+                        <ChevronIcon open />
+                      </button>
                     ) : (
                       <span className="font-medium truncate">
-                        {displaySessionTitle(settings.language, s.title)}
+                        {taskName(settings.language, s)}
                       </span>
                     )}
                     <StatusMark status={s.status} lang={settings.language} unknown={isStatusUnknown(s)} />
@@ -1930,7 +2040,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSessionDialog({ kind: "handoff", id: s.id })}
-                        className="reynr-icon-btn"
+                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : ""}`}
                         aria-label={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
                         title={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
                       >
@@ -1941,7 +2051,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSessionDialog({ kind: "remote", id: s.id })}
-                        className="reynr-icon-btn"
+                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : ""}`}
                         aria-label={tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device")}
                         title={tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device")}
                       >
@@ -2012,29 +2122,30 @@ export default function App() {
                         </button>
                       </>
                     )}
-                    {isSecondary && activeProject && activeSessionId && (
+                    {isSecondary && activeWorkspaceId && activeSessionId && (
                       <>
                         <button
                           type="button"
-                          onClick={() => {
-                            const prevPrimary = activeSessionId;
-                            const prevSecondary = s.id;
-                            setActiveSessionByProject((prev) => ({
-                              ...prev,
-                              [activeProject.id]: prevSecondary,
-                            }));
-                            setSecondarySessionByProject((prev) => ({
-                              ...prev,
-                              [activeProject.id]: prevPrimary,
-                            }));
-                          }}
-                          className="reynr-icon-btn"
-                          title={tr(settings.language, "좌우 패인 교체", "Swap panes")}
+                          onClick={swapPanes}
+                          className="reynr-icon-btn @max-[420px]:hidden!"
+                          title={tr(settings.language, "자리 바꾸기", "Swap places")}
                         >
                           <LineIcon name="swap" />
                         </button>
                       </>
                     )}
+                    <button
+                      type="button"
+                      onClick={(e) => openMenuBelow(e.currentTarget, splitMenu())}
+                      className="reynr-icon-btn"
+                      data-on={split !== null}
+                      aria-haspopup="menu"
+                      aria-label={t(settings.language, "splitView")}
+                      title={tr(settings.language, "화면 나누기", "Split view")}
+                    >
+                      <LineIcon name={split === "down" ? "splitDown" : "split"} />
+                      {!split && <span>{t(settings.language, "splitView")}</span>}
+                    </button>
                     <button
                       type="button"
                       onClick={() => requestClose(s.id)}
@@ -2069,7 +2180,7 @@ export default function App() {
                   palette={settings.palette}
                   lang={settings.language}
                   visible={isVisible}
-                  layoutKey={`${splitOpen}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
+                  layoutKey={`${split}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
                   focusRequest={
                     s.id === activeSessionId && isVisible && !answers && !fileTabs.active && !dialogOpen
                       ? focusTick
@@ -2077,6 +2188,7 @@ export default function App() {
                   }
                   onStatusChange={(u) => handleStatusChange(s.id, u)}
                   onUrlDetected={(url) => handleUrlDetected(s.id, url)}
+                  menu={() => paneMenu(s)}
                 />
                 {/* Covers the terminal, which keeps running at the same size underneath. */}
                 {answers && isVisible && (
@@ -2113,61 +2225,67 @@ export default function App() {
             );
           })}
 
-          {/* Helpful right split placeholder when split is enabled with only 1 session */}
-          {splitOpen && activeProject && activeProjectSessions.length === 1 && (
-            <div className="order-2 flex-1 flex flex-col min-w-0 min-h-0 border-l border-hairline text-zinc-100">
-              <div className="h-10 shrink-0 pl-3.5 pr-2 flex items-center justify-between text-xs">
-                <span className="text-zinc-400">{t(settings.language, "secondaryPane")}</span>
-                <button
-                  type="button"
-                  onClick={() => setSplitOpen(false)}
-                  className="text-zinc-400 hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800"
-                >
+          {split && (
+            <div
+              role="separator"
+              aria-orientation={split === "down" ? "horizontal" : "vertical"}
+              onPointerDown={dragSplit}
+              onDoubleClick={() => {
+                setRatio(0.5);
+                saveRatio(0.5);
+              }}
+              title={tr(settings.language, "끌어서 크기 조절 (두 번 누르면 반반)", "Drag to resize (double-click for equal halves)")}
+              className={`reynr-divider order-2 ${split === "down" ? "reynr-divider-down" : ""}`}
+            />
+          )}
+
+          {/* The second pane asks what to show in it. */}
+          {split && !effectiveSecondaryId && (
+            <div
+              className="order-3 flex flex-col min-w-0 min-h-0 text-zinc-100"
+              style={{ flex: `${1 - ratio} 1 0%` }}
+              onContextMenu={(e) => openMenu(e, splitMenu())}
+            >
+              <div className="min-h-10 shrink-0 pl-3.5 pr-2 flex items-center justify-end text-xs">
+                <button type="button" onClick={() => setSplit(null)} className="reynr-icon-btn">
                   {t(settings.language, "closeSplit")}
                 </button>
               </div>
-              <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-center">
-                <div className="max-w-xs space-y-3">
-                  <p className="text-xs text-zinc-400 leading-relaxed">
-                    {t(settings.language, "pickSecondaryHint")}
-                  </p>
-                  <div className="grid grid-cols-1 gap-2">
+              <div className="flex-1 min-h-0 overflow-y-auto px-6 pb-6 flex">
+                <div className="m-auto w-full max-w-xs">
+                  <h2 className="px-2.5 mb-2 text-[13px] font-medium">{t(settings.language, "pickSecondaryHint")}</h2>
+                  {activeProjectSessions
+                    .filter((s) => s.id !== activeSessionId)
+                    .map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => openBeside(s, split)}
+                        className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2 text-left text-[13px] text-zinc-200 hover:bg-zinc-800 transition"
+                      >
+                        <SessionKindIcon command={s.command} title={s.title} hasWorktree={Boolean(s.worktreePath)} />
+                        <span className="flex-1 truncate">{taskName(settings.language, s)}</span>
+                        <StatusMark status={s.status} lang={settings.language} unknown={isStatusUnknown(s)} />
+                      </button>
+                    ))}
+                  <h3 className="px-2.5 mt-4 mb-1 text-xs text-zinc-500">{tr(settings.language, "새로 시작", "Start new")}</h3>
+                  {[
+                    ...clis.filter((c) => c.installed).map((c) => ({ title: c.name, command: c.command as string | undefined })),
+                    { title: t(settings.language, "plainShell"), command: undefined },
+                  ].map(({ title, command }) => (
                     <button
+                      key={title}
                       type="button"
                       onClick={() =>
-                        launchSession(
-                          activeProject.id,
-                          t(settings.language, "devServer"),
-                          undefined,
-                          "npm run dev\r"
-                        )
+                        activeProject ? void launchSession(activeProject.id, title, command) : void launchQuickChat(title, command)
                       }
-                      className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs font-medium text-zinc-100 transition"
+                      className="w-full h-8 px-2.5 rounded-lg flex items-center gap-2 text-left text-[13px] text-zinc-200 hover:bg-zinc-800 transition"
                     >
-                      + {t(settings.language, "devServer")} (npm run dev)
+                      <SessionKindIcon command={command} />
+                      <span className="flex-1 truncate">{title}</span>
+                      <LineIcon name="plus" className="w-3.5 h-3.5 text-zinc-500" />
                     </button>
-                    {clis
-                      .filter((c) => c.installed)
-                      .map((cli) => (
-                        <button
-                          key={cli.id}
-                          type="button"
-                          onClick={() => launchSession(activeProject.id, cli.name, cli.command)}
-                          className="w-full py-2 px-3 rounded-md border border-zinc-700 bg-zinc-900 hover:border-zinc-600 hover:bg-zinc-800/60 text-xs font-medium text-zinc-100 transition"
-                        >
-                          + {cli.name}
-                        </button>
-                      ))}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        launchSession(activeProject.id, t(settings.language, "plainShell"))
-                      }
-                      className="w-full py-2 px-3 rounded-md border border-zinc-800 bg-zinc-900/50 hover:border-zinc-600 text-xs text-zinc-300 transition"
-                    >
-                      + {t(settings.language, "plainShell")}
-                    </button>
-                  </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -2408,6 +2526,12 @@ export default function App() {
                   lang={settings.language}
                   project={inspectedProject}
                   hasActiveSession={Boolean(activeSessionId)}
+                  onInsertPath={(path) => {
+                    if (!activeSessionId) return;
+                    showAnswers(activeSessionId, false);
+                    hideFiles();
+                    insertPath(activeSessionId, path);
+                  }}
                   findFile={findFile}
                   onFindFile={() => setFindFile(false)}
                   foundName={foundName}
@@ -2474,10 +2598,12 @@ export default function App() {
                         ...prev,
                         [activeProject.id]: existingReviewer.id,
                       }));
-                      setSplitOpen(true);
+                      setSplitByProject((prev) => ({ ...prev, [activeProject.id]: prev[activeProject.id] ?? "right" }));
                       sendPrompt(existingReviewer.id, prompt);
                     } else {
-                      setSplitOpen(true);
+                      // The reviewer comes to the front with the reviewed task beside it.
+                      setSecondarySessionByProject((prev) => ({ ...prev, [activeProject.id]: activeSessionId }));
+                      setSplitByProject((prev) => ({ ...prev, [activeProject.id]: prev[activeProject.id] ?? "right" }));
                       launchSession(
                         activeProject.id,
                         `${reviewerCli.name} (${tr(langRef.current, "리뷰", "Review")})`,
@@ -2663,6 +2789,7 @@ export default function App() {
           );
         })}
       </div>
+      <ContextMenu />
     </div>
   );
 }

@@ -5,10 +5,11 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { matchShortcut } from "../lib/shortcuts";
+import { openMenu, type MenuEntry } from "../lib/contextMenu";
+import { matchShortcut, showChord } from "../lib/shortcuts";
 import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
-import { markEntered, registerTerminal } from "../lib/terminalText";
+import { insertText, markEntered, registerTerminal } from "../lib/terminalText";
 import { assumeSent, outputMeansWork } from "../lib/workGuess";
 import { tr } from "../lib/i18n";
 import { loadCollabProjects } from "../lib/collab";
@@ -23,6 +24,7 @@ import {
   onPtyStatus,
   onPtyUrl,
   openExternalUrl,
+  readClipboardText,
   resizeSession,
   spawnSession,
   runInShell,
@@ -55,6 +57,8 @@ export interface TerminalPaneProps {
   onStatusChange?: (update: StatusUpdate) => void;
   onUrlDetected?: (url: string) => void;
   onExit?: (code: number | null) => void;
+  /** Rows of the right-click menu below those of the terminal itself. */
+  menu?: () => MenuEntry[];
 }
 
 // 밝은 테마에서는 배경 대비가 낮아 잘 안 보이므로 xterm 이 글자색을 대비 4.5:1 이상으로 보정한다.
@@ -94,12 +98,15 @@ export function TerminalPane({
   onStatusChange,
   onUrlDetected,
   onExit,
+  menu,
 }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  /** Address of the link under the mouse. */
+  const linkRef = useRef<string | null>(null);
   const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const suppressHeuristicUntilRef = useRef<number>(0);
 
@@ -138,15 +145,24 @@ export function TerminalPane({
         activate: (_event, uri) => void openExternalUrl(uri),
         hover: (_event, uri) => {
           container.title = uri;
+          linkRef.current = uri;
         },
-        leave: () => container.removeAttribute("title"),
+        leave: () => {
+          container.removeAttribute("title");
+          linkRef.current = null;
+        },
       },
     });
 
     const fitAddon = new FitAddon();
     const searchAddon = new SearchAddon();
-    const webLinksAddon = new WebLinksAddon((_event, uri) => {
-      void openExternalUrl(uri);
+    const webLinksAddon = new WebLinksAddon((_event, uri) => void openExternalUrl(uri), {
+      hover: (_event, uri) => {
+        linkRef.current = uri;
+      },
+      leave: () => {
+        linkRef.current = null;
+      },
     });
 
     term.loadAddon(fitAddon);
@@ -215,8 +231,7 @@ export function TerminalPane({
 
       if (isFind) {
         ev.preventDefault();
-        setSearchOpen(true);
-        requestAnimationFrame(() => searchInputRef.current?.focus());
+        openFind();
         return false;
       }
 
@@ -544,6 +559,47 @@ export function TerminalPane({
     };
   }, [focusRequest]);
 
+  const openFind = () => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
+
+  const openTerminalMenu = (e: React.MouseEvent<HTMLElement>) => {
+    const term = termRef.current;
+    if (!term) return;
+    const mac = isMacOS();
+    const key = (letter: string) => showChord(mac ? `Mod+${letter}` : `Mod+Shift+${letter}`);
+    const link = linkRef.current;
+    term.focus();
+    openMenu(e, [
+      ...(link
+        ? ([
+            { label: tr(lang, "링크 열기", "Open link"), onSelect: () => void openExternalUrl(link) },
+            { label: tr(lang, "링크 복사", "Copy link"), onSelect: () => void navigator.clipboard.writeText(link) },
+            "line",
+          ] satisfies MenuEntry[])
+        : []),
+      {
+        label: tr(lang, "복사", "Copy"),
+        keys: key("C"),
+        disabled: !term.hasSelection(),
+        onSelect: () => void navigator.clipboard.writeText(term.getSelection()),
+      },
+      {
+        label: tr(lang, "붙여넣기", "Paste"),
+        keys: key("V"),
+        onSelect: () => void readClipboardText().then((text) => text && insertText(sessionId, text)).catch(() => {}),
+      },
+      { label: tr(lang, "모두 선택", "Select all"), onSelect: () => term.selectAll() },
+      { label: tr(lang, "터미널에서 찾기", "Find in terminal"), keys: key("F"), onSelect: openFind },
+      "line",
+      ...(menu?.() ?? []),
+    ]);
+  };
+
+  /** Right clicks open the menu; xterm.js would hand them to the program or move its input field. */
+  const isMenuClick = (e: React.MouseEvent) => e.button === 2 || (e.button === 0 && e.ctrlKey && isMacOS());
+
   const handleFind = (direction: "next" | "prev") => {
     if (!searchQuery) return;
     if (direction === "next") {
@@ -614,6 +670,8 @@ export function TerminalPane({
       <div
         className="flex-1 min-h-0 min-w-0 pl-5 pr-3 pt-4 pb-2 flex flex-col"
         onClick={() => termRef.current?.focus()}
+        onMouseDownCapture={(e) => isMenuClick(e) && e.stopPropagation()}
+        onContextMenuCapture={openTerminalMenu}
       >
         <div ref={containerRef} className="flex-1 min-h-0 min-w-0 overflow-hidden" />
       </div>

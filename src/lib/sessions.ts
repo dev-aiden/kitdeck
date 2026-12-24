@@ -2,6 +2,7 @@ import { tr } from "./i18n";
 import { folderNameFromPath, normalizePathKey, type Project } from "./projects";
 import type { UiLanguage } from "./settings";
 import type { AgentStatus, SessionMeta } from "./tauri";
+import { savedTaskName } from "./taskNames";
 
 // Stored in saved data and in running daemons, so it keeps the former app name.
 const QUICK_FOLDER_KEY = "reynr.quickFolder.v1";
@@ -29,6 +30,8 @@ export interface TerminalSession {
   id: string;
   projectId: string;
   title: string;
+  /** Given by the user, shown instead of the title. */
+  name?: string;
   cwd: string;
   command?: string;
   /** Extra arguments for this start only, e.g. to continue the last conversation. */
@@ -89,6 +92,7 @@ export function sessionsFromMetas(
     const status = meta.status?.status ?? "idle";
     const base = {
       id: meta.session_id,
+      name: savedTaskName(meta.session_id),
       cwd: meta.cwd,
       command: meta.command ?? undefined,
       modelArgs: meta.model_args,

@@ -126,6 +126,12 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - `writeSession`은 세션마다 부른 순서대로 보낸다
 - 터미널이 앞에 나오면 커서를 돌려준다(`focusRequest`)
 
+## 화면 나누기와 우클릭 메뉴 (`lib/split.ts`, `lib/contextMenu.ts`, `ContextMenu.tsx`)
+- 나누기는 프로젝트마다 따로다. 두 번째 칸에 무엇을 띄울지는 사용자가 고른다. 앱이 대신 고르지 않는다. 칸이 좁으면 제목 줄의 버튼 일부를 숨기므로 숨기는 것은 우클릭 메뉴에도 있어야 한다
+- 메뉴는 창에 하나이고 `openMenu`로 연다. 터미널의 우클릭은 xterm.js와 터미널 속 프로그램에 넘기지 않는다. 입력칸과 고른 글자가 아닌 곳에서는 웹뷰의 기본 메뉴(새로 고침이 들어 있다)를 막는다
+- 메뉴의 붙여넣기만 `read_clipboard_text`로 앱이 클립보드를 읽는다. 단축키 붙여넣기는 그대로 웹뷰에 맡긴다
+- 작업 이름은 `reynr.taskNames.v1`에 따로 둔다. 세션의 `title`을 바꾸면 터미널이 다시 시작된다. 화면에는 `taskName`으로 보여 준다
+
 ## 단축키 (`lib/shortcuts.ts`, `ShortcutsSettings.tsx`)
 - 단축키는 `SHORTCUTS` 한 곳에만 정한다. 터미널이 비켜 줄 키, 앱이 할 일, 목록과 버튼 설명의 키 표시가 모두 여기서 나온다. 화면에 키를 직접 적지 않고 `shortcutText`·`withShortcut`을 쓴다
 - Windows에서 Shift 없는 Ctrl+글자는 터미널 프로그램의 키이므로 기본값으로 쓰지 않는다(예외: Ctrl+K). 테스트가 확인한다

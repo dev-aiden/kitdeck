@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { displaySessionTitle, tr } from "../lib/i18n";
+import { tr } from "../lib/i18n";
+import { taskName } from "../lib/taskNames";
 import type { TerminalSession } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
 import { replyCli } from "../lib/terminalText";
@@ -75,7 +76,7 @@ export function RenewDialog({ lang, sessions, onRenew, onClose }: RenewDialogPro
         {working.length > 0 && (
           <p className="text-[13px] text-amber-300 leading-relaxed">
             {tr(lang, "지금 하던 일이 중단됩니다: ", "This interrupts work in progress: ")}
-            {working.map((s) => displaySessionTitle(lang, s.title)).join(", ")}
+            {working.map((s) => taskName(lang, s)).join(", ")}
           </p>
         )}
         {error && <p role="alert" className="text-xs text-rose-300 leading-relaxed">{error}</p>}
