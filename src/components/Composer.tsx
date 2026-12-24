@@ -15,13 +15,15 @@ export interface ComposerProps {
   status: AgentStatus;
   /** Changes when the keyboard should come here; null while something else is in front. */
   focusRequest: number | null;
+  /** Text size against the normal one. */
+  scale: number;
   onSent: (text: string) => void;
   onShowTerminal: () => void;
   onRenew: () => void;
 }
 
 /** Types into the agent's own terminal. Questions the CLI asks are answered there, never here. */
-export function Composer({ lang, sessionId, status, focusRequest, onSent, onShowTerminal, onRenew }: ComposerProps) {
+export function Composer({ lang, sessionId, status, focusRequest, scale, onSent, onShowTerminal, onRenew }: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(sessionId) ?? "");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -42,7 +44,7 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
     if (!box) return;
     box.style.height = "auto";
     box.style.height = `${box.scrollHeight}px`;
-  }, [text]);
+  }, [text, scale]);
 
   const busy = status === "working" || status === "blocked";
   const canSend = text.trim() !== "" && !busy && !sending;
@@ -131,7 +133,7 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
             aria-label={tr(lang, "지시 입력", "Your message")}
             placeholder={tr(lang, "시킬 일이나 질문을 쓰세요", "Write a task or a question")}
             title={tr(lang, "Enter로 보내기, Shift+Enter로 줄바꿈", "Enter to send, Shift+Enter for a new line")}
-            className="flex-1 min-w-0 max-h-48 py-1 resize-none bg-transparent text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            className="flex-1 min-w-0 max-h-48 py-1 resize-none bg-transparent reynr-chat-text leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
           <button
             type="button"

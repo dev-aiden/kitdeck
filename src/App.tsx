@@ -61,6 +61,7 @@ import {
 import { movedArgs, shownConversations, startedAgain } from "./lib/renew";
 import { RenewDialog } from "./components/RenewDialog";
 import {
+  DEFAULT_SETTINGS,
   loadSettings,
   resolveTerminalFontCss,
   resolveTheme,
@@ -1429,7 +1430,7 @@ export default function App() {
       setFontSize((n) => Math.max(10, n - 1));
     } else if (!e.shiftKey && isKey("0", "Digit0", "Numpad0")) {
       e.preventDefault();
-      setFontSize(() => 13);
+      setFontSize(() => DEFAULT_SETTINGS.fontSize);
     }
   };
   useEffect(() => {
@@ -2283,6 +2284,7 @@ export default function App() {
                       agentBusy={isFolderBusy(s.cwd)}
                       jump={jump?.sessionId === s.id ? jump : null}
                       focusRequest={s.id === activeSessionId && !fileTabs.active && !dialogOpen ? focusTick : null}
+                      scale={fontSize / DEFAULT_SETTINGS.fontSize}
                       onShowTerminal={() => showAnswers(s.id, false)}
                       onRenew={() => setRenewing(true)}
                       onOpenChange={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}

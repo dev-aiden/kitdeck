@@ -492,7 +492,7 @@ input[type="checkbox"] {
 }
 .reynr-inline-diff {
   --editor-font: var(--font-mono);
-  --editor-size: 12px;
+  --editor-size: calc(12px * var(--chat-scale, 1));
   background: var(--color-zinc-950);
 }
 .reynr-inline-diff .cm-editor {
@@ -586,9 +586,14 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
   background: var(--color-raised);
 }
 
+/* What the person wrote. The chat follows the text size setting. */
+.reynr-chat-text {
+  font-size: calc(14px * var(--chat-scale, 1));
+}
+
 /* An agent's answer as a page (Markdown.tsx). */
 .reynr-prose {
-  font-size: 14.5px;
+  font-size: calc(14.5px * var(--chat-scale, 1));
   line-height: 1.75;
   color: var(--color-zinc-200);
   overflow-wrap: anywhere;
@@ -612,19 +617,19 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
 }
 
 .reynr-prose h1 {
-  font-size: 20px;
+  font-size: 1.38em;
 }
 
 .reynr-prose h2 {
-  font-size: 17.5px;
+  font-size: 1.21em;
 }
 
 .reynr-prose h3 {
-  font-size: 15.5px;
+  font-size: 1.07em;
 }
 
 .reynr-prose h4 {
-  font-size: 14.5px;
+  font-size: 1em;
 }
 
 .reynr-prose strong {
@@ -728,7 +733,7 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12.5px;
+  font-size: 0.86em;
   font-weight: 600;
   color: var(--tone);
 }
@@ -742,7 +747,7 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
 .reynr-prose table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: 0.93em;
   line-height: 1.6;
 }
 
@@ -783,7 +788,7 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
   padding: 6px 15px 14px;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--chat-scale, 1));
   line-height: 1.7;
   color: var(--color-zinc-200);
   font-variant-ligatures: none;
@@ -843,7 +848,7 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
   padding: 6px 15px 14px;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--chat-scale, 1));
   line-height: 1.7;
 }
 

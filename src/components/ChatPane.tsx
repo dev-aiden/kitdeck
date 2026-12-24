@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { WorkSummary } from "./Activity";
 import { Composer } from "./Composer";
 import { LineIcon, StatusMark } from "./Icons";
@@ -26,6 +26,8 @@ export interface ChatPaneProps {
   jump: { direction: -1 | 1; seq: number } | null;
   /** Changes when the keyboard should go to the question box; null while something else is in front. */
   focusRequest: number | null;
+  /** Text size against the normal one. */
+  scale: number;
   onShowTerminal: () => void;
   onRenew: () => void;
   onOpenChange: (path: string, checkpoint: CheckpointCompare) => void;
@@ -47,6 +49,7 @@ export default function ChatPane({
   agentBusy,
   jump,
   focusRequest,
+  scale,
   onShowTerminal,
   onRenew,
   onOpenChange,
@@ -96,6 +99,7 @@ export default function ChatPane({
   return (
     <div
       className="absolute inset-0 z-[5] flex flex-col bg-zinc-900 text-zinc-100"
+      style={{ "--chat-scale": scale } as CSSProperties}
       tabIndex={-1}
       aria-label={tr(lang, "채팅", "Chat")}
     >
@@ -222,6 +226,7 @@ export default function ChatPane({
         sessionId={sessionId}
         status={status}
         focusRequest={focusRequest}
+        scale={scale}
         onSent={(text) => setSent({ text, after: lastPrompt })}
         onShowTerminal={onShowTerminal}
         onRenew={onRenew}
@@ -235,7 +240,7 @@ function Asked({ text }: { text: string }) {
   return (
     <p
       title={text}
-      className="mb-4 ml-auto w-fit max-w-[78%] px-4 py-2.5 rounded-2xl bg-zinc-800 text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap break-words line-clamp-[10]"
+      className="mb-4 ml-auto w-fit max-w-[78%] px-4 py-2.5 rounded-2xl bg-zinc-800 reynr-chat-text leading-relaxed text-zinc-100 whitespace-pre-wrap break-words line-clamp-[10]"
     >
       {text}
     </p>
