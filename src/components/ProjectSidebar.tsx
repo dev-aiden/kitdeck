@@ -14,6 +14,7 @@ import {
   type TerminalSession,
 } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
+import { FinishUpdate } from "./FinishUpdate";
 import { revealLabel, revealPath, type DetectedCli, type SessionMeta } from "../lib/tauri";
 
 export interface ProjectSidebarProps {
@@ -34,6 +35,9 @@ export interface ProjectSidebarProps {
   /** Changes when a task finished, which is when the figures move. */
   usageRefresh: number;
   onOpenSettings: () => void;
+  /** The tasks still run in the version from before an update. */
+  outdated: boolean;
+  onRenew: () => void;
   onAddProject: () => void;
   onRemoveProject: (projectId: string) => void;
   onSelectProject: (projectId: string) => void;
@@ -74,6 +78,8 @@ export function ProjectSidebar({
   showUsage,
   usageRefresh,
   onOpenSettings,
+  outdated,
+  onRenew,
   onAddProject,
   onRemoveProject,
   onSelectProject,
@@ -98,6 +104,7 @@ export function ProjectSidebar({
   const quickChatSessions = sessions.filter((s) => s.projectId === QUICK_CHAT_PROJECT_ID);
 
   // Multi-expand state: all projects start expanded so users can monitor multiple projects at once.
+  const [later, setLater] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () => new Set(projects.map((p) => p.id))
   );
@@ -543,11 +550,13 @@ export function ProjectSidebar({
         )}
       </div>
 
+      {outdated && !later && <FinishUpdate lang={lang} onRenew={onRenew} onLater={() => setLater(true)} />}
       {showUsage && <UsageMeter lang={lang} refresh={usageRefresh} />}
       <div className="px-1.5 py-1 flex items-center gap-0.5 shrink-0">
         <button type="button" onClick={onOpenSettings} className="reynr-icon-btn flex-1 !justify-start">
           <LineIcon name="sliders" />
           {isKo ? "설정" : "Settings"}
+          {outdated && later && <span className="ml-auto text-xs text-amber-300">{isKo ? "교체 필요" : "Switch"}</span>}
         </button>
         <button
           type="button"

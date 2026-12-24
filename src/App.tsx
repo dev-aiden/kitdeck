@@ -79,6 +79,7 @@ import {
   isMacOS,
   killSession,
   listInterruptedSessions,
+  daemonOutdated,
   listSessions,
   mergeGitWorktree,
   onHistorySaved,
@@ -757,6 +758,10 @@ export default function App() {
   const showNoticeRef = useRef<(title: string, body: string, kind?: InAppToast["kind"]) => void>(() => {});
   const [renewing, setRenewing] = useState(false);
   const [renewals, setRenewals] = useState(0);
+  const [outdated, setOutdated] = useState(false);
+  useEffect(() => {
+    void daemonOutdated().then(setOutdated).catch(() => {});
+  }, [renewals]);
   const handleShutdownDaemon = useCallback(() => {
     void shutdownDaemon().then(() => {
       setSessions([]);
@@ -1825,7 +1830,9 @@ export default function App() {
           onInstallCli={setInstallDialog}
           showUsage={settings.showUsage}
           usageRefresh={sessions.filter((s) => s.status === "working").length}
-          onOpenSettings={() => setSettingsTab("look")}
+          onOpenSettings={() => setSettingsTab(outdated ? "general" : "look")}
+          outdated={outdated && sessions.length > 0}
+          onRenew={() => setRenewing(true)}
           onAddProject={() => void handleAddProject()}
           onRemoveProject={requestRemoveProject}
           onSelectProject={(projectId) => setActiveProjectId(projectId)}

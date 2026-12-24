@@ -328,10 +328,17 @@ async function main() {
       const live = await sessions().catch((e) => e.message);
       console.log("sessions after the update", JSON.stringify(live).slice(0, 400));
       await picture("after the update");
-      await side().getByRole("button", { name: "설정" }).click();
-      await page.getByRole("dialog", { name: "설정" }).getByRole("button", { name: /^일반/ }).click();
-      const renew = page.getByRole("button", { name: "새 버전으로 바꾸고 이어하기" });
+      const notice = side().getByRole("region", { name: "업데이트 마치기" });
+      const renew = page.getByRole("dialog", { name: "설정" }).getByRole("button", { name: "새 버전으로 바꾸고 이어하기" });
+      const old = await until(() => notice.isVisible(), 3);
+      if (old) {
+        await notice.getByRole("button", { name: "나중에" }).click();
+        ok("still marked after Later", await until(() => side().getByText("교체 필요").isVisible(), 3));
+      }
+      await side().getByRole("button", { name: /^설정/ }).click();
+      if (!old) await page.getByRole("dialog", { name: "설정" }).getByRole("button", { name: /^일반/ }).click();
       await sleep(800);
+      ok("the notice and settings agree", (await renew.count()) === (old ? 1 : 0));
       const resume = side().getByRole("button", { name: /모두 이어하기/ });
       if (await renew.count()) {
         await renew.click();
