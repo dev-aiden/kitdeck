@@ -7,6 +7,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { openMenu, type MenuEntry } from "../lib/contextMenu";
 import { matchShortcut, showChord } from "../lib/shortcuts";
+import { attachColorNotice } from "../lib/colorNotice";
 import { attachEnterKeys } from "../lib/enterKeys";
 import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
@@ -103,6 +104,7 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   // Only what it is started with matters here. What runs later must not start it again.
   const command = useRef(runsNow).current;
+  const colorNoticeRef = useRef<ReturnType<typeof attachColorNotice> | null>(null);
   const runsNowRef = useRef(runsNow);
   runsNowRef.current = runsNow;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -194,6 +196,8 @@ export function TerminalPane({
     const mac = isMacOS();
     const windows = isWindows();
     const hangul = attachHangulInput(term, container);
+    const colorNotice = attachColorNotice(term);
+    colorNoticeRef.current = colorNotice;
     const enterKeys = attachEnterKeys(term, () => replyCli(runsNowRef.current) === "claude");
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
@@ -487,6 +491,8 @@ export function TerminalPane({
       unregister();
       hangul.dispose();
       enterKeys.dispose();
+      colorNotice.dispose();
+      colorNoticeRef.current = null;
       dataDisposable.dispose();
       unlistenOutput?.();
       unlistenStatus?.();
@@ -526,6 +532,7 @@ export function TerminalPane({
       terminalTheme(palette, themeMode);
     termRef.current.options.minimumContrastRatio = MIN_CONTRAST[themeMode];
     termRef.current.options.fontWeight = themeMode === "dark" ? 450 : 400;
+    colorNoticeRef.current?.changed(themeMode === "dark");
   }, [themeMode, palette]);
 
   // Refit when pane becomes visible or split/panel layout changes — without firing redundant SIGWINCH

@@ -63,6 +63,22 @@ fn usage_settings(own: Option<&Value>, command: &str) -> Value {
     json!({ "statusLine": line })
 }
 
+/// The colours of Claude Code follow the terminal, or a question would lie on a dark ground in a
+/// light window. A theme made for other needs, such as colour blindness, stays.
+fn follows_terminal(theme: Option<&str>) -> bool {
+    matches!(theme, None | Some("dark" | "light"))
+}
+
+fn claude_theme(settings: Option<&Value>) -> Option<String> {
+    let text = |v: &Value| v["theme"].as_str().map(str::to_string);
+    // Older versions kept it in this file.
+    let older = || {
+        let dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(home)?;
+        read_json(&dir.join(".claude.json"))
+    };
+    settings.and_then(text).or_else(|| older().as_ref().and_then(text))
+}
+
 pub fn extras(command: Option<&str>, collab: bool, usage: bool) -> Extras {
     let mut extras = Extras::default();
     let dir = endpoint_file_path().with_file_name("guide");
@@ -77,8 +93,12 @@ pub fn extras(command: Option<&str>, collab: bool, usage: bool) -> Extras {
     let guide_saved = collab && write_private(&dir.join("AGENTS.md"), &guide()).is_ok();
     match command {
         Some("claude") => {
+            let own = claude_dir().and_then(|d| read_json(&d.join("settings.json")));
+            let mut settings = json!({});
+            if follows_terminal(claude_theme(own.as_ref()).as_deref()) {
+                settings["theme"] = json!("auto");
+            }
             if usage {
-                let own = claude_dir().and_then(|d| read_json(&d.join("settings.json")));
                 let own = own.as_ref().and_then(|s| s.get("statusLine"));
                 let bin = if cfg!(windows) {
                     shown("bin/reynr.cmd").replace('\\', "/")
@@ -87,11 +107,13 @@ pub fn extras(command: Option<&str>, collab: bool, usage: bool) -> Extras {
                 };
                 // On Windows it is not known which shell would run the user's own line.
                 let possible = !cfg!(windows) || (own.is_none() && !bin.contains(' '));
-                let settings = usage_settings(own, &format!("{bin} usage"));
-                let file = endpoint_file_path().with_file_name("claude.json");
-                if possible && write_private(&file, &settings.to_string()).is_ok() {
-                    extras.args.extend(["--settings".into(), shown("claude.json")]);
+                if possible {
+                    settings["statusLine"] = usage_settings(own, &format!("{bin} usage"))["statusLine"].take();
                 }
+            }
+            let file = endpoint_file_path().with_file_name("claude.json");
+            if settings != json!({}) && write_private(&file, &settings.to_string()).is_ok() {
+                extras.args.extend(["--settings".into(), shown("claude.json")]);
             }
             if guide_saved {
                 extras.args.extend(["--append-system-prompt-file".into(), shown("guide/AGENTS.md")]);
@@ -155,6 +177,13 @@ mod tests {
         let line = &usage_settings(Some(&own), "reynr usage")["statusLine"];
         assert_eq!((&line["command"], &line["padding"]), (&json!("reynr usage"), &json!(2)));
         assert_eq!(usage_settings(None, "x")["statusLine"]["type"], "command");
+    }
+
+    #[test]
+    fn only_plain_themes_follow_the_terminal() {
+        assert!([None, Some("dark"), Some("light")].into_iter().all(follows_terminal));
+        assert!(!["auto", "dark-daltonized", "light-ansi", "custom:mine"].into_iter().any(|t| follows_terminal(Some(t))));
+        assert_eq!(claude_theme(Some(&json!({ "theme": "dark-ansi" }))).as_deref(), Some("dark-ansi"));
     }
 
     #[test]
