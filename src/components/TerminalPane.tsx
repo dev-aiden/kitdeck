@@ -105,6 +105,8 @@ export function TerminalPane({
   // Only what it is started with matters here. What runs later must not start it again.
   const command = useRef(runsNow).current;
   const colorNoticeRef = useRef<ReturnType<typeof attachColorNotice> | null>(null);
+  const themeModeRef = useRef(themeMode);
+  themeModeRef.current = themeMode;
   const runsNowRef = useRef(runsNow);
   runsNowRef.current = runsNow;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -196,9 +198,11 @@ export function TerminalPane({
     const mac = isMacOS();
     const windows = isWindows();
     const hangul = attachHangulInput(term, container);
-    const colorNotice = attachColorNotice(term);
-    colorNoticeRef.current = colorNotice;
-    const enterKeys = attachEnterKeys(term, () => replyCli(runsNowRef.current) === "claude");
+    const isClaude = () => replyCli(runsNowRef.current) === "claude";
+    // What it asked the terminal when it started may be too far back to be read again.
+    const askedBefore = () => reattached && isClaude();
+    const colorNotice = attachColorNotice(term, askedBefore);
+    const enterKeys = attachEnterKeys(term, isClaude, askedBefore);
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
     term.attachCustomKeyEventHandler((ev) => {
@@ -440,10 +444,13 @@ export function TerminalPane({
             if (attached.meta.status?.source === "osc") oscSupported = true;
             if (attached.data) {
               replaying = true;
-              term.write(attached.data, () => {
-                replaying = false;
-              });
+              await new Promise<void>((done) => term.write(attached.data, done));
+              replaying = false;
             }
+            if (disposed) return;
+            // The theme may have changed while Reynr was closed.
+            colorNotice.changed(themeModeRef.current === "dark");
+            colorNoticeRef.current = colorNotice;
             void resizeSession(sessionId, term.cols || 80, term.rows || 24);
           }
         } else {
@@ -462,6 +469,7 @@ export function TerminalPane({
             collab: loadCollabProjects().includes(projectId),
             usage: loadSettings().showUsage,
           });
+          if (!disposed) colorNoticeRef.current = colorNotice;
           if (initialInput && !disposed) {
             const delayMs = command ? 1500 : 250;
             setTimeout(() => {

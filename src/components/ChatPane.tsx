@@ -9,6 +9,7 @@ import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import type { AgentStatus } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
+import { stillPending, type SentMessage } from "../lib/sentMessages";
 import { readEarlier, useConversation } from "../lib/useConversation";
 
 const REFRESH_MS = 3000;
@@ -64,20 +65,21 @@ export default function ChatPane({
   }, [lastPrompt]);
 
   // Shown until the CLI has written the question to its record.
-  const [sent, setSent] = useState<{ text: string; after: string | null } | null>(null);
-  const pending = sent && sent.after === lastPrompt ? sent.text : null;
+  const [sent, setSent] = useState<SentMessage[]>([]);
+  const pending = stillPending(sent, turns);
+  const starting = pending.some((m) => !m.waiting);
   const pendingRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (pending === null) return;
-    pendingRef.current?.scrollIntoView({ block: "start" });
+    if (pending.length === 0) return;
+    pendingRef.current?.scrollIntoView({ block: starting ? "start" : "end" });
     // Commands like /clear never get an answer.
     if (status === "working" || status === "blocked") return;
-    const timer = setTimeout(() => setSent(null), 8000);
+    const timer = setTimeout(() => setSent([]), 8000);
     return () => clearTimeout(timer);
-  }, [pending, status]);
+  }, [pending.length, starting, status]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending !== null);
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0);
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
 
@@ -117,7 +119,7 @@ export default function ChatPane({
       tabIndex={-1}
       aria-label={tr(lang, "채팅", "Chat")}
     >
-      {turns.length > 0 || pending !== null ? (
+      {turns.length > 0 || pending.length > 0 ? (
         <div className="relative flex-1 min-h-0 flex flex-col">
         {turns.length > 1 && (
           <div className="reynr-chat-jump absolute z-10 top-1 right-3 flex">
@@ -172,7 +174,7 @@ export default function ChatPane({
                   <WorkSummary
                     lang={lang}
                     turn={turn}
-                    working={last && pending === null && (status === "working" || status === "blocked")}
+                    working={last && !starting && (status === "working" || status === "blocked")}
                   />
                   {turn.reply ? (
                     <>
@@ -201,12 +203,25 @@ export default function ChatPane({
                 </article>
               );
             })}
-            {pending !== null && (
-              <article ref={pendingRef} className="pt-9 pb-12 min-h-full">
-                <Asked text={pending} />
-                <StatusMark status="working" lang={lang} />
+            {pending.map((m, i) => (
+              <article
+                key={`${m.after}:${i}`}
+                ref={i === pending.length - 1 ? pendingRef : undefined}
+                className={m.waiting ? "pb-3" : "pt-9 pb-12 min-h-full"}
+              >
+                <Asked text={m.text} />
+                {m.waiting ? (
+                  <p
+                    title={tr(lang, "하던 일이 한 단계 끝나면 이어서 전달됩니다.", "The agent takes it up after its current step.")}
+                    className="-mt-2 text-right text-xs text-zinc-500"
+                  >
+                    {tr(lang, "대기 중", "Waiting")}
+                  </p>
+                ) : (
+                  <StatusMark status="working" lang={lang} />
+                )}
               </article>
-            )}
+            ))}
           </div>
         </div>
         </div>
@@ -258,7 +273,9 @@ export default function ChatPane({
         status={status}
         focusRequest={focusRequest}
         scale={scale}
-        onSent={(text) => setSent({ text, after: lastPrompt })}
+        onSent={(text) =>
+          setSent([...pending, { text, after: turns[turns.length - 1]?.at ?? null, waiting: status === "working" }])
+        }
         onShowTerminal={onShowTerminal}
         onRenew={onRenew}
       />

@@ -195,6 +195,19 @@ fn claude_agent_entries(line: &Value) -> Vec<Entry> {
     }
     let content = &line["message"]["content"];
     match str_at(line, "/type") {
+        // What the user sent while it was working. Messages of other kinds are queued the same way.
+        "attachment" if str_at(line, "/attachment/type") == "queued_command" => {
+            let queued = &line["attachment"];
+            let by_user = queued["origin"].is_null() || str_at(queued, "/origin/kind") == "human";
+            let text = match &queued["prompt"] {
+                Value::String(s) => s.clone(),
+                blocks => blocks.as_array().into_iter().flatten().map(|b| str_at(b, "/text")).collect::<Vec<_>>().join("\n\n"),
+            };
+            match typed_text(&text) {
+                Some(text) if by_user && str_at(queued, "/commandMode") == "prompt" => vec![Entry::Prompt(text.to_string())],
+                _ => Vec::new(),
+            }
+        }
         "user" => {
             let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
             let mut entries: Vec<Entry> = blocks
@@ -1040,6 +1053,19 @@ mod tests {
 
     fn claude_says(blocks: Value) -> Value {
         json!({"type":"assistant","message":{"role":"assistant","content":blocks}})
+    }
+
+    #[test]
+    fn shows_what_the_user_sent_to_claude_while_it_worked() {
+        let queued = |mode: &str, kind: &str| {
+            let line = json!({ "type": "attachment", "attachment": {
+                "type": "queued_command", "prompt": "also the tests", "commandMode": mode, "origin": { "kind": kind },
+            }});
+            claude_entries(&line).into_iter().filter_map(|e| if let Entry::Prompt(p) = e { Some(p) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(queued("prompt", "human"), ["also the tests"]);
+        assert!(queued("task-notification", "human").is_empty());
+        assert!(queued("prompt", "task-notification").is_empty());
     }
 
     #[test]

@@ -46,7 +46,8 @@ export function Composer({ lang, sessionId, status, focusRequest, scale, onSent,
     box.style.height = `${box.scrollHeight}px`;
   }, [text, scale]);
 
-  const busy = status === "working" || status === "blocked";
+  // Enter would answer the question. While it works, the CLI keeps the text for its next step.
+  const busy = status === "blocked";
   const canSend = text.trim() !== "" && !busy && !sending;
   const sendingRef = useRef(false);
   const send = async (afterDraft = false) => {
@@ -87,11 +88,7 @@ export function Composer({ lang, sessionId, status, focusRequest, scale, onSent,
 
   const hint =
     error ??
-    (text.trim() && status === "working"
-      ? tr(lang, "답변이 끝나면 보낼 수 있습니다", "You can send this when the answer is finished")
-      : text.trim() && status === "blocked"
-        ? tr(lang, "에이전트의 확인 질문에 먼저 답해 주세요", "Answer the agent's question first")
-        : null);
+    (text.trim() && busy ? tr(lang, "에이전트의 확인 질문에 먼저 답해 주세요", "Answer the agent's question first") : null);
 
   return (
     <div className="shrink-0 px-7 pt-2 pb-1">

@@ -211,6 +211,9 @@ struct Mail {
     /// None for answers, which nobody waits for.
     ask: Option<Ask>,
     text: String,
+    /// Written by the user in the app. All CLIs take such text while they work, and keep it for the
+    /// next step. What agents send each other waits for the end of the turn.
+    by_user: bool,
 }
 
 /// What is needed to know when an agent's input box is free.
@@ -249,7 +252,7 @@ impl Mailbox {
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn with_request(text: String, ask: Option<Ask>) -> Self {
         let mut mailbox = Self::new(None);
-        mailbox.inbox.push_back(Mail { ask, text });
+        mailbox.inbox.push_back(Mail { ask, text, by_user: false });
         mailbox
     }
 
@@ -261,6 +264,8 @@ impl Mailbox {
         }
         let text = match data.strip_prefix("\x1b[200~") {
             Some(pasted) => pasted,
+            // Ctrl+Enter sends too.
+            None if data == "\x1b[13;5u" => "\r",
             // Arrow keys, mouse and focus reports.
             None if data.starts_with('\x1b') => return false,
             None => data,
@@ -316,9 +321,11 @@ impl Mailbox {
         &self,
         status: Option<(&AgentStatus, &StatusSource)>,
         screen: impl Fn() -> String,
+        by_user: bool,
     ) -> Result<(), &'static str> {
         match status {
             Some((AgentStatus::Blocked, _)) => return Err("reynr:prompt-question"),
+            Some((AgentStatus::Working, StatusSource::Osc)) if by_user && self.had_turn => {}
             Some((AgentStatus::Working, _)) => return Err("reynr:prompt-busy"),
             Some((_, StatusSource::Osc)) => {}
             _ => return Err("reynr:prompt-unknown"),
@@ -343,7 +350,7 @@ impl Mailbox {
     }
 
     fn ready(&self, status: Option<(&AgentStatus, &StatusSource)>, screen: impl Fn() -> String) -> bool {
-        !self.inbox.is_empty() && self.free(status, screen).is_ok()
+        !self.inbox.is_empty() && self.free(status, screen, self.inbox.iter().any(|m| m.by_user)).is_ok()
     }
 }
 
@@ -378,12 +385,12 @@ pub fn prompt(
         return Err("reynr:prompt-shell".into());
     }
     let status = sess.meta.status.as_ref().map(|s| (&s.status, &s.source));
-    match sess.mail.free(status, || sess.replay.snapshot()) {
+    match sess.mail.free(status, || sess.replay.snapshot(), true) {
         // The user wants it sent together with what the terminal already holds.
         Err("reynr:prompt-draft") if after_draft => sess.mail.draft = 0,
         free => free?,
     }
-    sess.mail.inbox.push_back(Mail { ask: None, text });
+    sess.mail.inbox.push_back(Mail { ask: None, text, by_user: true });
     sess.mail.guided |= guide;
     let project = sess.meta.project_id.clone();
     state.agent_requests.remove(&project);
@@ -548,6 +555,7 @@ pub fn handle(
             let mail = Mail {
                 ask: Some(Ask { reply_to: from.to_string(), request }),
                 text: request_text(ko, Some(&me), by_user, &text),
+                by_user: false,
             };
             if let Some(sess) = guard.sessions.get_mut(&to.session_id) {
                 sess.mail.inbox.push_back(mail);
@@ -705,7 +713,7 @@ pub(crate) fn closed(state: &mut DaemonState, gone: &mut LiveSession) {
     for ask in asks {
         state.board.set_state(&gone.meta.project_id, ask.request, RequestState::Closed, None);
         if let Some(sess) = state.sessions.get_mut(&ask.reply_to) {
-            sess.mail.inbox.push_back(Mail { ask: None, text: text.clone() });
+            sess.mail.inbox.push_back(Mail { ask: None, text: text.clone(), by_user: false });
         }
     }
     state.broadcast(DaemonResponse::BoardChanged { project_id: gone.meta.project_id.clone() });
@@ -734,7 +742,7 @@ pub fn report_back(state: Arc<Mutex<DaemonState>>, done: String, waiting: Vec<As
         for ask in waiting {
             guard.board.set_state(&meta.project_id, ask.request, RequestState::Done, answer.clone());
             if let Some(sess) = guard.sessions.get_mut(&ask.reply_to) {
-                sess.mail.inbox.push_back(Mail { ask: None, text: text.clone() });
+                sess.mail.inbox.push_back(Mail { ask: None, text: text.clone(), by_user: false });
             }
         }
         guard.broadcast(DaemonResponse::BoardChanged { project_id: meta.project_id.clone() });
@@ -749,7 +757,9 @@ pub fn deliver(state: &Arc<Mutex<DaemonState>>) {
         if !sess.mail.ready(status, || sess.replay.snapshot()) || sess.at_shell() {
             continue;
         }
-        let mails: Vec<Mail> = sess.mail.inbox.drain(..).collect();
+        let working = matches!(status, Some((AgentStatus::Working, _)));
+        let (mails, later): (Vec<Mail>, Vec<Mail>) = sess.mail.inbox.drain(..).partition(|m| m.by_user || !working);
+        sess.mail.inbox.extend(later);
         let text = mails.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n");
         let _ = sess.writer.write_all(format!("\x1b[200~{text}\x1b[201~").as_bytes());
         let _ = sess.writer.flush();
@@ -768,6 +778,14 @@ pub fn deliver(state: &Arc<Mutex<DaemonState>>) {
                         let _ = sess.writer.write_all(b"\r");
                         let _ = sess.writer.flush();
                         sess.mail.entered = true;
+                        if working {
+                            // It goes into the running turn, so no new one will tell that it arrived.
+                            sess.mail.delivering = None;
+                        }
+                    } else if working {
+                        // The text waits in the input box, where the user finds it after answering.
+                        sess.mail.delivering = None;
+                        sess.mail.draft = 1;
                     }
                 }
             }
@@ -907,7 +925,7 @@ mod tests {
         let mut m = Mailbox::new(None);
         let osc = StatusSource::Osc;
         let blank = String::new;
-        m.inbox.push_back(Mail { ask: None, text: "hi".into() });
+        m.inbox.push_back(Mail { ask: None, text: "hi".into(), by_user: false });
         assert!(!m.ready(Some((&AgentStatus::Idle, &osc)), blank), "still starting");
         m.started = Instant::now() - Duration::from_secs(10);
         assert!(m.ready(Some((&AgentStatus::Idle, &osc)), blank));
@@ -927,24 +945,43 @@ mod tests {
         let mut m = Mailbox::new(None);
         let osc = StatusSource::Osc;
         let blank = String::new;
-        assert_eq!(m.free(None, blank), Err("reynr:prompt-unknown"));
-        assert_eq!(m.free(Some((&AgentStatus::Done, &StatusSource::Heuristic)), blank), Err("reynr:prompt-unknown"));
+        assert_eq!(m.free(None, blank, false), Err("reynr:prompt-unknown"));
+        assert_eq!(m.free(Some((&AgentStatus::Done, &StatusSource::Heuristic)), blank, false), Err("reynr:prompt-unknown"));
         m.turn_began();
-        assert_eq!(m.free(Some((&AgentStatus::Blocked, &osc)), blank), Err("reynr:prompt-question"));
-        assert_eq!(m.free(Some((&AgentStatus::Working, &osc)), blank), Err("reynr:prompt-busy"));
-        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank), Ok(()));
+        assert_eq!(m.free(Some((&AgentStatus::Blocked, &osc)), blank, false), Err("reynr:prompt-question"));
+        assert_eq!(m.free(Some((&AgentStatus::Working, &osc)), blank, false), Err("reynr:prompt-busy"));
+        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank, false), Ok(()));
         // Between pasting and Enter an idle report means nothing; after it, the command is done.
         m.delivering = Some(Instant::now());
         m.turn_ended();
-        assert_eq!(m.free(Some((&AgentStatus::Idle, &osc)), blank), Err("reynr:prompt-busy"));
+        assert_eq!(m.free(Some((&AgentStatus::Idle, &osc)), blank, false), Err("reynr:prompt-busy"));
         m.entered = true;
         m.turn_ended();
-        assert_eq!(m.free(Some((&AgentStatus::Idle, &osc)), blank), Ok(()));
+        assert_eq!(m.free(Some((&AgentStatus::Idle, &osc)), blank, false), Ok(()));
         m.typed("draft", false);
-        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank), Err("reynr:prompt-draft"));
+        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank, false), Err("reynr:prompt-draft"));
         m.typed("\r", false);
         assert!(!m.typed("1", true) && m.typed("y\r", true));
-        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank), Ok(()));
+        assert_eq!(m.free(Some((&AgentStatus::Done, &osc)), blank, false), Ok(()));
+    }
+
+    #[test]
+    fn takes_the_users_text_while_it_works_but_never_in_a_question() {
+        let mut m = Mailbox::new(None);
+        let osc = StatusSource::Osc;
+        let blank = String::new;
+        let working = Some((&AgentStatus::Working, &osc));
+        assert_eq!(m.free(working, blank, true), Err("reynr:prompt-busy"), "still starting");
+        m.turn_began();
+        assert_eq!(m.free(working, blank, true), Ok(()));
+        assert_eq!(m.free(Some((&AgentStatus::Working, &StatusSource::Heuristic)), blank, true), Err("reynr:prompt-busy"));
+        assert_eq!(m.free(Some((&AgentStatus::Blocked, &osc)), blank, true), Err("reynr:prompt-question"));
+        m.inbox.push_back(Mail { ask: None, text: "from an agent".into(), by_user: false });
+        assert!(!m.ready(working, blank));
+        m.inbox.push_back(Mail { ask: None, text: "from the user".into(), by_user: true });
+        assert!(m.ready(working, blank));
+        m.typed("draft", false);
+        assert!(!m.ready(working, blank) && m.typed("\x1b[13;5u", false) && m.ready(working, blank));
     }
 
     #[test]
