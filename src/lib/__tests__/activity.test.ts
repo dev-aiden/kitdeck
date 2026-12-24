@@ -56,5 +56,10 @@ describe("activity", () => {
     other.turn!.session = "s2";
     expect(recordOf([mine, other], "claude", turn(0, 5), "s1")).toBe(mine);
     expect(recordOf([mine], "claude", turn(0, 5), "s3")).toBeNull();
+    // Two instructions three seconds apart: the change belongs to the second.
+    const second = record(3100);
+    expect(recordOf([second], "claude", turn(0, 1))).toBeNull();
+    expect(recordOf([second], "claude", turn(0, null), undefined, at(3))).toBeNull();
+    expect(recordOf([second], "claude", turn(3, 5))).toBe(second);
   });
 });

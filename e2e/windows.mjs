@@ -554,6 +554,9 @@ async function main() {
     await box.fill(`RUN:${EDIT} b.txt from-chat;; chat`);
     await box.press("Enter");
     const card = pane(claude).getByRole("region", { name: "이 작업이 바꾼 파일" }).last();
+    ok("a finished answer gets its changes", await until(async () => (await pane(claude).getByRole("region", { name: "이 작업이 바꾼 파일" }).filter({ hasText: "b.txt" }).count()) > 0, 25));
+    await sleep(4000);
+    ok("the answer before it has none", (await pane(claude).locator("article").nth(-2).getByRole("region", { name: "이 작업이 바꾼 파일" }).count()) === 0);
     ok("changed files under the answer", await until(() => card.getByText("b.txt").isVisible(), 25), await pane(claude).innerText());
     await card.getByRole("button", { name: /b\.txt/ }).first().click();
     ok("changes open in place", await until(() => card.getByText("from-chat").first().isVisible(), 10));

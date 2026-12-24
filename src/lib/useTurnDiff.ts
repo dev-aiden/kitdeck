@@ -21,14 +21,19 @@ function recent(cwd: string): Promise<GitCheckpoint[]> {
 
 /**
  * The record Reynr made of the same work. One that also has the changes of other tasks is found
- * only with the id of the session, for places that say so.
+ * only with the id of the session, for places that say so. Work that began after this turn ended, or
+ * closer to the next one (`nextAt`), belongs to a later turn: instructions can be seconds apart.
  */
-export function recordOf(list: GitCheckpoint[], cli: ReplyCli, turn: ReplyTurn, sessionId?: string): GitCheckpoint | null {
+export function recordOf(list: GitCheckpoint[], cli: ReplyCli, turn: ReplyTurn, sessionId?: string, nextAt?: string | null): GitCheckpoint | null {
   const at = turn.at ? Date.parse(turn.at) : NaN;
+  const ended = turn.ended ? Date.parse(turn.ended) : Infinity;
+  const next = nextAt ? Date.parse(nextAt) : Infinity;
   const near = list.filter(
     ({ turn: t }) =>
       t?.kind === "turn" &&
       Math.abs(t.started_ms - at) < 5000 &&
+      t.started_ms <= ended + 300 &&
+      Math.abs(t.started_ms - at) <= Math.abs(t.started_ms - next) &&
       (sessionId && t.session ? t.session === sessionId : t.command?.includes(cli) && t.together.length === 0)
   );
   return near.length === 1 ? near[0] : null;
@@ -40,16 +45,17 @@ export function useTurnDiff(
   cli: ReplyCli,
   turn: ReplyTurn,
   finished: boolean,
-  sessionId?: string
+  sessionId?: string,
+  nextAt?: string | null
 ): TurnDiff | null {
   const [diff, setDiff] = useState<TurnDiff | null>(null);
-  const { at } = turn;
+  const { at, ended } = turn;
   useEffect(() => {
     setDiff(null);
     if (!finished || !at) return;
     let stale = false;
     const load = async () => {
-      const record = recordOf(await recent(cwd), cli, { at } as ReplyTurn, sessionId);
+      const record = recordOf(await recent(cwd), cli, { at, ended } as ReplyTurn, sessionId, nextAt);
       if (!record || stale) return;
       const files = await getCheckpointChanges(cwd, record.ref_name, false).catch(() => []);
       if (stale || files.length === 0) return;
@@ -67,6 +73,6 @@ export function useTurnDiff(
       stale = true;
       clearTimeout(again);
     };
-  }, [cwd, cli, at, finished, sessionId]);
+  }, [cwd, cli, at, ended, finished, sessionId, nextAt]);
   return diff;
 }

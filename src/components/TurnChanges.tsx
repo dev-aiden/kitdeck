@@ -24,6 +24,7 @@ export function TurnChanges({
   cli,
   cwd,
   turn,
+  nextAt,
   finished,
   agentBusy,
   onOpen,
@@ -34,13 +35,15 @@ export function TurnChanges({
   cli: ReplyCli;
   cwd: string;
   turn: ReplyTurn;
+  /** When the instruction after this one was given. */
+  nextAt: string | null;
   finished: boolean;
   /** An agent is changing this folder, so nothing is put back under it. */
   agentBusy: boolean;
   onOpen: (path: string, checkpoint: CheckpointCompare) => void;
   onChanged: () => void;
 }) {
-  const diff = useTurnDiff(cwd, cli, turn, finished, sessionId);
+  const diff = useTurnDiff(cwd, cli, turn, finished, sessionId, nextAt);
   const [open, setOpen] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
