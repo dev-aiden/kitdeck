@@ -426,9 +426,13 @@ const lastWrite = new Map<string, Promise<void>>();
 export async function writeSession(sessionId: string, data: string): Promise<void> {
   noteInput(sessionId, data);
   if (!isTauriRuntime()) return;
+  return inOrder(sessionId, () => invoke<void>("write_session", { sessionId, data }));
+}
+
+function inOrder(sessionId: string, send: () => Promise<void>): Promise<void> {
   const write = (lastWrite.get(sessionId) ?? Promise.resolve())
     .catch(() => {})
-    .then(() => invoke<void>("write_session", { sessionId, data }));
+    .then(send);
   lastWrite.set(sessionId, write);
   return write;
 }
@@ -510,7 +514,8 @@ export async function cliModels(id: string): Promise<CliModel[]> {
 
 export async function resizeSession(sessionId: string, cols: number, rows: number): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke("resize_session", { sessionId, cols, rows });
+  // Two sizes that change places would leave the program drawing for a window that is no longer there.
+  return inOrder(sessionId, () => invoke<void>("resize_session", { sessionId, cols, rows }));
 }
 
 export async function killSession(sessionId: string): Promise<void> {

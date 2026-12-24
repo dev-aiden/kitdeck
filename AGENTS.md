@@ -124,7 +124,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - macOS WebKit은 한글을 조합 이벤트 없이 `insertText`(ㅎ) → `insertReplacementText`(하, 한)로 보내는데 xterm.js가 교체를 무시한다. 그래서 숨은 입력칸의 앞뒤 차이를 읽어 보낸다. Windows의 조합 이벤트도 여기서 보낸다. 일본어와 중국어는 조합이 끝났을 때 보낸다
 - WebKit은 숨은 입력칸 끝의 띄어쓰기를 U+00A0으로 두었다가 다음 글자가 오면 U+0020으로 바꾼다. 다른 글자로 비교하면 지우기가 하나 더 나가 방금 친 숫자가 지워진다(숫자는 xterm.js가 따로 보내 입력칸에 없다). 입력 코드를 고치면 흉내 낸 이벤트가 아니라 실제 한글 입력기로 확인한다
 - 붙여넣기는 웹뷰의 기본 동작에 맡긴다. `navigator.clipboard.readText()`를 쓰면 macOS가 '붙여넣기' 확인 버튼을 띄운다
-- `writeSession`은 세션마다 부른 순서대로 보낸다
+- `writeSession`과 `resizeSession`은 세션마다 부른 순서대로 보낸다. 크기가 뒤바뀌어 도착하면 CLI가 80칸짜리 화면으로 알고 왼쪽 위에만 그린다
 - 터미널이 앞에 나오면 커서를 돌려준다(`focusRequest`)
 
 ## 화면 나누기와 우클릭 메뉴 (`lib/split.ts`, `lib/contextMenu.ts`, `ContextMenu.tsx`)

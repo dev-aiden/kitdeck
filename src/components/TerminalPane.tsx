@@ -451,9 +451,12 @@ export function TerminalPane({
             // The theme may have changed while Reynr was closed.
             colorNotice.changed(themeModeRef.current === "dark");
             colorNoticeRef.current = colorNotice;
-            void resizeSession(sessionId, term.cols || 80, term.rows || 24);
+            // What was sent before it was attached may be for the terminal that was here earlier.
+            lastSentSizeRef.current = { cols: term.cols || 80, rows: term.rows || 24 };
+            void resizeSession(sessionId, lastSentSizeRef.current.cols, lastSentSizeRef.current.rows);
           }
         } else {
+          const size = { cols: term.cols || 80, rows: term.rows || 24 };
           await spawnSession({
             sessionId,
             projectId,
@@ -464,12 +467,16 @@ export function TerminalPane({
             modelArgs,
             worktreePath,
             worktreeBranch,
-            cols: term.cols || 80,
-            rows: term.rows || 24,
+            ...size,
             collab: loadCollabProjects().includes(projectId),
             usage: loadSettings().showUsage,
           });
-          if (!disposed) colorNoticeRef.current = colorNotice;
+          if (!disposed) {
+            colorNoticeRef.current = colorNotice;
+            // The window may have changed while the program started.
+            lastSentSizeRef.current = size;
+            syncResize();
+          }
           if (initialInput && !disposed) {
             const delayMs = command ? 1500 : 250;
             setTimeout(() => {
