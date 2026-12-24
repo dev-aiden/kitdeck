@@ -855,6 +855,55 @@ async function main() {
     await cdp.send("Emulation.clearDeviceMetricsOverride");
   });
 
+  await step("agent started in a shell", async () => {
+    const id = ids.shell;
+    const chat = () => pane(id).getByRole("button", { name: "채팅", exact: true }).isVisible();
+    await show(id);
+    ok("a shell has no chat", !(await chat()));
+    await typeIn(id, "claude");
+    ok("claude typed in a shell gets a chat", await until(chat, 40), await screen(id));
+    await sleep(3000);
+    await picture("claude in a shell");
+    await typeIn(id, "/exit");
+    ok("a shell again after it ends", await until(async () => !(await chat()), 20), await screen(id));
+    await typeIn(id, "echo STILL-HERE");
+    ok("the shell goes on", await until(async () => (await screen(id)).split("STILL-HERE").length > 2, 10), await screen(id));
+  });
+
+  await step("move a quick question to a project", async () => {
+    for (const [cli, label] of [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"], ["omp", "omp"]]) {
+      const known = new Set((await sessions()).map((s) => s.session_id));
+      const fresh = async () => (await sessions()).find((s) => s.command === cli && !known.has(s.session_id));
+      await side().getByRole("button", { name: new RegExp(`^${label}.*에게 바로 질문$`, "i") }).click();
+      const quick = (await until(fresh, 15))?.session_id;
+      ok(`${cli} opens without a project`, quick);
+      if (!quick) continue;
+      known.add(quick);
+      ok(`${cli} is ready`, await until(async () => /idle|done/.test(await status(quick)), 40), await screen(quick));
+      ok(`${cli} answers there`, await ask(quick, `first said ${cli}-before`), await screen(quick));
+      await sleep(1500);
+      await pane(quick).getByRole("button", { name: "프로젝트로 옮기기" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("radio", { name: /^데모 앱/ }).click();
+      const text = await dialog.innerText();
+      ok(`${cli} conversation is found`, await until(async () => (await dialog.innerText()).includes("대화를 이어"), 5), text);
+      if (cli === "claude") await picture("move");
+      await dialog.getByRole("button", { name: "옮기기", exact: true }).click();
+      const moved = await until(fresh, 20);
+      ok(`${cli} opens in the project`, moved && moved.cwd === PROJECT, moved);
+      if (!moved) {
+        await escape();
+        continue;
+      }
+      ok(`the old ${cli} is gone`, await until(async () => !(await sessions()).some((s) => s.session_id === quick), 10));
+      ok(`${cli} is ready again`, await until(async () => /idle|done/.test(await status(moved.session_id)), 40), await screen(moved.session_id));
+      const n = models().length;
+      ok(`${cli} answers in the project`, await ask(moved.session_id, `then said ${cli}-after`), await screen(moved.session_id));
+      ok(`${cli} still knows the conversation`, models().slice(n).includes(`${cli}-before`) || (await screen(moved.session_id)).includes(`${cli}-before`), models().slice(n).slice(-600));
+      await picture(`${cli} moved`);
+    }
+  }, true);
+
   await step("quick chat folder", async () => {
     await side().getByRole("button", { name: /^시작할 폴더:/ }).click();
     await side().getByRole("button", { name: "다른 폴더 고르기…" }).click();

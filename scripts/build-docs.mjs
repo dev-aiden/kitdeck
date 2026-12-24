@@ -157,11 +157,14 @@ const GROUPS = [
           ["<b>이 작업만 되돌리기</b>를 누르면 그 작업의 변경만 빠집니다. <b>다시 적용</b>으로 되살립니다.", "<b>Undo only this</b> takes back just that task. <b>Apply again</b> brings it back."],
           ["AI가 확인을 물으면 채팅에 알림이 나옵니다. <b>터미널에서 답하기</b>를 눌러 답하세요.", "When the agent asks for permission, the chat tells you. Press <b>Reply in the terminal</b> to answer."]) +
         p("답변은 AI가 한 덩어리를 다 쓸 때마다 나타납니다. 한 글자씩 보려면 터미널을 보세요.", "Answers appear a block at a time. To watch every word, use the terminal.") +
+        p("셸에서 <code>claude</code>처럼 직접 켠 AI도 채팅으로 볼 수 있습니다. 끝내면 다시 셸이 됩니다.", "An agent you start yourself in a shell, such as <code>claude</code>, has a chat too. When you quit it, the task is a shell again.") +
+        h("move", "빠른 질문을 프로젝트로 옮기기", "Move a quick question to a project") +
+        p("프로젝트 없이 물어보다가 바로 작업하고 싶어지면 작업 위의 폴더 버튼을 누르거나, 왼쪽 목록에서 우클릭하고 <b>프로젝트로 옮기기</b>를 고르세요. AI가 그 프로젝트 폴더에서 다시 열리고 대화는 이어집니다. 일하는 중이거나 확인을 기다릴 때는 옮길 수 없습니다.", "When a question without a project turns into work, press the folder button above the task, or right-click it on the left and choose <b>Move to a project</b>. The agent opens again in that project's folder and the conversation goes on. It can't be moved while it is working or waiting for you.") +
         h("split", "두 작업 함께 보기", "See two at once") +
         p("터미널 위의 <b>나누기</b>를 누르거나 터미널을 우클릭하고 <b>오른쪽에 나누기</b>나 <b>아래에 나누기</b>를 고릅니다. 새 칸에서 열려 있는 작업을 고르거나 새 작업을 시작합니다. 가운데 선을 끌면 크기가 바뀌고, 두 번 누르면 반반이 됩니다.", "Press <b>Split</b> above the terminal, or right-click the terminal and choose <b>Split right</b> or <b>Split down</b>. In the new pane, pick an open task or start a new one. Drag the line between them to resize, or double-click it for equal halves.") +
         h("menus", "우클릭 메뉴", "Right-click menus") +
         ul(["<b>터미널</b>: 복사, 붙여넣기, 찾기, 나누기, 다른 작업에 맡기기. 링크 위에서는 링크를 열거나 복사합니다.", "<b>Terminal</b>: copy, paste, find, split, hand over. On a link, open or copy it."],
-          ["<b>왼쪽의 작업</b>: 나란히 열기, 이름 바꾸기", "<b>A task on the left</b>: open beside, rename"],
+          ["<b>왼쪽의 작업</b>: 나란히 열기, 이름 바꾸기, 빠른 질문을 프로젝트로 옮기기", "<b>A task on the left</b>: open beside, rename, move a quick question to a project"],
           ["<b>왼쪽의 프로젝트</b>: 새 창으로 열기, 폴더 보기, 경로 복사", "<b>A project on the left</b>: open in a new window, show the folder, copy its path"],
           ["<b>오른쪽의 파일</b>: 경로를 터미널에 넣기, 경로 복사, 폴더에서 보기", "<b>A file on the right</b>: insert its path in the terminal, copy it, show it in its folder"]) +
         h("isolated", "독립 작업 공간", "Isolated workspaces") +
