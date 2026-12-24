@@ -880,13 +880,14 @@ async function main() {
       if (!quick) continue;
       known.add(quick);
       ok(`${cli} is ready`, await until(async () => /idle|done/.test(await status(quick)), 40), await screen(quick));
-      ok(`${cli} answers there`, await ask(quick, `first said ${cli}-before`), await screen(quick));
+      // Copilot turns away what is sent while it still loads its account policy.
+      const first = `first said ${cli}-before`;
+      ok(`${cli} answers there`, (await ask(quick, first, 15)) || (await ask(quick, first)), await screen(quick));
       await sleep(1500);
       await pane(quick).getByRole("button", { name: "프로젝트로 옮기기" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("radio", { name: /^데모 앱/ }).click();
-      const text = await dialog.innerText();
-      ok(`${cli} conversation is found`, await until(async () => (await dialog.innerText()).includes("대화를 이어"), 5), text);
+      ok(`${cli} conversation is found`, await until(async () => (await dialog.innerText()).includes("대화를 이어"), 5), await dialog.innerText());
       if (cli === "claude") await picture("move");
       await dialog.getByRole("button", { name: "옮기기", exact: true }).click();
       const moved = await until(fresh, 20);

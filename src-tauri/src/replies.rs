@@ -748,7 +748,13 @@ fn copilot_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
 }
 
 /// omp writes the working folder after a line with the title, and shortens links such as /private/tmp.
-fn omp_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
+/// Started in the home folder, it goes to a temporary folder by itself and records that one.
+fn omp_files(root: &Path, cwd: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    let at_home = home.is_some_and(|home| same_folder(&home.to_string_lossy(), cwd));
+    let temporary = |folder: &str| {
+        let name = folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
+        name.eq_ignore_ascii_case("tmp") || name.eq_ignore_ascii_case("temp") || Path::new(folder) == std::env::temp_dir()
+    };
     let folders = fs::read_dir(root.join("sessions")).into_iter().flatten().flatten();
     let files = folders.flat_map(|folder| jsonl_in(&folder.path())).collect();
     newest_first(files)
@@ -763,7 +769,9 @@ fn omp_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
                 .find(|v| v["type"] == "session")
                 .is_some_and(|v| {
                     let recorded = str_at(&v, "/cwd");
-                    same_folder(recorded, cwd) || fs::canonicalize(recorded).is_ok_and(|real| real == cwd)
+                    same_folder(recorded, cwd)
+                        || (at_home && temporary(recorded))
+                        || fs::canonicalize(recorded).is_ok_and(|real| real == cwd)
                 })
         })
         .take(MAX_CANDIDATES)
@@ -862,7 +870,8 @@ pub fn find_replies(
         }
         "omp" => {
             let root = omp_home()?;
-            let files = omp_files(&root, &given);
+            let home = cli_home("", "").map(|h| fs::canonicalize(&h).unwrap_or(h));
+            let files = omp_files(&root, &given, home.as_deref());
             (root, files, omp_entries)
         }
         _ => return None,
@@ -1176,7 +1185,7 @@ mod tests {
             says(json!({"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"할인을 먼저 빼도록 고쳤습니다."}]})),
         ]);
         file("-w-other/2026-12-24T08-03-15-231Z_b.jsonl", "/w/other", vec![]);
-        let files = omp_files(&root, Path::new("/w/app"));
+        let files = omp_files(&root, Path::new("/w/app"), Some(Path::new("/Users/me")));
         assert_eq!(files.len(), 1);
         let screen = "> 쿠폰 할인을 먼저 빼 줘 할인을 먼저 빼도록 고쳤습니다.";
         let found = pick(files, omp_entries, screen, None, false).unwrap();
@@ -1186,6 +1195,11 @@ mod tests {
         assert_eq!((turn.reply.as_str(), turn.tools), ("할인을 먼저 빼도록 고쳤습니다.", 1));
         let ran = turn.steps.iter().find(|s| s.kind == "run").unwrap();
         assert_eq!((ran.label.as_str(), ran.failed), ("npm test", true));
+        // Started in the home folder, omp works in a temporary one.
+        file("-tmp/2026-12-24T13-55-51-407Z_c.jsonl", "/tmp", vec![]);
+        let home = Path::new("/Users/me");
+        assert_eq!(omp_files(&root, home, Some(home)).len(), 1);
+        assert!(omp_files(&root, Path::new("/w/app/sub"), Some(home)).is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 
