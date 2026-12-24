@@ -133,7 +133,7 @@ fn files_in_patch(patch: &str) -> String {
     files.join(", ")
 }
 
-/// A tool call in words. The tools of the three CLIs differ in name but not in what they do.
+/// A tool call in words. The tools of the CLIs differ in name but not in what they do.
 fn step(id: &str, name: &str, input: &Value) -> Step {
     let arg = |keys: &[&str]| keys.iter().find_map(|k| input[k].as_str()).filter(|v| !v.is_empty());
     let command = match &input["command"] {
@@ -326,6 +326,50 @@ fn copilot_agent_entries(line: &Value) -> Vec<Entry> {
             vec![Entry::ToolEnd { id: id.to_string(), failed: data["success"] == false }]
         }
         "subagent.completed" | "subagent.failed" => vec![Entry::Done],
+        _ => Vec::new(),
+    }
+}
+
+fn omp_entries(line: &Value) -> Vec<Entry> {
+    let message = &line["message"];
+    if str_at(line, "/type") != "message" {
+        return Vec::new();
+    }
+    let blocks = message["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+    match str_at(message, "/role") {
+        // Messages omp adds on its own say so.
+        "user" if matches!(str_at(message, "/attribution"), "" | "user") => {
+            let texts: Vec<&str> = match &message["content"] {
+                Value::String(s) => typed_text(s).into_iter().collect(),
+                _ => blocks
+                    .iter()
+                    .filter(|b| b["type"] == "text")
+                    .filter_map(|b| typed_text(str_at(b, "/text")))
+                    .collect(),
+            };
+            if texts.is_empty() { Vec::new() } else { vec![Entry::Prompt(texts.join("\n\n"))] }
+        }
+        "assistant" => {
+            let mut entries: Vec<Entry> = blocks
+                .iter()
+                .filter_map(|b| match str_at(b, "/type") {
+                    "text" => Some(Entry::Text(str_at(b, "/text").to_string())),
+                    "thinking" => Some(Entry::Think(str_at(b, "/thinking").to_string())),
+                    "toolCall" => {
+                        Some(Entry::Tool(step(str_at(b, "/id"), str_at(b, "/name"), &b["arguments"])))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if str_at(message, "/stopReason") != "toolUse" {
+                entries.push(Entry::Done);
+            }
+            entries
+        }
+        "toolResult" => vec![Entry::ToolEnd {
+            id: str_at(message, "/toolCallId").to_string(),
+            failed: message["isError"] == true,
+        }],
         _ => Vec::new(),
     }
 }
@@ -703,6 +747,36 @@ fn copilot_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// omp writes the working folder after a line with the title, and shortens links such as /private/tmp.
+fn omp_files(root: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let folders = fs::read_dir(root.join("sessions")).into_iter().flatten().flatten();
+    let files = folders.flat_map(|folder| jsonl_in(&folder.path())).collect();
+    newest_first(files)
+        .into_iter()
+        .take(MAX_CODEX_FILES)
+        .filter(|path| {
+            let Ok(file) = File::open(path) else { return false };
+            BufReader::new(file.take(64 * 1024))
+                .lines()
+                .take(2)
+                .filter_map(|line| serde_json::from_str::<Value>(&line.ok()?).ok())
+                .find(|v| v["type"] == "session")
+                .is_some_and(|v| {
+                    let recorded = str_at(&v, "/cwd");
+                    same_folder(recorded, cwd) || fs::canonicalize(recorded).is_ok_and(|real| real == cwd)
+                })
+        })
+        .take(MAX_CANDIDATES)
+        .collect()
+}
+
+fn omp_home() -> Option<PathBuf> {
+    match std::env::var_os("PI_CODING_AGENT_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => Some(cli_home("", ".omp")?.join("agent")),
+    }
+}
+
 fn first_line(path: &Path) -> Option<Value> {
     let mut first = String::new();
     let file = File::open(path).ok()?;
@@ -786,6 +860,11 @@ pub fn find_replies(
             let files = copilot_files(&root, &given);
             (root, files, copilot_entries)
         }
+        "omp" => {
+            let root = omp_home()?;
+            let files = omp_files(&root, &given);
+            (root, files, omp_entries)
+        }
         _ => return None,
     };
     let mut replies = pick(files.clone(), parse, screen, known, quick)?;
@@ -803,7 +882,8 @@ fn add_helpers(command: &str, root: &Path, path: &Path, replies: &mut Replies) {
             .and_then(|v| text_at(&v["payload"], "id"))
             .map(|id| codex_helpers(root, &id, &since))
             .unwrap_or_default(),
-        _ => copilot_helpers(path, &since),
+        "copilot" => copilot_helpers(path, &since),
+        _ => Vec::new(),
     };
     turn.helpers.sort_by(|a, b| (&a.at, &a.id).cmp(&(&b.at, &b.id)));
 }
@@ -1044,6 +1124,39 @@ mod tests {
         let helper = &replies.turns[0].helpers[0];
         assert!(replies.turns[0].steps.is_empty());
         assert_eq!((helper.name.as_str(), helper.done, helper.steps[0].label.as_str()), ("Look at part 1", false, "w/a.ts"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reads_omp_conversations_of_the_folder_only() {
+        let root = std::env::temp_dir().join(format!("reynr-omp-{}", uuid::Uuid::new_v4()));
+        let t = "2026-12-24T08:03:15.231Z";
+        let says = |message: Value| json!({"type":"message","id":"m","timestamp":t,"message":message});
+        let file = |name: &str, cwd: &str, lines: Vec<Value>| {
+            let mut all = vec![json!({"type":"title","v":1,"title":"x"}), json!({"type":"session","version":3,"cwd":cwd})];
+            all.extend(lines);
+            write(&root.join("sessions").join(name), &all);
+        };
+        // Lines as omp 19.8.14 wrote them.
+        file("-w-app/2026-12-24T08-03-15-231Z_a.jsonl", "/w/app", vec![
+            says(json!({"role":"user","attribution":"user","content":[{"type":"text","text":"쿠폰 할인을 먼저 빼 줘"}]})),
+            says(json!({"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"확인합니다."},
+                {"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"npm test"}}]})),
+            says(json!({"role":"toolResult","toolCallId":"t1","toolName":"bash","isError":true,"content":[]})),
+            says(json!({"role":"user","attribution":"agent","content":[{"type":"text","text":"added by omp"}]})),
+            says(json!({"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"할인을 먼저 빼도록 고쳤습니다."}]})),
+        ]);
+        file("-w-other/2026-12-24T08-03-15-231Z_b.jsonl", "/w/other", vec![]);
+        let files = omp_files(&root, Path::new("/w/app"));
+        assert_eq!(files.len(), 1);
+        let screen = "> 쿠폰 할인을 먼저 빼 줘 할인을 먼저 빼도록 고쳤습니다.";
+        let found = pick(files, omp_entries, screen, None, false).unwrap();
+        assert_eq!(found.id, "2026-12-24T08-03-15-231Z_a");
+        assert_eq!(found.turns.len(), 1);
+        let turn = &found.turns[0];
+        assert_eq!((turn.reply.as_str(), turn.tools), ("할인을 먼저 빼도록 고쳤습니다.", 1));
+        let ran = turn.steps.iter().find(|s| s.kind == "run").unwrap();
+        assert_eq!((ran.label.as_str(), ran.failed), ("npm test", true));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -22,7 +22,7 @@ export interface StatusUpdate {
 }
 
 export interface DetectedCli {
-  id: "claude" | "codex" | "copilot";
+  id: "claude" | "codex" | "copilot" | "omp";
   name: string;
   command: string;
   installed: boolean;
@@ -157,6 +157,7 @@ export async function detectClis(): Promise<DetectedCli[]> {
       { id: "claude", name: "Claude Code", command: "claude", installed: true, path: "/usr/local/bin/claude" },
       { id: "codex", name: "Codex CLI", command: "codex", installed: true, path: "/usr/local/bin/codex" },
       { id: "copilot", name: "Copilot CLI", command: "copilot", installed: false, path: null },
+      { id: "omp", name: "omp", command: "omp", installed: false, path: null },
     ];
   }
   return invoke<DetectedCli[]>("detect_clis");

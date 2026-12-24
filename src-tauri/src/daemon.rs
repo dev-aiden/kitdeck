@@ -961,6 +961,8 @@ fn prompt_args(command: Option<&str>) -> Vec<String> {
     let text = "\"$REYNR_PROMPT\"".to_string();
     match command {
         Some("copilot") => vec!["-i".to_string(), text],
+        // Without it omp runs a one-word instruction such as "commit" as its own command.
+        Some("omp") => vec!["--".to_string(), text],
         _ => vec![text],
     }
 }
@@ -1706,6 +1708,7 @@ process.stdout.write('\x1b]7501;?\x1b\\HELLO \ud55c\uae00\x1b]7501;state=idle:ap
         assert_eq!(resumed.as_deref(), Some("claude --continue\r"));
 
         // The instruction itself never reaches the shell's command line.
+        assert_eq!(prompt_args(Some("omp")), ["--", "\"$REYNR_PROMPT\""]);
         let args = prompt_args(Some("copilot"));
         let (_cmd, asked) = build_session_command(Some("copilot"), &args);
         assert_eq!(asked.as_deref(), Some("copilot -i \"$REYNR_PROMPT\"\r"));

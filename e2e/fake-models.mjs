@@ -1,4 +1,4 @@
-// Stands in for the models of Claude Code, Codex and Copilot, so that the real CLIs can be run in
+// Stands in for the models of Claude Code, Codex, Copilot and omp, so that the real CLIs can be run in
 // tests without an account. It repeats the end of the question; "RUN:<command>;;" in a question
 // makes it ask for that shell command first.
 import { appendFileSync } from "node:fs";
@@ -50,7 +50,7 @@ function messages(r) {
   const last = asked.at(-1) ?? "";
   const results = users.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((x) => x.type === "tool_result");
   const run = wanted(last);
-  const tool = ["Bash", "bash", "PowerShell", "powershell"].find((n) => names.includes(n));
+  const tool = ["Bash", "bash", "_bash", "PowerShell", "powershell"].find((n) => names.includes(n));
   const call = run && tool && results.length < asked.reduce((n, t) => n + t.split("RUN:").length - 1, 0);
   const block = call ? { type: "tool_use", id: `t${Date.now()}`, name: tool, input: {} } : { type: "text", text: "" };
   const delta = call

@@ -55,6 +55,11 @@ jobs:
           npm install -g @anthropic-ai/claude-code @openai/codex @github/copilot
           mkdir -p e2e/node_modules && cd e2e && npm install --no-save --no-package-lock playwright-core@1.56.0
           claude --version; codex --version; copilot --version
+      - name: Install omp
+        shell: pwsh
+        run: |
+          irm https://omp.sh/install.ps1 | iex
+          & "$env:LOCALAPPDATA\omp\omp.exe" --version
       - name: Get an older version
         if: matrix.part == 'upgrade'
         shell: bash

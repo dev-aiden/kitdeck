@@ -96,6 +96,14 @@ const theme = EditorView.theme({
   },
   "&.cm-merge-a .cm-changedLineGutter": { background: "var(--color-rose-400)" },
   "&.cm-merge-b .cm-changedLineGutter": { background: "var(--color-emerald-400)" },
+  ".cm-deletedChunk": {
+    backgroundColor: "color-mix(in srgb, var(--color-rose-400) 13%, transparent)",
+    paddingLeft: "6px",
+  },
+  ".cm-deletedChunk .cm-deletedText": {
+    background: "color-mix(in srgb, var(--color-rose-400) 32%, transparent)",
+    borderRadius: "2px",
+  },
   ".cm-collapsedLines": {
     background: "var(--color-zinc-900)",
     color: "var(--color-zinc-400)",

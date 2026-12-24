@@ -149,6 +149,7 @@ export function resumeArgs(command: string | undefined, sharesFolder: boolean): 
     case "codex":
       return sharesFolder ? ["resume"] : ["resume", "--last"];
     case "copilot":
+    case "omp":
       return [sharesFolder ? "--resume" : "--continue"];
     default:
       return [];

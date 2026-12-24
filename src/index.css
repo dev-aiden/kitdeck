@@ -459,6 +459,18 @@ input[type="checkbox"] {
   overflow: auto;
 }
 
+/* One file's changes inside the chat. */
+.reynr-inline-diff {
+  --editor-font: var(--font-mono);
+  --editor-size: 12px;
+}
+.reynr-inline-diff .cm-editor {
+  height: auto;
+}
+.reynr-inline-diff .cm-activeLine {
+  background-color: transparent;
+}
+
 .reynr-editor .cm-mergeViewEditors {
   min-height: 100%;
 }

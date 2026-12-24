@@ -120,6 +120,21 @@ export function SessionKindIcon({
     );
   }
 
+  // omp: the pi it shows in its own prompt
+  if (/(^|[\\/])omp(\.exe)?$/.test(cmd) || label === "omp") {
+    return (
+      <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
+        <path
+          d="M2.750 5.500c.6-1.100 1.300-1.500 2.500-1.500h8M6 4v8M10.250 4v6c0 1.300.6 2 1.900 2"
+          stroke="currentColor"
+          strokeWidth="1.500"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
   // Dev server / preview session
   if (label.includes("서버") || label.includes("server") || label.includes("dev")) {
     return (

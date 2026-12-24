@@ -36,10 +36,19 @@ export const AGENT_CLIS: {
     docs: "https://github.com/github/copilot-cli",
     desc: { ko: "GitHub의 코딩 에이전트", en: "GitHub's coding agent" },
   },
+  {
+    id: "omp",
+    name: "omp",
+    short: "omp",
+    install: "curl -fsSL https://omp.sh/install | sh",
+    docs: "https://github.com/can1357/oh-my-pi",
+    desc: { ko: "여러 회사의 모델을 쓰는 오픈소스 코딩 에이전트", en: "Open source coding agent for models of many companies" },
+  },
 ];
 
 /** PowerShell may refuse npm's script but not its .cmd. */
 export function installCommand(id: CliId, windows: boolean): string {
+  if (id === "omp" && windows) return "irm https://omp.sh/install.ps1 | iex";
   const command = AGENT_CLIS.find((c) => c.id === id)!.install;
   return windows ? command.replace(/^npm /, "npm.cmd ") : command;
 }

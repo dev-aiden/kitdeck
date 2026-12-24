@@ -83,26 +83,21 @@ const toolCount = (n: number, lang: UiLanguage) =>
 /** How an answer came about: one line that opens to every step. */
 export function WorkSummary({
   lang,
-  cli,
-  cwd,
   turn,
   working,
 }: {
   lang: UiLanguage;
-  cli: ReplyCli;
-  cwd: string;
   turn: ReplyTurn;
   working: boolean;
 }) {
   const [chosen, setChosen] = useState<boolean | null>(null);
   const now = useNow(working);
-  const diff = useTurnDiff(cwd, cli, turn, !working);
   const open = chosen ?? working;
   const took = between(turn.at, working ? now : turn.ended);
   if (!working && turn.steps.length === 0) return null;
   const text = took === null ? null : duration(took, lang);
   return (
-    <section className="mb-6">
+    <section className="mb-3">
       <button
         type="button"
         aria-expanded={open}
@@ -118,7 +113,6 @@ export function WorkSummary({
               : tr(lang, "한 일", "Steps")}
         </span>
         {turn.tools > 0 && <span className="shrink-0 text-xs text-zinc-500">{toolCount(turn.tools, lang)}</span>}
-        {diff && <DiffCount {...diff} />}
         <ChevronIcon open={open} className="w-2.5 h-2.5 text-zinc-500" />
       </button>
       {open && (
@@ -352,7 +346,7 @@ export function ActivityStrip({ lang, sessionId, cli, cwd, status, visible, answ
         {busy && took !== null && <span className="shrink-0 text-xs text-zinc-400">{duration(took, lang)}</span>}
         <span className="min-w-0 truncate flex">{text}</span>
         <span className="ml-auto shrink-0 flex items-center gap-2.5 text-xs text-zinc-500">
-          {diff && <DiffCount {...diff} />}
+          {diff && <DiffCount additions={diff.additions} deletions={diff.deletions} />}
           {helpers.length > 0 && (
             <span>
               {tr(lang, "보조", "Agents")} {helpers.filter((h) => h.done).length}/{helpers.length}
