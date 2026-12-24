@@ -132,7 +132,7 @@ export function TerminalPane({
     const term = new Terminal({
       fontFamily,
       fontSize,
-      fontWeight: "400",
+      fontWeight: themeMode === "dark" ? 450 : 400,
       fontWeightBold: "600",
       lineHeight: 1.2,
       customGlyphs: true,
@@ -519,6 +519,7 @@ export function TerminalPane({
     termRef.current.options.theme =
       terminalTheme(palette, themeMode);
     termRef.current.options.minimumContrastRatio = MIN_CONTRAST[themeMode];
+    termRef.current.options.fontWeight = themeMode === "dark" ? 450 : 400;
   }, [themeMode, palette]);
 
   // Refit when pane becomes visible or split/panel layout changes — without firing redundant SIGWINCH

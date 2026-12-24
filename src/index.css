@@ -25,10 +25,10 @@
 
   --color-zinc-50: #ffffff;
   --color-zinc-100: #eff1f1;
-  --color-zinc-200: #d9dede;
-  --color-zinc-300: #bcc3c4;
-  --color-zinc-400: #9da5a7;
-  --color-zinc-500: #868f91;
+  --color-zinc-200: #e4e8e8;
+  --color-zinc-300: #cdd3d4;
+  --color-zinc-400: #b0b7b9;
+  --color-zinc-500: #969ea0;
   --color-zinc-600: #4a5153;
   --color-zinc-700: #2e3435;
   --color-zinc-800: #1f2324;
@@ -109,6 +109,12 @@ html[data-theme="light"] {
 
 html {
   color-scheme: dark;
+}
+
+/* Light strokes on a dark ground look thinner than they are, so they get a little more weight. */
+html:not([data-theme="light"]) body {
+  font-weight: 450;
+  -webkit-font-smoothing: auto;
 }
 
 html,

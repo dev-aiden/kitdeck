@@ -65,10 +65,10 @@ const BASE_STEPS: Record<string, [number, number]> = {
   raised: [0.255, 0.99],
   "zinc-50": [1, 0],
   "zinc-100": [0.96, 0.235],
-  "zinc-200": [0.9, 0.315],
-  "zinc-300": [0.815, 0.4],
-  "zinc-400": [0.72, 0.475],
-  "zinc-500": [0.65, 0.515],
+  "zinc-200": [0.93, 0.315],
+  "zinc-300": [0.865, 0.4],
+  "zinc-400": [0.775, 0.475],
+  "zinc-500": [0.7, 0.515],
   "zinc-600": [0.43, 0.77],
   "zinc-700": [0.32, 0.88],
   "zinc-800": [0.255, 0.942],
@@ -126,7 +126,7 @@ export function paletteSwatch(id: PaletteId, tone: ThemeTone): { surface: string
 
 const DARK_TERMINAL = {
   background: "#111415",
-  foreground: "#dfe6e6",
+  foreground: "#e8eded",
   cursor: "#8fe0d4",
   selectionBackground: "#26857d66",
   black: "#111415",
