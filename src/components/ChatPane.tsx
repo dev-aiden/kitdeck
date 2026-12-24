@@ -171,7 +171,7 @@ export default function ChatPane({
                   ref={last ? lastRef : undefined}
                   className={`group/turn pt-9 ${last ? "min-h-full pb-12" : "pb-3"}`}
                 >
-                  <Asked text={turn.prompt} />
+                  <Asked lang={lang} text={turn.prompt} />
                   <WorkSummary
                     lang={lang}
                     turn={turn}
@@ -210,7 +210,7 @@ export default function ChatPane({
                 ref={i === pending.length - 1 ? pendingRef : undefined}
                 className={m.waiting ? "pb-3" : "pt-9 pb-12 min-h-full"}
               >
-                <Asked text={m.text} />
+                <Asked lang={lang} text={m.text} />
                 {m.waiting ? (
                   <p
                     title={tr(lang, "하던 일이 한 단계 끝나면 이어서 전달됩니다.", "The agent takes it up after its current step.")}
@@ -325,13 +325,36 @@ function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean) 
 }
 
 /** What the user asked, on their side of the chat. */
-function Asked({ text }: { text: string }) {
+function Asked({ lang, text }: { lang: UiLanguage; text: string }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const textRef = useRef<HTMLParagraphElement | null>(null);
+  useLayoutEffect(() => {
+    const p = textRef.current;
+    if (!p) return;
+    // Whether something is hidden depends on the width and the text size.
+    const look = () => !open && setLong(p.scrollHeight > p.clientHeight + 1);
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(p);
+    return () => watch.disconnect();
+  }, [text, open]);
   return (
-    <p
-      title={text}
-      className="mb-4 ml-auto w-fit max-w-[78%] px-4 py-2.5 rounded-2xl bg-zinc-800 reynr-chat-text leading-relaxed text-zinc-100 whitespace-pre-wrap break-words line-clamp-[10]"
-    >
-      {text}
-    </p>
+    <div className="mb-4 ml-auto w-fit max-w-[78%] px-4 py-2.5 rounded-2xl bg-zinc-800 text-zinc-100">
+      {/* The space around it is outside, or the first hidden line would show in it. */}
+      <p ref={textRef} className={`reynr-chat-text leading-relaxed whitespace-pre-wrap break-words ${open ? "" : "line-clamp-[10]"}`}>
+        {text}
+      </p>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="mt-1.5 -mx-1.5 px-1.5 py-0.5 rounded-md text-xs text-zinc-400 hover:text-zinc-100 transition-colors"
+        >
+          {open ? tr(lang, "접기", "Show less") : tr(lang, "모두 보기", "Show all")}
+        </button>
+      )}
+    </div>
   );
 }

@@ -200,14 +200,16 @@ fn claude_prompt(text: &str) -> Option<String> {
     if !text.contains("<pasted_content") {
         return typed_text(text).map(str::to_string);
     }
-    let mut plain = String::new();
+    // What was pasted becomes a paragraph of its own.
+    let mut parts: Vec<&str> = Vec::new();
     let mut rest = text;
     while let Some(at) = ["<pasted_content", "</pasted_content"].iter().filter_map(|tag| rest.find(tag)).min() {
-        plain.push_str(&rest[..at]);
+        parts.push(rest[..at].trim());
         rest = rest[at..].split_once('>').map_or("", |(_, after)| after);
     }
-    plain.push_str(rest);
-    typed_text(&plain).map(str::to_string)
+    parts.push(rest.trim());
+    parts.retain(|p| !p.is_empty());
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 fn claude_entries(line: &Value) -> Vec<Entry> {
@@ -1091,8 +1093,8 @@ mod tests {
         assert_eq!(prompt("<command-name>/clear</command-name>\n<command-message>clear</command-message>"), None);
         assert_eq!(prompt("<local-command-stdout>ok</local-command-stdout>"), None);
         let pasted = "Look: <pasted_content id=\"a1\">\na < b\n</pasted_content id=\"a1\"> why?";
-        assert_eq!(prompt(pasted).as_deref(), Some("Look: \na < b\n why?"));
-        assert_eq!(prompt("<pasted_content id=\"a1\">\nonly this\n</pasted_content id=\"a1\">").as_deref(), Some("\nonly this\n".trim()));
+        assert_eq!(prompt(pasted).as_deref(), Some("Look:\n\na < b\n\nwhy?"));
+        assert_eq!(prompt("<pasted_content id=\"a1\">\nonly this\n</pasted_content id=\"a1\">").as_deref(), Some("only this"));
         assert_eq!(prompt("fix it").as_deref(), Some("fix it"));
     }
 
