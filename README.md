@@ -10,7 +10,7 @@ Run Claude Code, Codex and Copilot side by side in their real terminals, see wha
 
 <br clear="left">
 
-![Reynr with the tasks of two projects on the left, a Claude Code terminal in the middle and the history with "Undo only this task" on the right](site/img/en-hero.webp)
+![Reynr with the tasks of a project on the left, a Claude Code terminal in the middle and the history with "Undo only this task" on the right](site/img/en-hero.webp)
 
 > **한국어:** Claude Code, Codex, Copilot에 일을 맡기고, 작업마다 바뀐 것을 확인하고, 마음에 안 드는 작업만 되돌리는 데스크톱 앱입니다. 앱과 [홈페이지](https://reynr.dev), [설명서](https://reynr.dev/docs/)를 모두 한국어로 볼 수 있습니다.
 
@@ -27,6 +27,7 @@ Run Claude Code, Codex and Copilot side by side in their real terminals, see wha
 
 **Run**
 - **Several projects and agents in one window.** Tasks waiting for you come first, with notifications.
+- **Split right or down.** Watch two tasks at once and drag the line between them to resize. Right-click almost anything for more.
 - **Work goes on when you close the window.** After a reboot, reopen interrupted tasks in the same folders.
 - **Isolated workspaces.** Give a task its own branch and folder, with your `.env` files copied in.
 - **Preview.** See your `localhost` page beside the agent and point at what to change.

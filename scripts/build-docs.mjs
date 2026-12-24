@@ -73,7 +73,7 @@ const GROUPS = [
     { slug: "first-task", ko: "첫 작업 맡기기", en: "Your first task",
       dko: "폴더를 고르고, AI에게 일을 맡기고, 결과를 봅니다.", den: "Choose a folder, hand over some work and look at the result.",
       body: () =>
-        clip("run", "두 AI가 같은 프로젝트에서 함께 일하는 모습", "Two agents working on the same project") +
+        clip("run", "화면을 나눠 두 AI에게 함께 일을 시키는 모습", "Splitting the screen and running two agents") +
         h("start", "시작하기", "Start") +
         steps(["왼쪽 <b>프로젝트</b> 옆의 폴더 버튼을 눌러 작업할 폴더를 고릅니다.", "Press the folder button next to <b>Projects</b> and choose your folder."],
           ["프로젝트 이름 옆의 <b>+</b>를 누르고 쓸 AI를 고릅니다.", "Press <b>+</b> next to the project name and pick an AI."],
