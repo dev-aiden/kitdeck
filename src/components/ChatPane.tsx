@@ -102,7 +102,7 @@ export default function ChatPane({
       {turns.length > 0 || pending !== null ? (
         <div className="relative flex-1 min-h-0 flex flex-col">
         {turns.length > 1 && (
-          <div className="shrink-0 pr-2 flex justify-end">
+          <div className="reynr-chat-jump absolute z-10 top-1 right-3 flex">
             <button
               type="button"
               onClick={() => move(-1)}
@@ -123,15 +123,15 @@ export default function ChatPane({
             </button>
           </div>
         )}
-        <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
-          <div className="max-w-[760px] mx-auto px-7">
+        <div ref={scrollRef} className="reynr-chat flex-1 min-h-0 overflow-y-auto">
+          <div className="max-w-[720px] mx-auto px-7">
             {turns.map((turn, i) => {
               const last = i === turns.length - 1;
               return (
                 <article
                   key={`${turn.at}-${i}`}
                   ref={last ? lastRef : undefined}
-                  className={`pt-7 ${last ? "min-h-full pb-7" : ""}`}
+                  className={`group/turn pt-9 ${last ? "min-h-full pb-12" : "pb-3"}`}
                 >
                   <Asked text={turn.prompt} />
                   <WorkSummary
@@ -142,7 +142,7 @@ export default function ChatPane({
                   {turn.reply ? (
                     <>
                       <Markdown text={turn.reply} lang={lang} />
-                      <div className="mt-2 -ml-2">
+                      <div className={`mt-1.5 -ml-2 transition-opacity ${last ? "" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100"}`}>
                         <CopyButton text={turn.reply} lang={lang} label={tr(lang, "답변 복사", "Copy answer")} />
                       </div>
                     </>
@@ -167,7 +167,7 @@ export default function ChatPane({
               );
             })}
             {pending !== null && (
-              <article ref={pendingRef} className="py-7 min-h-full">
+              <article ref={pendingRef} className="pt-9 pb-12 min-h-full">
                 <Asked text={pending} />
                 <StatusMark status="working" lang={lang} />
               </article>
@@ -206,7 +206,7 @@ export default function ChatPane({
       )}
       {status === "blocked" && (
         <div className="shrink-0 px-7 pt-2">
-          <div role="alert" className="max-w-[760px] mx-auto pl-3.5 pr-2 py-2 rounded-xl border border-zinc-700 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]">
+          <div role="alert" className="max-w-[720px] mx-auto pl-4 pr-2 py-2 rounded-2xl bg-zinc-800 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]">
             <LineIcon name="warning" className="w-3.5 h-3.5 text-amber-300" />
             <span className="flex-1 min-w-40 line-clamp-3 break-words text-zinc-200">
               {statusMessage || tr(lang, "에이전트가 확인을 기다립니다", "The agent is waiting for you")}
@@ -235,7 +235,7 @@ function Asked({ text }: { text: string }) {
   return (
     <p
       title={text}
-      className="mb-4 ml-auto w-fit max-w-[82%] px-3.5 py-2 rounded-xl rounded-br-sm bg-zinc-800 text-[13px] leading-relaxed text-zinc-100 whitespace-pre-wrap break-words line-clamp-[10]"
+      className="mb-4 ml-auto w-fit max-w-[78%] px-4 py-2.5 rounded-2xl bg-zinc-800 text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap break-words line-clamp-[10]"
     >
       {text}
     </p>

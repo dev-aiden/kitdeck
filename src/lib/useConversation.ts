@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { movedConversation } from "./knownConversations";
 import { readReplies, type AgentStatus, type Replies } from "./tauri";
 import { terminalText, type ReplyCli } from "./terminalText";
 
@@ -15,7 +16,7 @@ const listeners = new Set<() => void>();
 
 function entryOf(sessionId: string): Entry {
   let entry = entries.get(sessionId);
-  if (!entry) entries.set(sessionId, (entry = { data: undefined, known: null, busy: false, readAt: 0 }));
+  if (!entry) entries.set(sessionId, (entry = { data: undefined, known: movedConversation(sessionId), busy: false, readAt: 0 }));
   return entry;
 }
 

@@ -45,35 +45,47 @@ export class Unprinted {
     this.text += text;
   }
 
-  /** Drop what the program has printed by now, which shows in how far the cursor went. */
-  update(cursor: Cell) {
-    if (cursor.y !== this.at.y || cursor.x < this.at.x) this.text = "";
+  /**
+   * Drop what the program has printed by now, which is read from the screen (`charAt`). The cursor
+   * only counts once it rests: an agent that redraws moves it all over the screen, and following it
+   * there leaves a gap in the text or hides it.
+   */
+  update(cursor: Cell, charAt: (at: Cell) => string, rests: boolean) {
     for (const char of this.text) {
-      if (cursor.x - this.at.x < columns(char)) break;
+      if (charAt(this.at) !== char) break;
       this.at.x += columns(char);
       this.text = this.text.slice(char.length);
     }
-    if (!this.text) this.at = { ...cursor };
+    if (rests && (cursor.x !== this.at.x || cursor.y !== this.at.y)) {
+      this.text = "";
+      this.at = { ...cursor };
+    }
   }
 }
 
 /** Programs that print nothing (a password) or something else must not leave text behind. */
 const PRINT_TIMEOUT_MS = 1000;
+/** Longer than the pause between two parts of one redraw. */
+const REST_MS = 50;
 
 /**
  * Shows the text being typed with an input method, and keeps it until the program printed it.
  *
  * WebKit on macOS types Hangul without composition events: "한" arrives as insertText "ㅎ", then
  * insertReplacementText "하" and "한". xterm.js ignores replacements, so only "ㅎ" got through.
- * This reads the hidden input instead and sends each syllable once it is finished
- * (`replaces`). Real compositions (Japanese, Chinese, other webviews) are sent by xterm.js.
+ * This reads the hidden input instead and sends each syllable once it is finished.
+ *
+ * Real compositions (Windows, Japanese, Chinese) are sent from here too. xterm.js reads them in a
+ * timeout, and loses syllables when the next one ends before it has run on a busy screen.
  */
-export function attachHangulInput(term: Terminal, container: HTMLElement, replaces: boolean) {
+export function attachHangulInput(term: Terminal, container: HTMLElement) {
   const textarea = term.textarea!;
   let state: TypedText = { sent: "", pending: "" };
   let composing = false;
   /** Text of a real composition, not sent yet. */
   let composed = "";
+  /** A key that is not part of the composition had it sent before it ended. */
+  let sentEarly = false;
   const unprinted = new Unprinted();
   let printTimer: ReturnType<typeof setTimeout> | undefined;
   /** xterm.js already sent this key from its keypress event; the input event only echoes it. */
@@ -92,8 +104,32 @@ export function attachHangulInput(term: Terminal, container: HTMLElement, replac
     return { x: cursorX, y: cursorY + baseY };
   };
 
+  const charAt = ({ x, y }: Cell) => term.buffer.active.getLine(y)?.getCell(x)?.getChars() ?? "";
+
+  let last = cursor();
+  /** Where the cursor last stayed for a while. */
+  let rest = last;
+  let restTimer: ReturnType<typeof setTimeout> | undefined;
+  const followCursor = () => {
+    const now = cursor();
+    if (now.x === last.x && now.y === last.y) return;
+    last = now;
+    clearTimeout(restTimer);
+    restTimer = setTimeout(() => {
+      rest = last;
+      draw();
+    }, REST_MS);
+  };
+  /** Text starts where the last one ended, unless something else, such as a Latin letter, went there since. */
+  const place = () => {
+    followCursor();
+    if (unprinted.text || state.pending || composed) return;
+    if (charAt(unprinted.at).trim() && last.y === unprinted.at.y) unprinted.at = { ...last };
+  };
+
   const draw = () => {
-    unprinted.update(cursor());
+    followCursor();
+    unprinted.update(last, charAt, rest.x === last.x && rest.y === last.y);
     const text = unprinted.text + state.pending + composed;
     overlay.hidden = !text;
     if (!text) return;
@@ -123,7 +159,7 @@ export function attachHangulInput(term: Terminal, container: HTMLElement, replac
   };
 
   const keepUntilPrinted = (text: string) => {
-    unprinted.add(text, cursor());
+    unprinted.add(text, unprinted.at);
     clearTimeout(printTimer);
     printTimer = setTimeout(() => {
       unprinted.text = "";
@@ -140,14 +176,30 @@ export function attachHangulInput(term: Terminal, container: HTMLElement, replac
     term.input(pending);
   };
 
+  const send = (text: string) => {
+    if (!text) return;
+    keepUntilPrinted(text);
+    term.input(text);
+  };
+
   const onBeforeInput = () => {
     // xterm.js empties the input by itself (Enter, blur), so start over from what is there now.
     if (!composing && !state.pending) state = { sent: textarea.value, pending: "" };
   };
   const onInput = (e: Event) => {
     const { isComposing, inputType } = e as InputEvent;
+    if (composing || isComposing) return;
+    // Enter that the input method kept for itself, to finish the syllable.
+    if (/^insert(LineBreak|Paragraph)$/.test(inputType)) {
+      e.stopImmediatePropagation();
+      flush();
+      textarea.value = "";
+      state = { sent: "", pending: "" };
+      term.input("\r");
+      return;
+    }
     // Pasted and dropped text has its own path in xterm.js.
-    if (composing || isComposing || !/^(insert(Replacement)?Text|delete)/.test(inputType)) return;
+    if (!/^(insert(Replacement)?Text|delete)/.test(inputType)) return;
     if (keySent) {
       keySent = false;
       state = { sent: textarea.value, pending: "" };
@@ -155,37 +207,41 @@ export function attachHangulInput(term: Terminal, container: HTMLElement, replac
     }
     e.stopImmediatePropagation();
     const next = nextTyped(state, textarea.value);
+    place();
     state = next.state;
     if (next.data.startsWith(DEL)) unprinted.text = "";
     else if (next.data) keepUntilPrinted(next.data);
     draw();
     if (next.data) term.input(next.data);
   };
-  const onCompositionStart = () => {
+  // xterm.js must not see these, or it would send the text a second time.
+  const onCompositionStart = (e: Event) => {
+    e.stopImmediatePropagation();
     flush();
     composing = true;
+    sentEarly = false;
   };
   const onCompositionUpdate = (e: Event) => {
+    e.stopImmediatePropagation();
+    if (sentEarly) return;
+    place();
     composed = (e as CompositionEvent).data;
     draw();
   };
   const onCompositionEnd = (e: Event) => {
+    e.stopImmediatePropagation();
+    composing = false;
+    place();
     composed = "";
-    const { data } = e as CompositionEvent;
-    if (data) keepUntilPrinted(data);
+    state = { sent: textarea.value, pending: "" };
+    if (!sentEarly) send((e as CompositionEvent).data);
     draw();
-    // xterm.js reads the finished composition in a timeout of its own.
-    setTimeout(() => setTimeout(() => (composing = false)));
   };
 
   // Capture on the container runs before xterm.js's own listeners on the input.
   const events: [string, (e: Event) => void][] = [
-    ...(replaces
-      ? ([
-          ["beforeinput", onBeforeInput],
-          ["input", onInput],
-        ] as [string, (e: Event) => void][])
-      : []),
+    ["beforeinput", onBeforeInput],
+    ["input", onInput],
     ["compositionstart", onCompositionStart],
     ["compositionupdate", onCompositionUpdate],
     ["compositionend", onCompositionEnd],
@@ -199,10 +255,19 @@ export function attachHangulInput(term: Terminal, container: HTMLElement, replac
     flush,
     /** For xterm's key handler: true when the key only feeds the input method. */
     ownsKey(ev: KeyboardEvent): boolean {
-      if (!replaces || composing || ev.isComposing) return false;
       if (ev.keyCode === 229 || HANGUL_TAIL.test(ev.key)) return true;
       const modifier = ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(ev.key);
-      if (ev.type === "keydown" && !modifier) flush();
+      if (ev.type === "keydown" && !modifier) {
+        flush();
+        if (composing && composed) {
+          const text = composed;
+          composed = "";
+          sentEarly = true;
+          send(text);
+        }
+        // The line goes away with Enter, and what is still shown above it would stay behind.
+        if (ev.key === "Enter") unprinted.text = "";
+      }
       if (ev.type === "keypress") {
         keySent = true;
         setTimeout(() => (keySent = false));
@@ -213,6 +278,7 @@ export function attachHangulInput(term: Terminal, container: HTMLElement, replac
       for (const [name, fn] of events) container.removeEventListener(name, fn, true);
       cursorMoved.dispose();
       clearTimeout(printTimer);
+      clearTimeout(restTimer);
       overlay.remove();
     },
   };

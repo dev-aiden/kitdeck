@@ -92,8 +92,8 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
         : null);
 
   return (
-    <div className="shrink-0 px-7 pt-2 pb-3">
-      <div className="max-w-[760px] mx-auto">
+    <div className="shrink-0 px-7 pt-2 pb-1">
+      <div className="max-w-[720px] mx-auto">
         {hint && (
           <p role="status" className={`mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs ${error ? "text-amber-300" : "text-zinc-400"}`}>
             <span className="min-w-0">{hint}</span>
@@ -114,7 +114,7 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
             )}
           </p>
         )}
-        <div className="flex items-end gap-2 rounded-xl border border-zinc-700 focus-within:border-zinc-500 bg-zinc-950 pl-3.5 pr-1.5 py-1.5 transition">
+        <div className="reynr-composer flex items-end gap-2 pl-4 pr-2 py-2">
           <textarea
             ref={boxRef}
             rows={1}
@@ -131,7 +131,7 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
             aria-label={tr(lang, "지시 입력", "Your message")}
             placeholder={tr(lang, "시킬 일이나 질문을 쓰세요", "Write a task or a question")}
             title={tr(lang, "Enter로 보내기, Shift+Enter로 줄바꿈", "Enter to send, Shift+Enter for a new line")}
-            className="flex-1 min-w-0 max-h-40 py-1 resize-none bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            className="flex-1 min-w-0 max-h-48 py-1 resize-none bg-transparent text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
           <button
             type="button"
@@ -139,7 +139,7 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
             onClick={() => void send()}
             aria-label={tr(lang, "보내기", "Send")}
             title={tr(lang, "보내기 (Enter)", "Send (Enter)")}
-            className="reynr-btn-primary reynr-btn-small !px-0 w-7 shrink-0 justify-center"
+            className="reynr-btn-primary !h-8 !w-8 !px-0 !rounded-[10px]"
           >
             <LineIcon name="arrowUp" />
           </button>

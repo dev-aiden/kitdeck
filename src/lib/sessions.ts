@@ -55,6 +55,10 @@ export interface TerminalSession {
   statusKnown?: boolean;
 }
 
+/** A quick question can go to a project while its agent is not in the middle of something. */
+export const canMove = (s: TerminalSession): boolean =>
+  s.projectId === QUICK_CHAT_PROJECT_ID && (!s.command || (s.status !== "working" && s.status !== "blocked"));
+
 export const STATUS_BADGE: Record<
   AgentStatus,
   { label: string; dot: string; badge: string }

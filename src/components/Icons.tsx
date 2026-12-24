@@ -69,10 +69,11 @@ export function SessionKindIcon({
   className = "w-3.5 h-3.5",
 }: IconProps & { command?: string; title?: string; hasWorktree?: boolean }) {
   const cmd = (command ?? "").toLowerCase();
+  // Only says what a terminal without an agent is for. An agent that ended must not keep its icon.
   const label = (title ?? "").toLowerCase();
 
   // Claude Code — warm terracotta/orange spark
-  if (cmd.includes("claude") || label.includes("claude")) {
+  if (cmd.includes("claude")) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <path
@@ -87,7 +88,7 @@ export function SessionKindIcon({
   }
 
   // Codex CLI — emerald hexagon / AI node
-  if (cmd.includes("codex") || label.includes("codex")) {
+  if (cmd.includes("codex")) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <path
@@ -104,7 +105,7 @@ export function SessionKindIcon({
   }
 
   // Copilot CLI: goggles
-  if (cmd.includes("copilot") || label.includes("copilot")) {
+  if (cmd.includes("copilot")) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <path
@@ -121,7 +122,7 @@ export function SessionKindIcon({
   }
 
   // omp: the pi it shows in its own prompt
-  if (/(^|[\\/])omp(\.exe)?$/.test(cmd) || label === "omp") {
+  if (/(^|[\\/])omp(\.exe)?$/.test(cmd)) {
     return (
       <svg viewBox="0 0 16 16" fill="none" className={`${className} text-zinc-300 shrink-0`} aria-hidden="true">
         <path
@@ -322,6 +323,7 @@ const LINE_ICONS = {
   stop: "M4.500 4.500h7v7h-7v-7Z",
   check: "m3 8.500 3.200 3.200L13 4.800",
   close: "m4 4 8 8M12 4l-8 8",
+  copy: "M7 5.500h5A1.500 1.500 0 0 1 13.500 7v5a1.500 1.500 0 0 1-1.500 1.500H7A1.500 1.500 0 0 1 5.500 12V7A1.500 1.500 0 0 1 7 5.500ZM3.500 10.500A1 1 0 0 1 2.500 9.500V4A1.500 1.500 0 0 1 4 2.500h5.500a1 1 0 0 1 1 1",
   diff: "M8 3v6M5 6h6M5 12.500h6",
   expand: "M9.500 3H13v3.500M13 3 9 7M6.500 13H3V9.500M3 13l4-4",
   external: "M6 4h6v6M12 4 4.500 11.500",

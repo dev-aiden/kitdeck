@@ -244,12 +244,15 @@ impl RunningTurns {
     }
 }
 
+/// The program a session runs now, shared because it changes while the session goes on.
+pub type Program = Arc<Mutex<Option<String>>>;
+
 /// Records one session's turns on its own thread, so a large repository never holds up typing.
 /// Dropping the sender ends the open record and the thread.
 pub fn record_session(
     id: String,
     title: String,
-    command: Option<String>,
+    command: Program,
     cwd: PathBuf,
     running: RunningTurns,
     on_saved: impl Fn() + Send + 'static,
@@ -275,7 +278,7 @@ pub fn record_session(
                 let info = TurnInfo {
                     kind: "turn".into(),
                     title: title.clone(),
-                    command: command.clone(),
+                    command: command.lock().ok().and_then(|c| c.clone()),
                     session: id.clone(),
                     started_ms: now_ms(),
                     ..TurnInfo::default()
@@ -513,7 +516,7 @@ mod tests {
         let root = repo();
         let running = RunningTurns::default();
         let start = |id: &str| {
-            record_session(id.into(), id.into(), None, root.clone(), running.clone(), || {})
+            record_session(id.into(), id.into(), Program::default(), root.clone(), running.clone(), || {})
         };
         let (a, a_done) = start("A");
         let (b, b_done) = start("B");

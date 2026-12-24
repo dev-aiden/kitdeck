@@ -659,6 +659,14 @@ export async function onPtyUrl(handler: (payload: PtyUrlPayload) => void): Promi
   return listen<PtyUrlPayload>("pty-url", (e) => handler(e.payload));
 }
 
+/** Another program runs in this terminal now: an agent that was started by hand, or null for the shell. */
+export async function onPtyProgram(
+  handler: (payload: { session_id: string; command: string | null }) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ session_id: string; command: string | null }>("pty-program", (e) => handler(e.payload));
+}
+
 let notificationPermissionChecked = false;
 let notificationAllowed = false;
 

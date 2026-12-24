@@ -80,7 +80,7 @@ export function TerminalPane({
   projectId,
   title,
   cwd,
-  command,
+  command: runsNow,
   args,
   modelArgs,
   initialInput,
@@ -100,6 +100,8 @@ export function TerminalPane({
   onExit,
   menu,
 }: TerminalPaneProps) {
+  // Only what it is started with matters here. What runs later must not start it again.
+  const command = useRef(runsNow).current;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -188,7 +190,7 @@ export function TerminalPane({
 
     const mac = isMacOS();
     const windows = isWindows();
-    const hangul = attachHangulInput(term, container, mac);
+    const hangul = attachHangulInput(term, container);
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
     term.attachCustomKeyEventHandler((ev) => {

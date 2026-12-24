@@ -1,7 +1,7 @@
 use crate::collab::{AgentRole, BoardAction, CollabAction, HandedOver, Note};
 use crate::daemon::{
     read_endpoint, read_legacy_endpoint, DaemonEndpoint, DaemonRequest, DaemonResponse, SessionMeta};
-use crate::pty::{PtyExitEvent, PtyOutputEvent, PtyStatusEvent, PtyUrlEvent};
+use crate::pty::{PtyExitEvent, PtyOutputEvent, PtyProgramEvent, PtyStatusEvent, PtyUrlEvent};
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -160,6 +160,9 @@ fn start_reader_loop(
                         }
                         DaemonResponse::Url { session_id, url } => {
                             let _ = app.emit("pty-url", PtyUrlEvent { session_id, url });
+                        }
+                        DaemonResponse::Program { session_id, command } => {
+                            let _ = app.emit("pty-program", PtyProgramEvent { session_id, command });
                         }
                         DaemonResponse::Exit { session_id, code } => {
                             let _ = app.emit("pty-exit", PtyExitEvent { session_id, code });

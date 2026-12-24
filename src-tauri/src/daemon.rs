@@ -1,9 +1,9 @@
 #[cfg(target_os = "windows")]
 use crate::cli::resolve_command;
 use crate::cli::resolved_path;
-use crate::collab::{self, AgentRole, Ask, Board, BoardAction, CollabAction, HandedOver, Mailbox, Note};
+use crate::collab::{self, AgentRole, Ask, Board, BoardAction, CollabAction, HandedOver, Mailbox, Note, AGENT_CLIS};
 use crate::launch;
-use crate::history::{self, RunningTurns, TurnEvent};
+use crate::history::{self, Program, RunningTurns, TurnEvent};
 use crate::osc::{detect_heuristic_prompt, extract_local_url, AgentStatus, OscEvent, OscScanner, StatusSource, StatusUpdate,
     OSC_7501_REPLY,
 };
@@ -169,6 +169,11 @@ pub enum DaemonResponse {
         session_id: String,
         update: StatusUpdate,
     },
+    /// Another program runs in the session now: an agent started by hand, or none (the shell).
+    Program {
+        session_id: String,
+        command: Option<String>,
+    },
     Url {
         session_id: String,
         url: String,
@@ -245,6 +250,13 @@ pub(crate) struct LiveSession {
     /// The shell a CLI is started from, or the CLI itself on Windows.
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     first_pid: Option<u32>,
+    /// Not started for a command, so an agent in it comes and goes while the shell stays.
+    #[cfg(target_os = "windows")]
+    opened_as_shell: bool,
+    /// `meta.command`, for the thread that records turns.
+    program: Program,
+    /// The process group in front that was looked at last, and how often.
+    looked_at: (u32, u8),
     pub(crate) replay: ReplayBuffer,
     pub(crate) mail: Mailbox,
     /// Tells this session apart from a later one with the same id.
@@ -307,6 +319,24 @@ pub(crate) struct DaemonState {
 impl DaemonState {
     pub(crate) fn broadcast(&mut self, msg: DaemonResponse) {
         self.subscribers.retain(|_, tx| tx.send(msg.clone()).is_ok());
+    }
+
+    /// Say that another program runs in a session now. The icon, chat and history follow it, and
+    /// so does what is started again after a restart.
+    fn set_program(&mut self, session_id: &str, command: Option<&str>) {
+        let Some(sess) = self.sessions.get_mut(session_id) else { return };
+        if sess.meta.command.as_deref() == command {
+            return;
+        }
+        sess.meta.command = command.map(str::to_string);
+        // They chose the model of the program before.
+        sess.meta.model_args.clear();
+        if let Ok(mut program) = sess.program.lock() {
+            *program = sess.meta.command.clone();
+        }
+        let command = sess.meta.command.clone();
+        self.broadcast(DaemonResponse::Program { session_id: session_id.to_string(), command });
+        self.save();
     }
 
     fn remove(&mut self, session_id: &str) -> Option<LiveSession> {
@@ -506,6 +536,161 @@ fn shell_word(word: &str) -> String {
     }
 }
 
+/// An agent reported itself in a session that was opened as a plain shell.
+fn started_by_hand(state: &mut DaemonState, session_id: &str, app: &str) {
+    let plain = state.sessions.get(session_id).is_some_and(|s| s.meta.command.is_none());
+    let Some(agent) = AGENT_CLIS.into_iter().find(|c| *c == app.strip_suffix("-code").unwrap_or(app)) else { return };
+    #[cfg(unix)]
+    let plain = plain && state.sessions.get(session_id).is_some_and(|s| !s.at_shell());
+    if plain {
+        state.set_program(session_id, Some(agent));
+    }
+}
+
+/// The agent a command line starts, also through an interpreter such as `node /path/copilot`.
+#[cfg_attr(windows, allow(dead_code))]
+fn agent_in(command_line: &str) -> Option<&'static str> {
+    let name = |word: &str| {
+        let file = word.rsplit(['/', '\\']).next().unwrap_or(word).trim_start_matches('-').to_lowercase();
+        [".exe", ".cmd", ".js", ".mjs"].iter().find_map(|end| file.strip_suffix(end)).unwrap_or(&file).to_string()
+    };
+    let known = |word: &str| {
+        let name = name(word);
+        AGENT_CLIS.into_iter().find(|c| *c == name)
+    };
+    let mut words = command_line.split_whitespace();
+    let first = words.next()?;
+    known(first).or_else(|| {
+        let runs_others = ["node", "bun", "deno", "sh", "bash", "zsh"].contains(&name(first).as_str());
+        words.find(|w| !w.starts_with('-')).filter(|_| runs_others).and_then(known)
+    })
+}
+
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Notices agents that the user starts in a plain shell.
+#[cfg(unix)]
+fn watch_programs(state: &Mutex<DaemonState>) {
+    /// A launcher may become the agent only after a moment.
+    const LOOKS: u8 = 4;
+    let front = |s: &LiveSession| s.master.process_group_leader().and_then(|p| u32::try_from(p).ok());
+    let mut new = Vec::new();
+    if let Ok(mut guard) = state.lock() {
+        for (id, sess) in guard.sessions.iter_mut().filter(|(_, s)| s.meta.command.is_none()) {
+            let Some(pid) = front(sess).filter(|p| Some(*p) != sess.first_pid) else {
+                sess.looked_at = (0, 0);
+                continue;
+            };
+            let looks = if sess.looked_at.0 == pid { sess.looked_at.1 } else { 0 };
+            if looks < LOOKS {
+                sess.looked_at = (pid, looks + 1);
+                new.push((id.clone(), pid));
+            }
+        }
+    }
+    // Asked without the state locked, because it starts a program.
+    for (id, pid) in new {
+        let Ok(out) = std::process::Command::new("ps").args(["-ww", "-o", "args=", "-p", &pid.to_string()]).output() else {
+            continue;
+        };
+        let Some(agent) = agent_in(&String::from_utf8_lossy(&out.stdout)) else { continue };
+        if let Ok(mut guard) = state.lock() {
+            if guard.sessions.get(&id).is_some_and(|s| s.meta.command.is_none() && front(s) == Some(pid)) {
+                guard.set_program(&id, Some(agent));
+            }
+        }
+    }
+}
+
+/// Notices agents that start and end in a plain shell. There is no foreground process to ask for
+/// here, so the programs below the shell are looked through.
+#[cfg(windows)]
+fn watch_programs(state: &Mutex<DaemonState>) {
+    let shells: Vec<(String, u32, bool)> = match state.lock() {
+        Ok(guard) => guard
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.opened_as_shell)
+            .filter_map(|(id, s)| Some((id.clone(), s.first_pid?, s.meta.command.is_some())))
+            .collect(),
+        Err(_) => return,
+    };
+    if shells.is_empty() {
+        return;
+    }
+    let Some(running) = processes() else { return };
+    for (id, shell, has_agent) in shells {
+        let below = programs_below(&running, shell);
+        let agent = below.iter().find_map(|name| agent_in(name));
+        let Ok(mut guard) = state.lock() else { return };
+        // Closed, or opened again, in the meantime.
+        if guard.sessions.get(&id).is_none_or(|s| s.first_pid != Some(shell)) {
+            continue;
+        }
+        match agent {
+            Some(agent) if !has_agent => guard.set_program(&id, Some(agent)),
+            None if has_agent && below.is_empty() => {
+                let update = StatusUpdate { status: AgentStatus::Idle, message: None, source: StatusSource::Heuristic };
+                if let Some(sess) = guard.sessions.get_mut(&id) {
+                    let _ = sess.turns.send(TurnEvent::End);
+                    sess.meta.status = Some(update.clone());
+                }
+                guard.broadcast(DaemonResponse::Status { session_id: id.clone(), update });
+                guard.set_program(&id, None);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Id, parent id and file name of every program that runs.
+#[cfg(windows)]
+fn processes() -> Option<Vec<(u32, u32, String)>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut list = Vec::new();
+    // SAFETY: `entry` is a plain struct with its size set, and the handle is closed once.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more != 0 {
+            let end = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+            list.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    Some(list)
+}
+
+/// File names of what a program started, and what those started.
+#[cfg(any(windows, test))]
+fn programs_below(running: &[(u32, u32, String)], top: u32) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut seen = HashSet::from([top]);
+    let mut parents = vec![top];
+    while let Some(parent) = parents.pop() {
+        for (pid, _, name) in running.iter().filter(|(_, p, _)| *p == parent) {
+            if seen.insert(*pid) {
+                parents.push(*pid);
+                // Belongs to the console itself.
+                if !name.eq_ignore_ascii_case("conhost.exe") {
+                    found.push(name.clone());
+                }
+            }
+        }
+    }
+    found
+}
+
 pub(crate) fn spawn_in_daemon(
     state: Arc<Mutex<DaemonState>>,
     req: SessionMeta,
@@ -591,10 +776,13 @@ pub(crate) fn spawn_in_daemon(
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         let (saved_state, saved_id) = (Arc::clone(&state), session_id.clone());
+        #[cfg(target_os = "windows")]
+        let opened_as_shell = req.command.is_none();
+        let program: Program = Arc::new(Mutex::new(req.command.clone()));
         let (turns, recorder) = history::record_session(
             session_id.clone(),
             req.title.clone(),
-            req.command.clone(),
+            Arc::clone(&program),
             PathBuf::from(&req.cwd),
             guard.running_turns.clone(),
             move || {
@@ -611,6 +799,10 @@ pub(crate) fn spawn_in_daemon(
                 writer,
                 killer,
                 first_pid,
+                #[cfg(target_os = "windows")]
+                opened_as_shell,
+                program,
+                looked_at: (0, 0),
                 replay: ReplayBuffer::new(),
                 mail,
                 run: Arc::clone(&run),
@@ -774,6 +966,11 @@ pub(crate) fn spawn_in_daemon(
                         }
                     }
                     let osc_events = osc.feed(&chunk);
+                    if let Some(app) = osc.app.take() {
+                        if let Ok(mut guard) = state_ref.lock() {
+                            started_by_hand(&mut guard, &session_id, &app);
+                        }
+                    }
                     if !osc_events.is_empty() {
                         if let Ok(mut guard) = state_ref.lock() {
                             for event in osc_events {
@@ -856,6 +1053,7 @@ pub(crate) fn spawn_in_daemon(
                                 sess.meta.status = Some(update.clone());
                             }
                             guard.broadcast(DaemonResponse::Status { session_id: session_id.clone(), update });
+                            guard.set_program(&session_id, None);
                         }
                     }
                     let _ = tx.send(chunk);
@@ -1341,6 +1539,12 @@ pub fn run_daemon() {
         collab::deliver(&mail_state);
     });
 
+    let watch_state = Arc::clone(&state);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(WATCH_EVERY);
+        watch_programs(&watch_state);
+    });
+
     let accept_state = Arc::clone(&state);
     let accept_token = Arc::clone(&token);
     std::thread::spawn(move || {
@@ -1372,6 +1576,81 @@ mod tests {
         assert_eq!(shell_word("--model"), "--model");
         assert_eq!(shell_word("opus[1m]"), "'opus[1m]'");
         assert_eq!(shell_word("a'; rm x"), r"'a'\''; rm x'");
+    }
+
+    #[test]
+    fn knows_an_agent_by_its_command_line() {
+        for (line, agent) in [
+            ("claude", Some("claude")),
+            ("/opt/homebrew/bin/codex --model m", Some("codex")),
+            ("node --no-warnings /usr/local/bin/copilot", Some("copilot")),
+            (r"C:\Users\me\.local\bin\omp.exe", Some("omp")),
+            ("/bin/zsh ./claude", Some("claude")),
+            ("vim claude", None),
+            ("node server.js", None),
+            ("-zsh", None),
+            ("", None),
+        ] {
+            assert_eq!(agent_in(line), agent, "{line}");
+        }
+    }
+
+    #[test]
+    fn looks_through_everything_a_shell_started() {
+        let list = [(1, 0, "cmd.exe"), (2, 1, "node.exe"), (3, 2, "codex.exe"), (4, 1, "conhost.exe"), (5, 9, "omp.exe"), (0, 0, "Idle")]
+            .map(|(pid, parent, name)| (pid, parent, name.to_string()));
+        assert_eq!(programs_below(&list, 1), ["node.exe", "codex.exe"]);
+        assert!(programs_below(&list, 3).is_empty());
+    }
+
+    /// `claude` typed into a plain terminal, ended, and typed again.
+    #[cfg(unix)]
+    #[test]
+    fn follows_the_agent_that_runs_in_a_plain_shell() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("reynr-live-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("claude");
+        fs::write(&fake, "#!/bin/sh\necho READY\nread line\n").unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let state = Arc::new(Mutex::new(DaemonState::default()));
+        let (tx, rx) = mpsc::channel();
+        state.lock().unwrap().subscribers.insert(1, tx);
+        let watched = Arc::clone(&state);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            watch_programs(&watched);
+        });
+        let meta = SessionMeta {
+            session_id: "s".into(),
+            project_id: "p".into(),
+            title: "Shell".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            command: None,
+            worktree_path: None,
+            worktree_branch: None,
+            detected_url: None,
+            status: None,
+            model_args: Vec::new(),
+        };
+        spawn_in_daemon(Arc::clone(&state), meta, &[], None, 80, 24).unwrap();
+        let type_in = |text: &str| state.lock().unwrap().sessions.get_mut("s").unwrap().type_in(text).unwrap();
+        let next = || loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the program is noticed") {
+                DaemonResponse::Program { command, .. } => return command,
+                _ => continue,
+            }
+        };
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        for _ in 0..2 {
+            type_in("./claude\r");
+            assert_eq!(next().as_deref(), Some("claude"));
+            type_in("\r");
+            assert_eq!(next(), None);
+        }
+        let ended = state.lock().unwrap().remove("s").unwrap();
+        let _ = ended.end().join();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

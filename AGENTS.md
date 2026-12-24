@@ -120,8 +120,8 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 공식 CLI의 원격 기능(Claude `/remote-control`, Copilot `/remote`)을 켜 줄 뿐이다. Reynr는 서버를 두거나 포트를 열지 않는다. 대화가 각 회사 서버를 거친다는 것을 켜기 전에 알린다. Codex는 실행 중인 터미널에서 켤 방법이 없어 버튼을 두지 않는다
 
 ## 터미널 입력 (`TerminalPane.tsx`, `lib/hangulInput.ts`)
-- macOS WebKit은 한글을 조합 이벤트 없이 `insertText`(ㅎ) → `insertReplacementText`(하, 한)로 보내는데 xterm.js가 교체를 무시한다. macOS에서만 숨은 입력칸을 직접 읽어 완성된 글자부터 보내고, 입력 중인 글자는 커서 위치에 겹쳐 보여 준다. 조합 이벤트가 오는 입력은 xterm.js가 보낸다
-- 보낸 글자는 CLI가 화면에 쓸 때까지 겹쳐 보여 준다(`Unprinted`). 바로 지우면 다음 글자가 그 자리에 그려져 앞 글자가 사라져 보인다. macOS와 Windows 모두 xterm.js의 조합 표시 대신 이것을 쓴다
+- macOS WebKit은 한글을 조합 이벤트 없이 `insertText`(ㅎ) → `insertReplacementText`(하, 한)로 보내는데 xterm.js가 교체를 무시한다. 숨은 입력칸을 직접 읽어 완성된 글자부터 보내고, 입력 중인 글자는 커서 위치에 겹쳐 보여 준다. 조합 이벤트가 오는 입력(Windows, 일본어)도 여기서 보낸다. xterm.js는 타이머로 늦게 읽어서 화면이 바쁘면 글자를 잃는다
+- 보낸 글자는 CLI가 화면에 쓸 때까지 겹쳐 보여 준다(`Unprinted`). 바로 지우면 다음 글자가 그 자리에 그려져 앞 글자가 사라져 보인다. 화면에 나왔는지는 커서가 아니라 그 칸의 글자로 확인한다. 에이전트가 화면을 다시 그리는 동안에는 커서가 다른 곳에 있다. macOS와 Windows 모두 xterm.js의 조합 표시 대신 이것을 쓴다
 - 붙여넣기는 웹뷰의 기본 동작에 맡긴다. `navigator.clipboard.readText()`를 쓰면 macOS가 '붙여넣기' 확인 버튼을 띄운다
 - `writeSession`은 세션마다 부른 순서대로 보낸다
 - 터미널이 앞에 나오면 커서를 돌려준다(`focusRequest`)
