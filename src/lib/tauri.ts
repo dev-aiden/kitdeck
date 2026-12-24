@@ -10,7 +10,7 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { backendMessage, invoke } from "./backend";
 import { tr } from "./i18n";
 import { loadSettings, type UiLanguage } from "./settings";
-import { asPaste } from "./terminalText";
+import { asPaste, listIsOpen, terminalText } from "./terminalText";
 import { noteInput } from "./workGuess";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
@@ -482,6 +482,13 @@ export async function promptSession(
   { guide = false, afterDraft = false } = {}
 ): Promise<void> {
   if (!isTauriRuntime()) return;
+  if (listIsOpen(terminalText(sessionId))) {
+    throw tr(
+      lang,
+      "터미널에 목록이나 설정이 열려 있습니다. 터미널에서 고르거나 Esc로 닫은 뒤 보내 주세요.",
+      "A list or settings page is open in the terminal. Choose there or close it with Esc, then send."
+    );
+  }
   try {
     await invoke("prompt_session", { sessionId, text, guide, afterDraft });
   } catch (err) {

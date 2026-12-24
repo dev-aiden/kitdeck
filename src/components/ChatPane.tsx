@@ -278,15 +278,20 @@ export default function ChatPane({
   );
 }
 
+const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`;
+
 /**
  * Keeps the same words in view when text above them changes size or more is put in front: the end
  * if the end was in view, else what is at the top.
  */
 function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean) {
   const place = useRef<{ end: true } | { end: false; part: Element; share: number; gap: number } | null>(null);
+  const size = useRef("");
   const note = useCallback(() => {
     const page = ref.current;
     if (!page || page.clientHeight === 0) return;
+    // The page has just changed size, which moved the end out of view. The place is held first.
+    if (size.current && size.current !== sizeOf(page)) return;
     if (page.scrollHeight - page.scrollTop - page.clientHeight < 24) {
       place.current = { end: true };
       return;
@@ -312,13 +317,13 @@ function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean) 
   useEffect(() => {
     const page = ref.current;
     if (!page?.firstElementChild) return;
-    let size = "";
+    size.current = "";
     const watch = new ResizeObserver(() => {
       if (page.clientHeight === 0) return;
-      const now = `${page.clientWidth}x${page.clientHeight}`;
+      const now = sizeOf(page);
       // A new answer makes the page longer without moving what is being read.
-      if (size && size !== now) hold();
-      size = now;
+      if (size.current && size.current !== now) hold();
+      size.current = now;
       note();
     });
     watch.observe(page);

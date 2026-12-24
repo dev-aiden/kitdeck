@@ -2174,8 +2174,10 @@ export default function App() {
                           onClick={() => endTask(s, () => {
                             const wtPath = s.worktreePath!;
                             const wtBranch = s.worktreeBranch!;
+                            let merged = false;
                             void mergeGitWorktree(activeProject.path, wtPath, wtBranch)
                               .then(async () => {
+                                merged = true;
                                 closeSession(s.id);
                                 await removeGitWorktree(activeProject.path, wtPath, wtBranch);
                                 setGitRefreshTick((n) => n + 1);
@@ -2188,10 +2190,13 @@ export default function App() {
                                 });
                               })
                               .catch((err) => {
+                                if (merged) setGitRefreshTick((n) => n + 1);
                                 addToast({
                                   projectId: activeProject.id,
-                                  sessionId: s.id,
-                                  title: tr(langRef.current, "병합 실패", "Merge failed"),
+                                  sessionId: merged ? "" : s.id,
+                                  title: merged
+                                    ? tr(langRef.current, "병합했지만 작업 공간을 지우지 못했습니다", "Merged, but the workspace was not deleted")
+                                    : tr(langRef.current, "병합 실패", "Merge failed"),
                                   body: String(err),
                                   kind: "error",
                                 });

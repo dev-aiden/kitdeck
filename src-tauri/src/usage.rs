@@ -106,11 +106,32 @@ fn is_plain_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// The conversation Claude Code last said it shows in this task. `/resume` can bring one from
+/// The conversation Claude Code shows in this task, as it says itself. `/resume` can bring one from
 /// another folder, which can't be found by looking in the folder of the task.
 pub fn shown_conversation(task: &str) -> Option<String> {
-    let id = fs::read_to_string(shown_file(task)?).ok()?;
+    let noted = fs::read_to_string(shown_file(task)?).ok()?;
+    let id = match noted.strip_prefix(RUNS_AS) {
+        Some(pids) => conversation_of(&claude_dir()?.join("sessions"), pids)?,
+        None => noted,
+    };
     is_plain_id(&id).then_some(id)
+}
+
+const RUNS_AS: &str = "pid:";
+
+/// Claude Code that the user started in a shell does not report through the status line. It writes
+/// down for each of its processes which conversation is open there.
+pub fn note_running(task: &str, pids: &[u32]) {
+    let Some(file) = shown_file(task).filter(|f| !f.exists()) else { return };
+    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+    let _ = write_private(&file, &format!("{RUNS_AS}{}", pids.join(",")));
+}
+
+fn conversation_of(sessions: &Path, pids: &str) -> Option<String> {
+    pids.split(',').filter_map(|pid| pid.parse::<u32>().ok()).find_map(|pid| {
+        let session: Value = serde_json::from_slice(&fs::read(sessions.join(format!("{pid}.json"))).ok()?).ok()?;
+        (session["pid"] == pid).then(|| session["sessionId"].as_str().map(str::to_string))?
+    })
 }
 
 fn note_shown(task: &str, status: &Value) {
@@ -187,6 +208,16 @@ mod tests {
         }}));
         assert_eq!(limits, [Limit { minutes: 300, used_percent: 23.5, resets_at: Some(1738425600) }]);
         assert!(claude_limits(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn knows_what_a_claude_started_by_hand_shows() {
+        let dir = std::env::temp_dir().join(format!("reynr-sessions-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("42.json"), r#"{"pid":42,"sessionId":"abc-1","cwd":"/elsewhere"}"#).unwrap();
+        assert_eq!(conversation_of(&dir, "7,42").as_deref(), Some("abc-1"));
+        assert_eq!(conversation_of(&dir, "7"), None);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

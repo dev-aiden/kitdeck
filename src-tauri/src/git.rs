@@ -1031,8 +1031,9 @@ fn git_remove_worktree_sync(
                 .map_err(|e| format!("reynr:remove-backup-failed: {e}"))?;
             backed_up = true;
         }
-        // Windows keeps a folder locked until the programs that were running in it are gone.
-        for attempt in 0..10 {
+        // Windows keeps a folder locked until the programs that were running in it are gone. On a
+        // busy computer that can take several seconds.
+        for attempt in 0..30 {
             if attempt > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(400));
             }

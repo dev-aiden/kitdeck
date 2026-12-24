@@ -340,6 +340,15 @@ impl DaemonState {
         self.save();
     }
 
+    /// Which process an agent started by hand is, to find its conversation.
+    #[cfg(unix)]
+    fn note_running(&self, session_id: &str) {
+        let Some(sess) = self.sessions.get(session_id).filter(|s| s.meta.command.as_deref() == Some("claude")) else { return };
+        if let Some(pid) = sess.master.process_group_leader().and_then(|p| u32::try_from(p).ok()) {
+            crate::usage::note_running(session_id, &[pid]);
+        }
+    }
+
     fn remove(&mut self, session_id: &str) -> Option<LiveSession> {
         let mut gone = self.sessions.remove(session_id)?;
         collab::closed(self, &mut gone);
@@ -545,6 +554,8 @@ fn started_by_hand(state: &mut DaemonState, session_id: &str, app: &str) {
     let plain = plain && state.sessions.get(session_id).is_some_and(|s| !s.at_shell());
     if plain {
         state.set_program(session_id, Some(agent));
+        #[cfg(unix)]
+        state.note_running(session_id);
     }
 }
 
@@ -598,6 +609,7 @@ fn watch_programs(state: &Mutex<DaemonState>) {
         if let Ok(mut guard) = state.lock() {
             if guard.sessions.get(&id).is_some_and(|s| s.meta.command.is_none() && front(s) == Some(pid)) {
                 guard.set_program(&id, Some(agent));
+                guard.note_running(&id);
             }
         }
     }
@@ -622,7 +634,7 @@ fn watch_programs(state: &Mutex<DaemonState>) {
     let Some(running) = processes() else { return };
     for (id, shell, has_agent) in shells {
         let below = programs_below(&running, shell);
-        let agent = below.iter().find_map(|name| agent_in(name));
+        let agent = below.iter().find_map(|(_, name)| agent_in(name));
         let Ok(mut guard) = state.lock() else { return };
         // Closed, or opened again, in the meantime.
         if guard.sessions.get(&id).is_none_or(|s| s.first_pid != Some(shell)) {
@@ -640,6 +652,10 @@ fn watch_programs(state: &Mutex<DaemonState>) {
                 guard.set_program(&id, None);
             }
             _ => {}
+        }
+        if agent == Some("claude") {
+            let pids: Vec<u32> = below.iter().map(|(pid, _)| *pid).collect();
+            crate::usage::note_running(&id, &pids);
         }
     }
 }
@@ -672,9 +688,9 @@ fn processes() -> Option<Vec<(u32, u32, String)>> {
     Some(list)
 }
 
-/// File names of what a program started, and what those started.
+/// Ids and file names of what a program started, and what those started.
 #[cfg(any(windows, test))]
-fn programs_below(running: &[(u32, u32, String)], top: u32) -> Vec<String> {
+fn programs_below(running: &[(u32, u32, String)], top: u32) -> Vec<(u32, String)> {
     let mut found = Vec::new();
     let mut seen = HashSet::from([top]);
     let mut parents = vec![top];
@@ -684,7 +700,7 @@ fn programs_below(running: &[(u32, u32, String)], top: u32) -> Vec<String> {
                 parents.push(*pid);
                 // Belongs to the console itself.
                 if !name.eq_ignore_ascii_case("conhost.exe") {
-                    found.push(name.clone());
+                    found.push((*pid, name.clone()));
                 }
             }
         }
@@ -1602,7 +1618,8 @@ mod tests {
     fn looks_through_everything_a_shell_started() {
         let list = [(1, 0, "cmd.exe"), (2, 1, "node.exe"), (3, 2, "codex.exe"), (4, 1, "conhost.exe"), (5, 9, "omp.exe"), (0, 0, "Idle")]
             .map(|(pid, parent, name)| (pid, parent, name.to_string()));
-        assert_eq!(programs_below(&list, 1), ["node.exe", "codex.exe"]);
+        let names: Vec<String> = programs_below(&list, 1).into_iter().map(|(_, name)| name).collect();
+        assert_eq!(names, ["node.exe", "codex.exe"]);
         assert!(programs_below(&list, 3).is_empty());
     }
 

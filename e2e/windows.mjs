@@ -647,6 +647,11 @@ async function main() {
       await box.press("Enter");
       ok("question shows in the chat", await until(() => question.isVisible(), 20), [await status(claude), await screen(claude)]);
       ok("with the command", (await question.innerText()).includes(file), await question.innerText());
+      const asked = pane(claude).locator(".reynr-chat").getByText(file).last();
+      ok("what was asked stays in view", await until(async () => {
+        const [text, page] = await Promise.all([asked.boundingBox(), pane(claude).locator(".reynr-chat").boundingBox()]);
+        return text && page && text.y >= page.y - 2 && text.y + text.height <= page.y + page.height + 2;
+      }, 4));
       await picture(`chat question ${choice}`);
       await sleep(700);
       await question.locator("li button")[choice]().click();
@@ -706,7 +711,7 @@ async function main() {
     await sleep(1200);
     await pane(s.session_id).getByRole("button", { name: "병합하기" }).click();
     ok("merged", await until(() => existsSync(join(PROJECT, "iso.txt")), 15));
-    ok("folder cleaned up", await until(() => !existsSync(s.worktree_path), 15));
+    ok("folder cleaned up", await until(() => !existsSync(s.worktree_path), 30));
   }, true);
 
   await step("preview", async () => {
@@ -919,6 +924,12 @@ async function main() {
     ok("claude typed in a shell gets a chat", await until(chat, 40), await screen(id));
     await sleep(3000);
     await picture("claude in a shell");
+    // Its conversation is found through its process, wherever the user went before starting it.
+    const shownFile = join(HOME, ".reynr", "shown", id);
+    const noted = () => existsSync(shownFile) && /^pid:([\d,]+)$/.exec(readFileSync(shownFile, "utf8"))?.[1].split(",");
+    const pids = await until(noted, 10);
+    ok("its process is known", pids);
+    ok("its conversation is known", pids?.some((pid) => existsSync(join(HOME, ".claude", "sessions", `${pid}.json`))), pids);
     await typeIn(id, "/exit");
     ok("a shell again after it ends", await until(async () => !(await chat()), 20), await screen(id));
     await typeIn(id, "echo STILL-HERE");

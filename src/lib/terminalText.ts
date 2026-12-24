@@ -42,6 +42,18 @@ export function terminalText(sessionId: string): string {
   return lines.join("\n");
 }
 
+const FRAME = /^[─╌━╭╮╰╯├┤│┃▄▀\s]*$/;
+const WAY_OUT = /(\besc|⎋)\s+(to\s+)?(close|cancel|back|go back|exit|deny)\b/i;
+
+/**
+ * Whether the CLI shows a list or a settings page, such as after /model or /resume. It tells nobody,
+ * but text and Enter would choose something there. All of them say at the very end how to leave.
+ */
+export function listIsOpen(screen: string): boolean {
+  const last = screen.split("\n").filter((l) => !FRAME.test(l)).slice(-2);
+  return WAY_OUT.test(last.join(" "));
+}
+
 /** What an arrow key sends in the mode the program chose. */
 export function arrowKey(sessionId: string, key: "up" | "down"): string {
   const application = terminals.get(sessionId)?.modes.applicationCursorKeysMode;
