@@ -1276,7 +1276,10 @@ export default function App() {
     handle.setPointerCapture(e.pointerId);
     handle.dataset.dragging = "";
     handle.onpointermove = (ev) => {
-      now = clampRatio(down ? (ev.clientY - box.top) / box.height : (ev.clientX - box.left) / box.width);
+      // Side by side, a pane stops at its smallest width (min-w-60) instead of the line running on alone.
+      const least = down ? 0 : Math.min(0.5, 240 / box.width);
+      const at = down ? (ev.clientY - box.top) / box.height : (ev.clientX - box.left) / box.width;
+      now = clampRatio(Math.min(1 - least, Math.max(least, at)));
       setRatio(now);
     };
     handle.onlostpointercapture = () => {
@@ -1964,7 +1967,7 @@ export default function App() {
                 data-session-pane={s.id}
                 className={`${
                   isVisible ? "flex" : "hidden"
-                } flex-1 flex-col min-w-0 min-h-0 ${
+                } flex-1 flex-col min-h-0 ${split ? "min-w-60" : "min-w-0"} ${
                   isSecondary ? "order-3" : "order-1"
                 }`}
                 style={split && isVisible ? { flex: `${isSecondary ? 1 - ratio : ratio} 1 0%` } : undefined}
@@ -1988,7 +1991,7 @@ export default function App() {
                       ?.focus();
                   }}
                 >
-                  <div className="flex items-center gap-2 min-w-20 max-w-full flex-1">
+                  <div className="flex items-center gap-2 min-w-20 @max-[290px]:min-w-14 max-w-full flex-1">
                     <SessionKindIcon
                       command={s.command}
                       title={s.title}
@@ -2027,7 +2030,7 @@ export default function App() {
 
                   <div className="flex flex-wrap items-center justify-end gap-1 ml-auto">
                     {cli && (
-                      <div className="reynr-segment" role="group" aria-label={tr(settings.language, "보기", "View")}>
+                      <div className="reynr-segment @max-[290px]:*:px-1.5!" role="group" aria-label={tr(settings.language, "보기", "View")}>
                         <button type="button" aria-pressed={!answers} onClick={() => showAnswers(s.id, false)}>
                           {tr(settings.language, "터미널", "Terminal")}
                         </button>
@@ -2137,7 +2140,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={(e) => openMenuBelow(e.currentTarget, splitMenu())}
-                      className="reynr-icon-btn"
+                      className={`reynr-icon-btn ${split ? "@max-[290px]:hidden!" : ""}`}
                       data-on={split !== null}
                       aria-haspopup="menu"
                       aria-label={t(settings.language, "splitView")}
@@ -2242,7 +2245,7 @@ export default function App() {
           {/* The second pane asks what to show in it. */}
           {split && !effectiveSecondaryId && (
             <div
-              className="order-3 flex flex-col min-w-0 min-h-0 text-zinc-100"
+              className="order-3 flex flex-col min-w-60 min-h-0 text-zinc-100"
               style={{ flex: `${1 - ratio} 1 0%` }}
               onContextMenu={(e) => openMenu(e, splitMenu())}
             >
