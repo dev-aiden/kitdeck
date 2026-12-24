@@ -2040,7 +2040,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSessionDialog({ kind: "handoff", id: s.id })}
-                        className="reynr-icon-btn @max-[420px]:hidden!"
+                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : ""}`}
                         aria-label={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
                         title={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
                       >
@@ -2051,7 +2051,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSessionDialog({ kind: "remote", id: s.id })}
-                        className="reynr-icon-btn @max-[420px]:hidden!"
+                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : ""}`}
                         aria-label={tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device")}
                         title={tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device")}
                       >
