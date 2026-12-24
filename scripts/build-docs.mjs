@@ -51,7 +51,7 @@ const GROUPS = [
       den: "A desktop app where you hand coding work to AI, see what changed, and undo only the task you don't want.",
       body: () =>
         clip("undo", "세 작업 가운데 하나만 되돌리는 모습. 프로젝트는 예시입니다.", "Undoing one of three tasks. The project is an example.") +
-        p("쓰던 Claude Code, Codex, Copilot CLI를 원래 터미널 화면 그대로 실행합니다. 어떤 AI를 쓰든 확인하고 되돌리는 방법은 같습니다.", "Reynr runs Claude Code, Codex and Copilot CLI in their real terminals. Whichever you use, you check and undo work the same way.") +
+        p("쓰던 Claude Code, Codex, Copilot CLI, omp를 원래 터미널 화면 그대로 실행하고, 원하면 채팅으로 봅니다. 어떤 AI를 쓰든 확인하고 되돌리는 방법은 같습니다.", "Reynr runs Claude Code, Codex, Copilot CLI and omp in their real terminals, and can show them as a chat. Whichever you use, you check and undo work the same way.") +
         h("paths", "어디서 시작할까요?", "Where to start") +
         `<div class="cards">${card("install", "처음 설치합니다", "I am new here", "설치하고 첫 작업을 맡깁니다.", "Install it and hand over a first task.")}${card("undo", "AI가 한 일을 되돌리고 싶습니다", "I want to undo something", "작업 하나만 골라 되돌립니다.", "Pick one task and take it back.")}${card("tasks", "여러 AI를 함께 씁니다", "I run several agents", "나란히 돌리고 서로 겹치지 않게 합니다.", "Run them side by side without collisions.")}${card("troubleshooting", "잘 안 되는 것이 있습니다", "Something is wrong", "자주 겪는 문제를 풉니다.", "Fix the common problems.")}</div>` +
         h("not", "Reynr가 하지 않는 것", "What Reynr is not") +
@@ -62,8 +62,8 @@ const GROUPS = [
       dko: "macOS와 Windows에서 설치합니다.", den: "Set up Reynr on macOS or Windows.",
       body: () =>
         h("need", "필요한 것", "What you need") +
-        ul(["Claude Code, Codex, Copilot CLI 중 하나와 그 서비스의 계정", "One of Claude Code, Codex or Copilot CLI, and an account for it"], ["Git 2.38 이상", "Git 2.38 or later"]) +
-        p("CLI가 아직 없으면 Reynr의 <b>설정</b> → <b>AI CLI</b>에서 설치할 수 있습니다. 이때 npm이 필요합니다.", "If you have no CLI yet, install one from <b>Settings</b> → <b>AI CLIs</b> in Reynr. That needs npm.") +
+        ul(["Claude Code, Codex, Copilot CLI 중 하나와 그 서비스의 계정, 또는 설정을 마친 omp", "One of Claude Code, Codex or Copilot CLI with an account for it, or a set-up omp"], ["Git 2.38 이상", "Git 2.38 or later"]) +
+        p("CLI가 아직 없으면 Reynr의 <b>설정</b> → <b>AI CLI</b>에서 설치할 수 있습니다. omp가 아니면 npm이 필요합니다.", "If you have no CLI yet, install one from <b>Settings</b> → <b>AI CLIs</b> in Reynr. All but omp need npm.") +
         h("macos", "macOS", "macOS") + p("터미널에 세 줄을 붙여 넣습니다.", "Paste these three lines into Terminal.") +
         code(`brew tap reynrhq/reynr ${REPO}.git\nbrew trust reynrhq/reynr\nbrew install --cask reynr`) +
         p(`Homebrew를 쓰지 않으면 <a href="@/../download/">내려받기</a>에서 Mac에 맞는 파일을 받으세요. M1 이후 Mac은 Apple Silicon, 그 전은 Intel입니다. 열어서 Reynr를 응용 프로그램 폴더로 옮기면 됩니다.`, `Without Homebrew, <a href="@/../download/">download</a> the file for your Mac: Apple Silicon for M1 or later, Intel for older ones. Open it and drag Reynr to Applications.`) +
@@ -150,6 +150,13 @@ const GROUPS = [
       body: () =>
         h("many", "여러 개 시작하기", "Start more than one") +
         p("프로젝트마다 작업을 여러 개 열 수 있습니다. 왼쪽 목록에 일하는 중인지, 대답을 기다리는지, 끝났는지가 보입니다.", "Open several tasks per project. The list on the left shows which are working, waiting for you or done.") +
+        h("chat", "채팅으로 보기", "See it as a chat") +
+        image("chat", 1280, 760, "답변 아래에서 바뀐 파일을 펼쳐 본 채팅 화면. 프로젝트는 예시입니다.", "The chat, with a changed file opened under the answer. The project is an example.") +
+        p("작업 위의 <b>채팅</b>을 누르면 지시와 답변이 대화로 이어집니다. 다시 <b>터미널</b>을 누르면 원래 화면입니다. 둘은 같은 작업이고, 작업마다 마지막에 고른 화면으로 열립니다.", "Press <b>Chat</b> above a task to follow it as a conversation, and <b>Terminal</b> to go back. Both are the same task, and each task opens the way you left it.") +
+        ul(["답변 아래에 그 작업이 바꾼 파일이 나옵니다. 누르면 바뀐 곳이 바로 펼쳐집니다.", "The files a task changed are listed under its answer. Press one to see the changes in place."],
+          ["<b>이 작업만 되돌리기</b>를 누르면 그 작업의 변경만 빠집니다. <b>다시 적용</b>으로 되살립니다.", "<b>Undo only this</b> takes back just that task. <b>Apply again</b> brings it back."],
+          ["AI가 확인을 물으면 채팅에 알림이 나옵니다. <b>터미널에서 답하기</b>를 눌러 답하세요.", "When the agent asks for permission, the chat tells you. Press <b>Reply in the terminal</b> to answer."]) +
+        p("답변은 AI가 한 덩어리를 다 쓸 때마다 나타납니다. 한 글자씩 보려면 터미널을 보세요.", "Answers appear a block at a time. To watch every word, use the terminal.") +
         h("split", "두 작업 함께 보기", "See two at once") +
         p("터미널 위의 <b>나누기</b>를 누르거나 터미널을 우클릭하고 <b>오른쪽에 나누기</b>나 <b>아래에 나누기</b>를 고릅니다. 새 칸에서 열려 있는 작업을 고르거나 새 작업을 시작합니다. 가운데 선을 끌면 크기가 바뀌고, 두 번 누르면 반반이 됩니다.", "Press <b>Split</b> above the terminal, or right-click the terminal and choose <b>Split right</b> or <b>Split down</b>. In the new pane, pick an open task or start a new one. Drag the line between them to resize, or double-click it for equal halves.") +
         h("menus", "우클릭 메뉴", "Right-click menus") +
