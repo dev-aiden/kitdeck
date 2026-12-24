@@ -33,6 +33,12 @@ const SHELL_TITLES = ["일반 셸", "Shell"];
 export function taskName(lang: UiLanguage, session: { title: string; name?: string; command?: string }): string {
   if (session.name) return session.name;
   // An agent that the user started in a plain shell. Its name goes away with it.
-  const agent = SHELL_TITLES.includes(session.title) && AGENT_CLIS.find((c) => c.id === session.command);
-  return agent ? agent.name : displaySessionTitle(lang, session.title);
+  const agent = SHELL_TITLES.includes(session.title) ? AGENT_CLIS.find((c) => c.id === session.command) : undefined;
+  // The agent ended and left its shell.
+  if (!session.command && AGENT_CLIS.some((c) => c.name === session.title || c.short === session.title)) {
+    return displaySessionTitle(lang, SHELL_TITLES[0]);
+  }
+  // Quick questions used to be titled with the short name.
+  const short = AGENT_CLIS.find((c) => c.short === session.title && c.id === session.command);
+  return (agent ?? short)?.name ?? displaySessionTitle(lang, session.title);
 }

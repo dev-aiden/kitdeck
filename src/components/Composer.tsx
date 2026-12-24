@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
+import { takePaths } from "../lib/drop";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { renewLabel } from "./RenewDialog";
@@ -48,6 +49,23 @@ export function Composer({ lang, sessionId, status, focusRequest, scale, onSent,
   useEffect(() => {
     if (focusRequest !== null) boxRef.current?.focus();
   }, [focusRequest]);
+  const changeRef = useRef(change);
+  changeRef.current = change;
+  useEffect(
+    () =>
+      takePaths(sessionId, (paths) => {
+        const box = boxRef.current;
+        if (!box) return;
+        const before = box.value.slice(0, box.selectionStart);
+        const added = before && !/\s$/.test(before) ? ` ${paths}` : paths;
+        box.setRangeText(added, box.selectionStart, box.selectionEnd, "end");
+        const caret = box.selectionStart;
+        changeRef.current(box.value);
+        box.focus();
+        requestAnimationFrame(() => box.setSelectionRange(caret, caret));
+      }),
+    [sessionId]
+  );
   useEffect(() => setError(null), [status]);
   useLayoutEffect(() => {
     const box = boxRef.current;

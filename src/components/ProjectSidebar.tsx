@@ -343,7 +343,7 @@ export function ProjectSidebar({
             >
               {t(lang, "quickChat")}
             </button>
-            {AGENT_CLIS.map(({ id, short: label }) => {
+            {AGENT_CLIS.map(({ id, name, short: label }) => {
               const cli = clis.find((c) => c.id === id);
               const installed = Boolean(cli?.installed);
               const hint = installed
@@ -360,7 +360,7 @@ export function ProjectSidebar({
                   aria-label={hint}
                   title={hint}
                   onClick={() => {
-                    if (installed && cli) onLaunchQuickChat(label, cli.command);
+                    if (installed && cli) onLaunchQuickChat(name, cli.command);
                     else onInstallCli(id);
                   }}
                   className={`reynr-icon-btn ${installed ? "" : "opacity-40"}`}

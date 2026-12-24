@@ -22,13 +22,25 @@ function show(next: HTMLElement | null): void {
   shown = next;
 }
 
+/** Message boxes that lie over a terminal. What is meant for the terminal goes there while they are open. */
+const boxes = new Map<string, (text: string) => void>();
+
+export function takePaths(sessionId: string, insert: (text: string) => void): () => void {
+  boxes.set(sessionId, insert);
+  return () => {
+    if (boxes.get(sessionId) === insert) boxes.delete(sessionId);
+  };
+}
+
+const insert = (sessionId: string, text: string) => (boxes.get(sessionId) ?? ((t) => insertText(sessionId, t)))(text);
+
 /** Write the paths where they were let go, and leave pressing Enter to the user. */
 function drop(paths: string[], x: number, y: number): void {
   const target = pane(x, y);
   show(null);
   const quoted = paths.map((p) => quotePath(p, isWindows())).filter((p) => p !== null);
   if (!target || quoted.length === 0) return;
-  insertText(target.dataset.dropTerminal!, `${quoted.join(" ")} `);
+  insert(target.dataset.dropTerminal!, `${quoted.join(" ")} `);
 }
 
 /** Full path of a file of the project, the way this system writes it. */
@@ -36,10 +48,10 @@ export function fullPath(root: string, relPath: string, windows = isWindows()): 
   return [root.replace(/[\\/]$/, ""), ...relPath.split("/")].join(windows ? "\\" : "/");
 }
 
-/** Write a path into a terminal, and leave pressing Enter to the user. */
+/** Write a path into a task, and leave pressing Enter to the user. */
 export function insertPath(sessionId: string, path: string): void {
   const quoted = quotePath(path, isWindows());
-  if (quoted !== null) insertText(sessionId, `${quoted} `);
+  if (quoted !== null) insert(sessionId, `${quoted} `);
 }
 
 /** Files dragged in from outside, such as a screenshot. */

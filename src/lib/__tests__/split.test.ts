@@ -40,9 +40,9 @@ describe("task names", () => {
   it("shows the given name and goes back to the title when it is emptied", () => {
     expect(saveTaskName("s1", "  요금 안내 ")).toBe("요금 안내");
     expect(savedTaskName("s1")).toBe("요금 안내");
-    expect(taskName("ko", { title: "Claude Code", name: savedTaskName("s1") })).toBe("요금 안내");
+    expect(taskName("ko", { title: "Claude Code", command: "claude", name: savedTaskName("s1") })).toBe("요금 안내");
     expect(saveTaskName("s1", "  ")).toBeUndefined();
-    expect(taskName("ko", { title: "Claude Code", name: savedTaskName("s1") })).toBe("Claude Code");
+    expect(taskName("ko", { title: "Claude Code", command: "claude", name: savedTaskName("s1") })).toBe("Claude Code");
   });
 
   it("survives damaged saved data", () => {

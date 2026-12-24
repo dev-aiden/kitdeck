@@ -183,6 +183,33 @@ fn step(id: &str, name: &str, input: &Value) -> Step {
     Step { kind, label, detail, id: id.to_string(), ..Step::default() }
 }
 
+/// What the user wrote. Claude Code puts tags around pasted text and around its own commands.
+fn claude_prompt(text: &str) -> Option<String> {
+    let text = text.trim();
+    let between = |tag: &str| {
+        let rest = text.split_once(&format!("<{tag}>"))?.1;
+        Some(rest.split_once(&format!("</{tag}>"))?.0.trim())
+    };
+    // A skill or a command of the user's own, which gets an answer. Built-in ones like /clear
+    // begin with their name instead.
+    if text.starts_with("<command-message>") {
+        let name = between("command-name")?.trim_start_matches('/');
+        let args = between("command-args").unwrap_or_default();
+        return Some(format!("/{name} {args}").trim_end().to_string());
+    }
+    if !text.contains("<pasted_content") {
+        return typed_text(text).map(str::to_string);
+    }
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some(at) = ["<pasted_content", "</pasted_content"].iter().filter_map(|tag| rest.find(tag)).min() {
+        plain.push_str(&rest[..at]);
+        rest = rest[at..].split_once('>').map_or("", |(_, after)| after);
+    }
+    plain.push_str(rest);
+    typed_text(&plain).map(str::to_string)
+}
+
 fn claude_entries(line: &Value) -> Vec<Entry> {
     // Subagents have files of their own; older versions wrote them into this one.
     if line["isSidechain"] == true { Vec::new() } else { claude_agent_entries(line) }
@@ -203,8 +230,8 @@ fn claude_agent_entries(line: &Value) -> Vec<Entry> {
                 Value::String(s) => s.clone(),
                 blocks => blocks.as_array().into_iter().flatten().map(|b| str_at(b, "/text")).collect::<Vec<_>>().join("\n\n"),
             };
-            match typed_text(&text) {
-                Some(text) if by_user && str_at(queued, "/commandMode") == "prompt" => vec![Entry::Prompt(text.to_string())],
+            match claude_prompt(&text) {
+                Some(text) if by_user && str_at(queued, "/commandMode") == "prompt" => vec![Entry::Prompt(text)],
                 _ => Vec::new(),
             }
         }
@@ -218,12 +245,12 @@ fn claude_agent_entries(line: &Value) -> Vec<Entry> {
                     failed: b["is_error"] == true,
                 })
                 .collect();
-            let texts: Vec<&str> = match content {
-                Value::String(s) => typed_text(s).into_iter().collect(),
+            let texts: Vec<String> = match content {
+                Value::String(s) => claude_prompt(s).into_iter().collect(),
                 _ => blocks
                     .iter()
                     .filter(|b| b["type"] == "text")
-                    .filter_map(|b| typed_text(str_at(b, "/text")))
+                    .filter_map(|b| claude_prompt(str_at(b, "/text")))
                     .collect(),
             };
             if !texts.is_empty() && !texts[0].starts_with("[Request interrupted") {
@@ -1053,6 +1080,20 @@ mod tests {
 
     fn claude_says(blocks: Value) -> Value {
         json!({"type":"assistant","message":{"role":"assistant","content":blocks}})
+    }
+
+    #[test]
+    fn reads_what_claude_puts_tags_around() {
+        let prompt = |text: &str| claude_prompt(text);
+        let skill = "<command-message>run is running</command-message>\n<command-name>/run</command-name>";
+        assert_eq!(prompt(skill).as_deref(), Some("/run"));
+        assert_eq!(prompt(&format!("{skill}\n<command-args>the app</command-args>")).as_deref(), Some("/run the app"));
+        assert_eq!(prompt("<command-name>/clear</command-name>\n<command-message>clear</command-message>"), None);
+        assert_eq!(prompt("<local-command-stdout>ok</local-command-stdout>"), None);
+        let pasted = "Look: <pasted_content id=\"a1\">\na < b\n</pasted_content id=\"a1\"> why?";
+        assert_eq!(prompt(pasted).as_deref(), Some("Look: \na < b\n why?"));
+        assert_eq!(prompt("<pasted_content id=\"a1\">\nonly this\n</pasted_content id=\"a1\">").as_deref(), Some("\nonly this\n".trim()));
+        assert_eq!(prompt("fix it").as_deref(), Some("fix it"));
     }
 
     #[test]
