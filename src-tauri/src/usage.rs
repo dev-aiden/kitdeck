@@ -97,6 +97,60 @@ pub async fn read_usage() -> Result<Vec<Usage>, String> {
     tauri::async_runtime::spawn_blocking(read_usage_sync).await.map_err(|e| e.to_string())
 }
 
+/// Where the conversation is kept that Claude Code shows in a task.
+fn shown_file(task: &str) -> Option<PathBuf> {
+    is_plain_id(task).then(|| endpoint_file_path().with_file_name("shown").join(task))
+}
+
+fn is_plain_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The conversation Claude Code shows in this task, as it says itself. `/resume` can bring one from
+/// another folder, which can't be found by looking in the folder of the task.
+pub fn shown_conversation(task: &str) -> Option<String> {
+    let noted = fs::read_to_string(shown_file(task)?).ok()?;
+    let id = match noted.strip_prefix(RUNS_AS) {
+        Some(pids) => conversation_of(&claude_dir()?.join("sessions"), pids)?,
+        None => noted,
+    };
+    is_plain_id(&id).then_some(id)
+}
+
+const RUNS_AS: &str = "pid:";
+
+/// Claude Code that the user started in a shell does not report through the status line. It writes
+/// down for each of its processes which conversation is open there.
+pub fn note_running(task: &str, pids: &[u32]) {
+    let Some(file) = shown_file(task).filter(|f| !f.exists()) else { return };
+    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+    let _ = write_private(&file, &format!("{RUNS_AS}{}", pids.join(",")));
+}
+
+fn conversation_of(sessions: &Path, pids: &str) -> Option<String> {
+    pids.split(',').filter_map(|pid| pid.parse::<u32>().ok()).find_map(|pid| {
+        let session: Value = serde_json::from_slice(&fs::read(sessions.join(format!("{pid}.json"))).ok()?).ok()?;
+        (session["pid"] == pid).then(|| session["sessionId"].as_str().map(str::to_string))?
+    })
+}
+
+fn note_shown(task: &str, status: &Value) {
+    let Some(id) = status["session_id"].as_str().filter(|id| is_plain_id(id)) else { return };
+    let Some(file) = shown_file(task) else { return };
+    if fs::read_to_string(&file).is_ok_and(|old| old == id) {
+        return;
+    }
+    let _ = write_private(&file, id);
+}
+
+/// For when Claude Code ended in a task. Without a task, forget all of them.
+pub fn forget_shown(task: Option<&str>) {
+    let _ = match task {
+        Some(task) => shown_file(task).map(fs::remove_file),
+        None => Some(fs::remove_dir_all(endpoint_file_path().with_file_name("shown"))),
+    };
+}
+
 /// The status line the user has set up, looked up like Claude Code does.
 fn own_status_line(project: Option<&str>) -> Option<String> {
     let project = project.map(|p| Path::new(p).join(".claude"));
@@ -119,6 +173,9 @@ pub fn run_usage_command() -> i32 {
         return 0;
     }
     let status: Value = serde_json::from_slice(&input).unwrap_or_default();
+    if let Ok(task) = std::env::var("REYNR_TASK") {
+        note_shown(&task, &status);
+    }
     let limits = claude_limits(&status);
     if !limits.is_empty() {
         let usage = Usage { cli: "claude".into(), limits, at: seconds(SystemTime::now()) };
@@ -151,6 +208,24 @@ mod tests {
         }}));
         assert_eq!(limits, [Limit { minutes: 300, used_percent: 23.5, resets_at: Some(1738425600) }]);
         assert!(claude_limits(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn knows_what_a_claude_started_by_hand_shows() {
+        let dir = std::env::temp_dir().join(format!("reynr-sessions-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("42.json"), r#"{"pid":42,"sessionId":"abc-1","cwd":"/elsewhere"}"#).unwrap();
+        assert_eq!(conversation_of(&dir, "7,42").as_deref(), Some("abc-1"));
+        assert_eq!(conversation_of(&dir, "7"), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_plain_names_become_files() {
+        assert!(is_plain_id("sess-qc-1798117685278-di1"));
+        for bad in ["", "../daemon", "a/b", "a\\b", "a.json"] {
+            assert!(shown_file(bad).is_none());
+        }
     }
 
     #[test]

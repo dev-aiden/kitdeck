@@ -1,7 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { movedConversation } from "./knownConversations";
-import { readReplies, type AgentStatus, type Replies } from "./tauri";
+import { readEarlierReplies, readReplies, type AgentStatus, type Replies } from "./tauri";
 import { terminalText, type ReplyCli } from "./terminalText";
+import { withEarlierTurns, withKnownTurns } from "./turns";
 
 interface Entry {
   data: Replies | null | undefined;
@@ -26,7 +27,8 @@ async function read(sessionId: string, cli: ReplyCli, cwd: string, quick: boolea
   entry.busy = true;
   let next: Replies | null | undefined;
   try {
-    next = await readReplies(cli, cwd, terminalText(sessionId), entry.known, quick);
+    const found = await readReplies(sessionId, cli, cwd, terminalText(sessionId), entry.known, quick);
+    next = withKnownTurns(entry.data, found);
     entry.known = next?.id ?? entry.known;
   } catch {
     next = entry.data ?? null;
@@ -38,6 +40,19 @@ async function read(sessionId: string, cli: ReplyCli, cwd: string, quick: boolea
     entry.data = next;
     listeners.forEach((notify) => notify());
   }
+}
+
+/** Puts the turns before the ones shown in front of them. */
+export async function readEarlier(sessionId: string, cli: ReplyCli, cwd: string) {
+  const entry = entryOf(sessionId);
+  const shown = entry.data;
+  if (!shown?.turns.length) return;
+  const page = await readEarlierReplies(cli, cwd, shown.id, shown.turns[0].from);
+  const now = entry.data;
+  // It may have been read again in the meantime.
+  if (!page || now?.id !== shown.id || now.turns[0]?.from !== shown.turns[0].from) return;
+  entry.data = withEarlierTurns(now, page);
+  listeners.forEach((notify) => notify());
 }
 
 export function forgetConversation(sessionId: string) {

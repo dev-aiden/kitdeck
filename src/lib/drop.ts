@@ -11,6 +11,12 @@ export function quotePath(path: string, windows: boolean): string | null {
   return path.replace(/[^\p{L}\p{M}\p{N}_./~@%+=:,-]/gu, "\\$&");
 }
 
+/** For a message box, where backslashes before spaces would only be hard to read. */
+export function pathInMessage(path: string, windows: boolean): string | null {
+  const quoted = quotePath(path, windows);
+  return quoted === null || quoted === path || path.includes('"') ? quoted : `"${path}"`;
+}
+
 const pane = (x: number, y: number) =>
   document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop-terminal]") ?? null;
 
@@ -22,13 +28,31 @@ function show(next: HTMLElement | null): void {
   shown = next;
 }
 
+/** Message boxes that lie over a terminal. What is meant for the terminal goes there while they are open. */
+const boxes = new Map<string, (text: string) => void>();
+
+export function takePaths(sessionId: string, insert: (text: string) => void): () => void {
+  boxes.set(sessionId, insert);
+  return () => {
+    if (boxes.get(sessionId) === insert) boxes.delete(sessionId);
+  };
+}
+
+function insert(sessionId: string, paths: string[]): void {
+  const box = boxes.get(sessionId);
+  const quote = box ? pathInMessage : quotePath;
+  const quoted = paths.map((p) => quote(p, isWindows())).filter((p) => p !== null);
+  if (quoted.length === 0) return;
+  const text = `${quoted.join(" ")} `;
+  if (box) box(text);
+  else insertText(sessionId, text);
+}
+
 /** Write the paths where they were let go, and leave pressing Enter to the user. */
 function drop(paths: string[], x: number, y: number): void {
   const target = pane(x, y);
   show(null);
-  const quoted = paths.map((p) => quotePath(p, isWindows())).filter((p) => p !== null);
-  if (!target || quoted.length === 0) return;
-  insertText(target.dataset.dropTerminal!, `${quoted.join(" ")} `);
+  if (target) insert(target.dataset.dropTerminal!, paths);
 }
 
 /** Full path of a file of the project, the way this system writes it. */
@@ -36,10 +60,9 @@ export function fullPath(root: string, relPath: string, windows = isWindows()): 
   return [root.replace(/[\\/]$/, ""), ...relPath.split("/")].join(windows ? "\\" : "/");
 }
 
-/** Write a path into a terminal, and leave pressing Enter to the user. */
+/** Write a path into a task, and leave pressing Enter to the user. */
 export function insertPath(sessionId: string, path: string): void {
-  const quoted = quotePath(path, isWindows());
-  if (quoted !== null) insertText(sessionId, `${quoted} `);
+  insert(sessionId, [path]);
 }
 
 /** Files dragged in from outside, such as a screenshot. */
@@ -47,8 +70,10 @@ export function listenForDroppedFiles(): () => void {
   if (!isTauriRuntime()) return () => {};
   const stop = getCurrentWebview().onDragDropEvent(({ payload }) => {
     if (payload.type === "leave") return show(null);
-    // Only Windows reports screen pixels; macOS and Linux already use the units of the page.
-    const scale = isWindows() ? window.devicePixelRatio : 1;
+    // Windows reports screen pixels, macOS and Linux the units of a page that is not scaled (App.tsx).
+    const scale = isWindows()
+      ? window.devicePixelRatio
+      : Number(document.documentElement.style.getPropertyValue("--scale")) || 1;
     const { x, y } = payload.position;
     if (payload.type === "drop") drop(payload.paths, x / scale, y / scale);
     else show(pane(x / scale, y / scale));

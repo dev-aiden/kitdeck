@@ -54,17 +54,19 @@ export function MoveDialog({ lang, session, projects, onAddProject, onMove, onCl
     }
   };
 
+  /** Never let it look like the usual move when the conversation stays behind. */
+  const lost = cli !== null && conversation === null;
   const what = !cli
     ? tr(
         lang,
         "이 터미널을 닫고 프로젝트 폴더에서 새로 엽니다. 실행 중인 프로그램은 종료됩니다.",
         "Closes this terminal and opens a new one in the project folder. A program running in it ends."
       )
-    : conversation === null
+    : lost
       ? tr(
           lang,
-          `저장된 대화를 찾지 못했습니다. ${name}를 프로젝트 폴더에서 새로 시작합니다.`,
-          `No saved conversation was found. ${name} starts anew in the project folder.`
+          `지금 대화를 찾지 못해 함께 옮길 수 없습니다. 계속하면 이 작업을 닫고 프로젝트에서 새 대화를 시작합니다.`,
+          `This conversation was not found, so it can't move along. If you go on, this task closes and a new conversation starts in the project.`
         )
       : tr(
           lang,
@@ -85,7 +87,9 @@ export function MoveDialog({ lang, session, projects, onAddProject, onMove, onCl
           <h2 id="move-title" className="break-words">
             {tr(lang, `${taskName(lang, session)} 옮기기`, `Move ${taskName(lang, session)}`)}
           </h2>
-          <p className="mt-1.5 text-[13px] text-zinc-300 leading-relaxed">{what}</p>
+          <p role={lost ? "alert" : undefined} className={`mt-1.5 text-[13px] leading-relaxed ${lost ? "text-amber-300" : "text-zinc-300"}`}>
+            {what}
+          </p>
         </div>
 
         <div role="radiogroup" aria-label={tr(lang, "프로젝트", "Project")} className="space-y-0.5 max-h-64 overflow-y-auto">
@@ -131,9 +135,9 @@ export function MoveDialog({ lang, session, projects, onAddProject, onMove, onCl
             type="button"
             disabled={!target || busy || (cli !== null && conversation === undefined)}
             onClick={() => void move()}
-            className="reynr-btn-primary"
+            className={lost ? "reynr-btn-soft" : "reynr-btn-primary"}
           >
-            {tr(lang, "옮기기", "Move")}
+            {lost ? tr(lang, "새 대화로 시작", "Start a new conversation") : tr(lang, "옮기기", "Move")}
           </button>
         </div>
       </div>

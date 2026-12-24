@@ -284,6 +284,7 @@ pub fn run() {
             files::read_project_image,
             git::git_image_base,
             replies::read_replies,
+            replies::read_earlier_replies,
             pty::get_default_cwd,
             pty::is_directory,
             daemon_client::list_sessions,

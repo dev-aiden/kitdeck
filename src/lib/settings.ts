@@ -52,6 +52,8 @@ export interface AppSettings {
   terminalTheme: TerminalThemeMode;
   language: UiLanguage;
   fontSize: number;
+  /** Size of everything in the window, in percent. */
+  scale: number;
   fontFamily: TerminalFontId;
   checkUpdates: boolean;
   showActivity: boolean;
@@ -65,12 +67,15 @@ export function detectLanguage(systemLanguage: string): UiLanguage {
 
 const SETTINGS_KEY = "reynr.settings.v1";
 
+export const SCALES = [90, 100, 110, 125];
+
 export const DEFAULT_SETTINGS: AppSettings = {
   palette: "mint",
   theme: "dark",
   terminalTheme: "dark",
   language: detectLanguage(typeof navigator === "undefined" ? "" : navigator.language),
   fontSize: 13,
+  scale: 100,
   fontFamily: "system",
   checkUpdates: true,
   showActivity: true,
@@ -103,6 +108,7 @@ export function loadSettings(): AppSettings {
         typeof parsed?.fontSize === "number" && parsed.fontSize >= 10 && parsed.fontSize <= 22
           ? parsed.fontSize
           : DEFAULT_SETTINGS.fontSize,
+      scale: SCALES.includes(parsed?.scale) ? parsed.scale : DEFAULT_SETTINGS.scale,
       fontFamily: validFont,
       checkUpdates:
         typeof parsed?.checkUpdates === "boolean"

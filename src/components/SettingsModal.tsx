@@ -5,6 +5,7 @@ import type { Role } from "../lib/roles";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import {
   resolveTheme,
+  SCALES,
   TERMINAL_FONT_PRESETS,
   type AppSettings,
   type ThemeMode,
@@ -192,6 +193,23 @@ export function SettingsModal({
                 </div>
               </div>
 
+              {/* Size of everything */}
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-medium text-zinc-200">{isKo ? "화면 배율" : "Zoom"}</div>
+                  <div className="mt-0.5 text-xs text-zinc-400">
+                    {isKo ? "양쪽 패널과 버튼까지 함께 바뀝니다" : "Side panels and buttons change too"}
+                  </div>
+                </div>
+                <div className="reynr-segment shrink-0" role="group" aria-label={isKo ? "화면 배율" : "Zoom"}>
+                  {SCALES.map((scale) => (
+                    <button key={scale} type="button" aria-pressed={settings.scale === scale} onClick={() => onChange({ ...settings, scale })}>
+                      {scale}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Language */}
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -277,7 +295,7 @@ export function SettingsModal({
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="font-medium text-zinc-200">
-                    {isKo ? "터미널 글꼴 크기" : "Terminal font size"}
+                    {isKo ? "글자 크기 (터미널, 채팅, 코드)" : "Text size (terminal, chat, code)"}
                   </div>
                   <div className="mt-0.5 text-xs text-zinc-400 font-mono">{settings.fontSize}px</div>
                 </div>
@@ -290,7 +308,7 @@ export function SettingsModal({
                     onChange={(e) =>
                       onChange({ ...settings, fontSize: Number.parseInt(e.target.value, 10) })
                     }
-                    aria-label={isKo ? "글꼴 크기" : "Font size"}
+                    aria-label={isKo ? "글자 크기" : "Text size"}
                     className="reynr-range w-32"
                   />
                 </div>

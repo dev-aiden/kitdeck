@@ -360,7 +360,7 @@ export function ActivityStrip({ lang, sessionId, cli, cwd, status, visible, answ
   );
 }
 
-const EMPTY: ReplyTurn = { prompt: "", reply: "", at: null, ended: null, tools: 0, steps: [], helpers: [] };
+const EMPTY: ReplyTurn = { prompt: "", reply: "", at: null, ended: null, tools: 0, steps: [], helpers: [], from: 0 };
 
 /** The newest step is at the bottom. */
 const scrollToEnd = (el: HTMLDivElement | null) => el?.scrollTo({ top: el.scrollHeight });

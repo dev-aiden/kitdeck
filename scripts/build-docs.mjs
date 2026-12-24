@@ -159,7 +159,7 @@ const GROUPS = [
         p("답변은 AI가 한 덩어리를 다 쓸 때마다 나타납니다. 한 글자씩 보려면 터미널을 보세요.", "Answers appear a block at a time. To watch every word, use the terminal.") +
         p("셸에서 <code>claude</code>처럼 직접 켠 AI도 채팅으로 볼 수 있습니다. 끝내면 다시 셸이 됩니다.", "An agent you start yourself in a shell, such as <code>claude</code>, has a chat too. When you quit it, the task is a shell again.") +
         h("move", "빠른 질문을 프로젝트로 옮기기", "Move a quick question to a project") +
-        p("프로젝트 없이 물어보다가 바로 작업하고 싶어지면 작업 위의 폴더 버튼을 누르거나, 왼쪽 목록에서 우클릭하고 <b>프로젝트로 옮기기</b>를 고르세요. AI가 그 프로젝트 폴더에서 다시 열리고 대화는 이어집니다. 일하는 중이거나 확인을 기다릴 때는 옮길 수 없습니다.", "When a question without a project turns into work, press the folder button above the task, or right-click it on the left and choose <b>Move to a project</b>. The agent opens again in that project's folder and the conversation goes on. It can't be moved while it is working or waiting for you.") +
+        p("프로젝트 없이 물어보다가 바로 작업하고 싶어지면 작업 위의 <b>프로젝트로 옮기기</b>를 누르거나, 왼쪽 목록에서 우클릭해 고르세요. AI가 그 프로젝트 폴더에서 다시 열리고 대화는 이어집니다. 일하는 중이거나 확인을 기다릴 때는 옮길 수 없습니다.", "When a question without a project turns into work, press <b>Move to a project</b> above the task, or right-click it on the left. The agent opens again in that project's folder and the conversation goes on. It can't be moved while it is working or waiting for you.") +
         h("split", "두 작업 함께 보기", "See two at once") +
         p("터미널 위의 <b>나누기</b>를 누르거나 터미널을 우클릭하고 <b>오른쪽에 나누기</b>나 <b>아래에 나누기</b>를 고릅니다. 새 칸에서 열려 있는 작업을 고르거나 새 작업을 시작합니다. 가운데 선을 끌면 크기가 바뀌고, 두 번 누르면 반반이 됩니다.", "Press <b>Split</b> above the terminal, or right-click the terminal and choose <b>Split right</b> or <b>Split down</b>. In the new pane, pick an open task or start a new one. Drag the line between them to resize, or double-click it for equal halves.") +
         h("menus", "우클릭 메뉴", "Right-click menus") +
@@ -204,7 +204,7 @@ const GROUPS = [
         p("왼쪽에 <b>중단된 작업</b>이 나옵니다. <b>모두 이어하기</b>를 누르면 같은 폴더에서 이전 대화를 이어 갑니다.", "The interrupted tasks are listed on the left. Press <b>Resume all</b> to continue the same conversations in the same folders.") +
         h("update", "업데이트하기", "Updating") + p("macOS에서는 터미널에 붙여 넣습니다. Windows에서는 새 설치 파일을 받아 실행합니다.", "On macOS, paste this into Terminal. On Windows, download and run the new installer.") +
         code("brew update\nbrew upgrade --cask reynr") +
-        p("앱을 껐다 켠 뒤 <b>새 버전으로 바꾸고 이어하기</b>가 보이면, 하던 작업이 끝났을 때 누르세요. 터미널에 쓰다 만 글은 사라지고, 돌리던 서버는 다시 실행해야 합니다.", "Quit and reopen the app. If <b>Switch to the new version and resume</b> appears, press it when your tasks are done. Unsent text is lost, and servers need to be started again.") +
+        p("앱을 껐다 켠 뒤 왼쪽 아래에 <b>업데이트가 아직 끝나지 않았습니다</b>가 보이면, 하던 작업이 끝났을 때 <b>작업 다시 열기</b>를 누르세요. 대화는 이어집니다. 터미널에 쓰다 만 글은 사라지고, 돌리던 서버는 다시 실행해야 합니다.", "Quit and reopen the app. If <b>The update is not finished</b> appears at the bottom left, press <b>Reopen tasks</b> when your tasks are done. The conversations continue. Unsent text is lost, and servers need to be started again.") +
         h("remote", "다른 기기에서 이어 하기", "Continue on another device") +
         p("Claude Code와 Copilot 작업은 터미널 위의 <b>다른 기기에서 이어 하기</b>로 휴대폰에서도 볼 수 있습니다. 각 회사의 원격 기능을 켜는 것이라 대화가 Anthropic이나 GitHub 서버를 거칩니다. 컴퓨터는 켜져 있어야 합니다.", "Claude Code and Copilot tasks can be opened on your phone with <b>Continue on another device</b> above the terminal. It turns on each company's own remote feature, so the conversation goes through Anthropic or GitHub. Your computer has to stay on.") },
     { slug: "shortcuts", ko: "단축키", en: "Shortcuts",

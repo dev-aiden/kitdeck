@@ -61,6 +61,7 @@ import {
 import { movedArgs, shownConversations, startedAgain } from "./lib/renew";
 import { RenewDialog } from "./components/RenewDialog";
 import {
+  DEFAULT_SETTINGS,
   loadSettings,
   resolveTerminalFontCss,
   resolveTheme,
@@ -78,6 +79,7 @@ import {
   isMacOS,
   killSession,
   listInterruptedSessions,
+  daemonOutdated,
   listSessions,
   mergeGitWorktree,
   onHistorySaved,
@@ -96,6 +98,7 @@ import {
   type SessionMeta,
   type StatusUpdate,
   findSymbol,
+  setWindowScale,
 } from "./lib/tauri";
 import { applyTheme } from "./lib/themes";
 import { isFullScreen, jumpToEntered, replyCli } from "./lib/terminalText";
@@ -480,6 +483,12 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => {
+    // The Mac's own window buttons do not grow, so the title bar needs to know how much it did.
+    document.documentElement.style.setProperty("--scale", String(settings.scale / 100));
+    void setWindowScale(settings.scale / 100).catch(() => {});
+  }, [settings.scale]);
+
+  useEffect(() => {
     saveQuickPrompts(quickPrompts);
   }, [quickPrompts]);
 
@@ -749,6 +758,10 @@ export default function App() {
   const showNoticeRef = useRef<(title: string, body: string, kind?: InAppToast["kind"]) => void>(() => {});
   const [renewing, setRenewing] = useState(false);
   const [renewals, setRenewals] = useState(0);
+  const [outdated, setOutdated] = useState(false);
+  useEffect(() => {
+    void daemonOutdated().then(setOutdated).catch(() => {});
+  }, [renewals]);
   const handleShutdownDaemon = useCallback(() => {
     void shutdownDaemon().then(() => {
       setSessions([]);
@@ -1429,7 +1442,7 @@ export default function App() {
       setFontSize((n) => Math.max(10, n - 1));
     } else if (!e.shiftKey && isKey("0", "Digit0", "Numpad0")) {
       e.preventDefault();
-      setFontSize(() => 13);
+      setFontSize(() => DEFAULT_SETTINGS.fontSize);
     }
   };
   useEffect(() => {
@@ -1673,7 +1686,7 @@ export default function App() {
       {resizingSide && <div className="fixed inset-0 z-50 cursor-col-resize" />}
       <header
         data-tauri-drag-region
-        className={`h-11 shrink-0 pr-2.5 flex items-center justify-between gap-2 text-zinc-100 ${mac ? "pl-[84px]" : "pl-3"}`}
+        className={`h-11 shrink-0 pr-2.5 flex items-center justify-between gap-2 text-zinc-100 ${mac ? "pl-[calc(84px/var(--scale,1))]" : "pl-3"}`}
       >
         <div data-tauri-drag-region className="flex-1 flex items-center gap-2 min-w-0">
           <img src={logoUrl} alt="Reynr" className="w-6 h-6 shrink-0 pointer-events-none" />
@@ -1817,7 +1830,9 @@ export default function App() {
           onInstallCli={setInstallDialog}
           showUsage={settings.showUsage}
           usageRefresh={sessions.filter((s) => s.status === "working").length}
-          onOpenSettings={() => setSettingsTab("look")}
+          onOpenSettings={() => setSettingsTab(outdated ? "general" : "look")}
+          outdated={outdated && sessions.length > 0}
+          onRenew={() => setRenewing(true)}
           onAddProject={() => void handleAddProject()}
           onRemoveProject={requestRemoveProject}
           onSelectProject={(projectId) => setActiveProjectId(projectId)}
@@ -1965,7 +1980,7 @@ export default function App() {
             </div>
           ) : activeProjectSessions.length === 0 ? (
             <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-center text-zinc-100">
-              <div className="max-w-sm space-y-3">
+              <div className="max-w-md space-y-3">
                 <h2 className="text-sm font-semibold text-zinc-100">
                   {isQuickChat ? t(settings.language, "quickChat") : activeProject?.name}
                 </h2>
@@ -1978,26 +1993,40 @@ export default function App() {
                     : t(settings.language, "noActiveTasks")}
                 </p>
                 {isQuickChat ? (
-                  <div className="flex items-center justify-center gap-2">
-                    {clis
-                      .filter((c) => c.installed)
-                      .map((cli) => (
+                  <div className="pt-1 space-y-3">
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {[
+                        ...clis.filter((c) => c.installed),
+                        ...customClis,
+                        { id: "shell", name: t(settings.language, "plainShell"), command: undefined },
+                      ].map((cli) => (
                         <button
                           key={cli.id}
                           type="button"
                           onClick={() => void launchQuickChat(cli.name, cli.command)}
                           className="reynr-btn-soft"
                         >
-                          + {cli.name}
+                          <SessionKindIcon command={cli.command} className="w-3.5 h-3.5" />
+                          {cli.name}
                         </button>
                       ))}
-                    <button
-                      type="button"
-                      onClick={() => void launchQuickChat(t(settings.language, "plainShell"))}
-                      className="reynr-btn-soft"
-                    >
-                      + {t(settings.language, "plainShell")}
-                    </button>
+                    </div>
+                    {clis.some((c) => !c.installed) && (
+                      <div className="flex flex-wrap items-center justify-center gap-1">
+                        {clis
+                          .filter((c) => !c.installed)
+                          .map((cli) => (
+                            <button
+                              key={cli.id}
+                              type="button"
+                              onClick={() => setInstallDialog(cli.id as CliId)}
+                              className="reynr-btn reynr-btn-small text-zinc-400!"
+                            >
+                              {tr(settings.language, `${cli.name} 설치`, `Install ${cli.name}`)}
+                            </button>
+                          ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   activeProject && (
@@ -2119,11 +2148,12 @@ export default function App() {
                         type="button"
                         disabled={!canMove(s)}
                         onClick={() => setSessionDialog({ kind: "move", id: s.id })}
-                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : "@max-[340px]:hidden!"}`}
+                        className="reynr-btn-soft @max-[480px]:px-2!"
                         aria-label={tr(settings.language, "프로젝트로 옮기기", "Move to a project")}
                         title={tr(settings.language, "프로젝트로 옮기기", "Move to a project")}
                       >
                         <LineIcon name="folder" />
+                        <span className="@max-[480px]:hidden">{tr(settings.language, "프로젝트로 옮기기", "Move to a project")}</span>
                       </button>
                     )}
                     {remoteCommand(cli) && (
@@ -2144,8 +2174,10 @@ export default function App() {
                           onClick={() => endTask(s, () => {
                             const wtPath = s.worktreePath!;
                             const wtBranch = s.worktreeBranch!;
+                            let merged = false;
                             void mergeGitWorktree(activeProject.path, wtPath, wtBranch)
                               .then(async () => {
+                                merged = true;
                                 closeSession(s.id);
                                 await removeGitWorktree(activeProject.path, wtPath, wtBranch);
                                 setGitRefreshTick((n) => n + 1);
@@ -2158,10 +2190,13 @@ export default function App() {
                                 });
                               })
                               .catch((err) => {
+                                if (merged) setGitRefreshTick((n) => n + 1);
                                 addToast({
                                   projectId: activeProject.id,
-                                  sessionId: s.id,
-                                  title: tr(langRef.current, "병합 실패", "Merge failed"),
+                                  sessionId: merged ? "" : s.id,
+                                  title: merged
+                                    ? tr(langRef.current, "병합했지만 작업 공간을 지우지 못했습니다", "Merged, but the workspace was not deleted")
+                                    : tr(langRef.current, "병합 실패", "Merge failed"),
                                   body: String(err),
                                   kind: "error",
                                 });
@@ -2283,6 +2318,7 @@ export default function App() {
                       agentBusy={isFolderBusy(s.cwd)}
                       jump={jump?.sessionId === s.id ? jump : null}
                       focusRequest={s.id === activeSessionId && !fileTabs.active && !dialogOpen ? focusTick : null}
+                      scale={fontSize / DEFAULT_SETTINGS.fontSize}
                       onShowTerminal={() => showAnswers(s.id, false)}
                       onRenew={() => setRenewing(true)}
                       onOpenChange={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}

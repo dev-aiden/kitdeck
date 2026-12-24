@@ -1,4 +1,5 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   isPermissionGranted,
@@ -9,7 +10,7 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { backendMessage, invoke } from "./backend";
 import { tr } from "./i18n";
 import { loadSettings, type UiLanguage } from "./settings";
-import { asPaste } from "./terminalText";
+import { asPaste, listIsOpen, terminalText } from "./terminalText";
 import { noteInput } from "./workGuess";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
@@ -425,9 +426,13 @@ const lastWrite = new Map<string, Promise<void>>();
 export async function writeSession(sessionId: string, data: string): Promise<void> {
   noteInput(sessionId, data);
   if (!isTauriRuntime()) return;
+  return inOrder(sessionId, () => invoke<void>("write_session", { sessionId, data }));
+}
+
+function inOrder(sessionId: string, send: () => Promise<void>): Promise<void> {
   const write = (lastWrite.get(sessionId) ?? Promise.resolve())
     .catch(() => {})
-    .then(() => invoke<void>("write_session", { sessionId, data }));
+    .then(send);
   lastWrite.set(sessionId, write);
   return write;
 }
@@ -477,6 +482,13 @@ export async function promptSession(
   { guide = false, afterDraft = false } = {}
 ): Promise<void> {
   if (!isTauriRuntime()) return;
+  if (listIsOpen(terminalText(sessionId))) {
+    throw tr(
+      lang,
+      "터미널에 목록이나 설정이 열려 있습니다. 터미널에서 고르거나 Esc로 닫은 뒤 보내 주세요.",
+      "A list or settings page is open in the terminal. Choose there or close it with Esc, then send."
+    );
+  }
   try {
     await invoke("prompt_session", { sessionId, text, guide, afterDraft });
   } catch (err) {
@@ -509,7 +521,8 @@ export async function cliModels(id: string): Promise<CliModel[]> {
 
 export async function resizeSession(sessionId: string, cols: number, rows: number): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke("resize_session", { sessionId, cols, rows });
+  // Two sizes that change places would leave the program drawing for a window that is no longer there.
+  return inOrder(sessionId, () => invoke<void>("resize_session", { sessionId, cols, rows }));
 }
 
 export async function killSession(sessionId: string): Promise<void> {
@@ -575,15 +588,22 @@ export interface ReplyTurn {
   steps: Step[];
   /** Only filled in for the latest turn. */
   helpers: Helper[];
+  /** Where it begins in the file. Without a prompt it began before that. */
+  from: number;
 }
 
 export interface Replies {
   id: string;
   turns: ReplyTurn[];
+  /** There may be earlier turns than these. */
+  more: boolean;
+  /** How far the file was read. */
+  end: number;
 }
 
 /** Answers the CLI saved on this computer. Null when the conversation can't be told apart. */
 export async function readReplies(
+  task: string,
   command: string,
   cwd: string,
   screen: string,
@@ -591,7 +611,12 @@ export async function readReplies(
   quick: boolean
 ): Promise<Replies | null> {
   if (!isTauriRuntime()) return null;
-  return invoke<Replies | null>("read_replies", { command, cwd, screen, known, quick });
+  return invoke<Replies | null>("read_replies", { task, command, cwd, screen, known, quick });
+}
+
+/** The turns of a conversation before the place `before` in its file. */
+export async function readEarlierReplies(command: string, cwd: string, id: string, before: number): Promise<Replies | null> {
+  return invoke<Replies | null>("read_earlier_replies", { command, cwd, id, before });
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
@@ -822,6 +847,11 @@ export async function writeProjectFile(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("write_project_file", { projectDir, relPath, content, expected });
+}
+
+/** Draws the whole window larger or smaller, 1 being the normal size. */
+export async function setWindowScale(scale: number): Promise<void> {
+  if (isTauriRuntime()) await getCurrentWebview().setZoom(scale);
 }
 
 /** Rejection of writeProjectFile when the file no longer matches `expected`. */

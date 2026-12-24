@@ -1,27 +1,51 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
+import { takePaths } from "../lib/drop";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
+import { stopAgent } from "../lib/stopAgent";
 import { oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
+import type { ReplyCli } from "../lib/terminalText";
 
 /** Unsent text of each session, kept while the terminal is shown. */
 const drafts = new Map<string, string>();
+/** Where the cursor was in it. */
+const carets = new Map<string, [start: number, end: number]>();
 
 export interface ComposerProps {
   lang: UiLanguage;
   sessionId: string;
+  cli: ReplyCli;
   status: AgentStatus;
+  /** The messages the agent may be working on, for when it hands one back. */
+  asked: string[];
   /** Changes when the keyboard should come here; null while something else is in front. */
   focusRequest: number | null;
+  /** Text size against the normal one. */
+  scale: number;
   onSent: (text: string) => void;
+  /** It was stopped before it began to answer, and the message is in the box again. */
+  onTakenBack: () => void;
   onShowTerminal: () => void;
   onRenew: () => void;
 }
 
-/** Types into the agent's own terminal. Questions the CLI asks are answered there, never here. */
-export function Composer({ lang, sessionId, status, focusRequest, onSent, onShowTerminal, onRenew }: ComposerProps) {
+/** Types into the agent's own terminal. Never while the CLI asks a question, which Enter would answer. */
+export function Composer({
+  lang,
+  sessionId,
+  cli,
+  status,
+  asked,
+  focusRequest,
+  scale,
+  onSent,
+  onTakenBack,
+  onShowTerminal,
+  onRenew,
+}: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(sessionId) ?? "");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -33,18 +57,44 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
     setError(null);
   };
 
+  // A new box starts with the cursor in front of the text.
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const [start, end] = carets.get(sessionId) ?? [box.value.length, box.value.length];
+    box.setSelectionRange(start, end);
+    return () => void carets.set(sessionId, [box.selectionStart, box.selectionEnd]);
+  }, [sessionId]);
   useEffect(() => {
     if (focusRequest !== null) boxRef.current?.focus();
   }, [focusRequest]);
+  const changeRef = useRef(change);
+  changeRef.current = change;
+  useEffect(
+    () =>
+      takePaths(sessionId, (paths) => {
+        const box = boxRef.current;
+        if (!box) return;
+        const before = box.value.slice(0, box.selectionStart);
+        const added = before && !/\s$/.test(before) ? ` ${paths}` : paths;
+        box.setRangeText(added, box.selectionStart, box.selectionEnd, "end");
+        const caret = box.selectionStart;
+        changeRef.current(box.value);
+        box.focus();
+        requestAnimationFrame(() => box.setSelectionRange(caret, caret));
+      }),
+    [sessionId]
+  );
   useEffect(() => setError(null), [status]);
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box) return;
     box.style.height = "auto";
     box.style.height = `${box.scrollHeight}px`;
-  }, [text]);
+  }, [text, scale]);
 
-  const busy = status === "working" || status === "blocked";
+  // Enter would answer the question. While it works, the CLI keeps the text for its next step.
+  const busy = status === "blocked";
   const canSend = text.trim() !== "" && !busy && !sending;
   const sendingRef = useRef(false);
   const send = async (afterDraft = false) => {
@@ -64,6 +114,44 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
       setSending(false);
     }
   };
+
+  // Pressed again too soon, the key would do something else in the CLI, such as quit Copilot.
+  const stoppingRef = useRef(false);
+  const stop = async () => {
+    if (status !== "working" || stoppingRef.current || sendingRef.current) return;
+    stoppingRef.current = true;
+    const pause = new Promise((r) => setTimeout(r, 1500));
+    try {
+      const back = await stopAgent(sessionId, cli, asked);
+      if (back !== null) {
+        const written = boxRef.current?.value ?? "";
+        change(written.trim() ? `${back}\n${written}` : back);
+        onTakenBack();
+      }
+    } catch (err) {
+      setError(String(err));
+    }
+    await pause;
+    stoppingRef.current = false;
+  };
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  const inFront = focusRequest !== null;
+  useEffect(() => {
+    if (!inFront) return;
+    // Also when nothing has the keyboard, as after a click on an answer.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
+      const chat = boxRef.current?.closest("[data-chat]");
+      const at = e.target as Node | null;
+      if (at !== document.body && !chat?.contains(at)) return;
+      if (document.querySelector(".reynr-overlay")) return;
+      void stopRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inFront]);
+  const canStop = status === "working" && text.trim() === "" && !sending;
 
   // With a Korean input method WebKit can report Enter as a key of the input method (229), which
   // looks like finishing a syllable. If it then breaks the line, it was meant to send.
@@ -85,11 +173,7 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
 
   const hint =
     error ??
-    (text.trim() && status === "working"
-      ? tr(lang, "답변이 끝나면 보낼 수 있습니다", "You can send this when the answer is finished")
-      : text.trim() && status === "blocked"
-        ? tr(lang, "에이전트의 확인 질문에 먼저 답해 주세요", "Answer the agent's question first")
-        : null);
+    (text.trim() && busy ? tr(lang, "에이전트의 확인 질문에 먼저 답해 주세요", "Answer the agent's question first") : null);
 
   return (
     <div className="shrink-0 px-7 pt-2 pb-1">
@@ -131,17 +215,17 @@ export function Composer({ lang, sessionId, status, focusRequest, onSent, onShow
             aria-label={tr(lang, "지시 입력", "Your message")}
             placeholder={tr(lang, "시킬 일이나 질문을 쓰세요", "Write a task or a question")}
             title={tr(lang, "Enter로 보내기, Shift+Enter로 줄바꿈", "Enter to send, Shift+Enter for a new line")}
-            className="flex-1 min-w-0 max-h-48 py-1 resize-none bg-transparent text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            className="flex-1 min-w-0 max-h-48 py-1 resize-none bg-transparent reynr-chat-text leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
           <button
             type="button"
-            disabled={!canSend}
-            onClick={() => void send()}
-            aria-label={tr(lang, "보내기", "Send")}
-            title={tr(lang, "보내기 (Enter)", "Send (Enter)")}
+            disabled={!canSend && !canStop}
+            onClick={() => void (canStop ? stop() : send())}
+            aria-label={canStop ? tr(lang, "중단", "Stop") : tr(lang, "보내기", "Send")}
+            title={canStop ? tr(lang, "중단 (Esc)", "Stop (Esc)") : tr(lang, "보내기 (Enter)", "Send (Enter)")}
             className="reynr-btn-primary !h-8 !w-8 !px-0 !rounded-[10px]"
           >
-            <LineIcon name="arrowUp" />
+            <LineIcon name={canStop ? "stop" : "arrowUp"} />
           </button>
         </div>
       </div>

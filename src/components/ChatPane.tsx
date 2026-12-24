@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { WorkSummary } from "./Activity";
 import { Composer } from "./Composer";
 import { LineIcon, StatusMark } from "./Icons";
@@ -9,7 +9,9 @@ import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import type { AgentStatus } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
-import { useConversation } from "../lib/useConversation";
+import { QuestionCard } from "./QuestionCard";
+import { stillPending, type SentMessage } from "../lib/sentMessages";
+import { readEarlier, useConversation } from "../lib/useConversation";
 
 const REFRESH_MS = 3000;
 
@@ -26,6 +28,8 @@ export interface ChatPaneProps {
   jump: { direction: -1 | 1; seq: number } | null;
   /** Changes when the keyboard should go to the question box; null while something else is in front. */
   focusRequest: number | null;
+  /** Text size against the normal one. */
+  scale: number;
   onShowTerminal: () => void;
   onRenew: () => void;
   onOpenChange: (path: string, checkpoint: CheckpointCompare) => void;
@@ -35,7 +39,7 @@ export interface ChatPaneProps {
 
 /**
  * The conversation of a session as a chat, with what each answer changed. What is written here is
- * typed into the terminal, where the agent runs and where it asks for permission.
+ * typed into the terminal, where the agent runs. Its questions for permission can be answered here too.
  */
 export default function ChatPane({
   lang,
@@ -47,6 +51,7 @@ export default function ChatPane({
   agentBusy,
   jump,
   focusRequest,
+  scale,
   onShowTerminal,
   onRenew,
   onOpenChange,
@@ -61,19 +66,34 @@ export default function ChatPane({
   }, [lastPrompt]);
 
   // Shown until the CLI has written the question to its record.
-  const [sent, setSent] = useState<{ text: string; after: string | null } | null>(null);
-  const pending = sent && sent.after === lastPrompt ? sent.text : null;
+  const [sent, setSent] = useState<SentMessage[]>([]);
+  const pending = stillPending(sent, turns);
+  const starting = pending.some((m) => !m.waiting);
   const pendingRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (pending === null) return;
-    pendingRef.current?.scrollIntoView({ block: "start" });
+    if (pending.length === 0) return;
+    pendingRef.current?.scrollIntoView({ block: starting ? "start" : "end" });
     // Commands like /clear never get an answer.
     if (status === "working" || status === "blocked") return;
-    const timer = setTimeout(() => setSent(null), 8000);
+    const timer = setTimeout(() => setSent([]), 8000);
     return () => clearTimeout(timer);
-  }, [pending, status]);
+  }, [pending.length, starting, status]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked");
+  const firstFrom = turns[0]?.from;
+  useLayoutEffect(hold, [hold, scale, firstFrom]);
+
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadEarlier = () => {
+    if (loading) return;
+    setLoading(true);
+    setLoadFailed(false);
+    readEarlier(sessionId, cli, cwd)
+      .catch(() => setLoadFailed(true))
+      .finally(() => setLoading(false));
+  };
   const move = useCallback((direction: -1 | 1) => {
     const page = scrollRef.current;
     if (!page) return;
@@ -96,10 +116,12 @@ export default function ChatPane({
   return (
     <div
       className="absolute inset-0 z-[5] flex flex-col bg-zinc-900 text-zinc-100"
+      style={{ "--chat-scale": scale } as CSSProperties}
+      data-chat
       tabIndex={-1}
       aria-label={tr(lang, "채팅", "Chat")}
     >
-      {turns.length > 0 || pending !== null ? (
+      {turns.length > 0 || pending.length > 0 ? (
         <div className="relative flex-1 min-h-0 flex flex-col">
         {turns.length > 1 && (
           <div className="reynr-chat-jump absolute z-10 top-1 right-3 flex">
@@ -123,21 +145,38 @@ export default function ChatPane({
             </button>
           </div>
         )}
-        <div ref={scrollRef} className="reynr-chat flex-1 min-h-0 overflow-y-auto">
+        <div ref={scrollRef} onScroll={note} className="reynr-chat flex-1 min-h-0 overflow-y-auto">
           <div className="max-w-[720px] mx-auto px-7">
+            {replies?.more && (
+              <div className="pt-4 -mb-3 flex flex-col items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={loadEarlier}
+                  aria-busy={loading}
+                  className="px-3 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+                >
+                  {loading ? tr(lang, "불러오는 중", "Loading") : tr(lang, "이전 대화 더 보기", "Show earlier messages")}
+                </button>
+                {loadFailed && (
+                  <p role="alert" className="text-xs text-rose-300">
+                    {tr(lang, "이전 대화를 읽지 못했습니다. 다시 눌러 주세요.", "Couldn't read the earlier messages. Try again.")}
+                  </p>
+                )}
+              </div>
+            )}
             {turns.map((turn, i) => {
               const last = i === turns.length - 1;
               return (
                 <article
-                  key={`${turn.at}-${i}`}
+                  key={turn.prompt ? turn.from : "start"}
                   ref={last ? lastRef : undefined}
                   className={`group/turn pt-9 ${last ? "min-h-full pb-12" : "pb-3"}`}
                 >
-                  <Asked text={turn.prompt} />
+                  <Asked lang={lang} text={turn.prompt} />
                   <WorkSummary
                     lang={lang}
                     turn={turn}
-                    working={last && pending === null && (status === "working" || status === "blocked")}
+                    working={last && !starting && (status === "working" || status === "blocked")}
                   />
                   {turn.reply ? (
                     <>
@@ -166,12 +205,25 @@ export default function ChatPane({
                 </article>
               );
             })}
-            {pending !== null && (
-              <article ref={pendingRef} className="pt-9 pb-12 min-h-full">
-                <Asked text={pending} />
-                <StatusMark status="working" lang={lang} />
+            {pending.map((m, i) => (
+              <article
+                key={`${m.after}:${i}`}
+                ref={i === pending.length - 1 ? pendingRef : undefined}
+                className={m.waiting ? "pb-3" : "pt-9 pb-12 min-h-full"}
+              >
+                <Asked lang={lang} text={m.text} />
+                {m.waiting ? (
+                  <p
+                    title={tr(lang, "하던 일이 한 단계 끝나면 이어서 전달됩니다.", "The agent takes it up after its current step.")}
+                    className="-mt-2 text-right text-xs text-zinc-500"
+                  >
+                    {tr(lang, "대기 중", "Waiting")}
+                  </p>
+                ) : (
+                  <StatusMark status="working" lang={lang} />
+                )}
               </article>
-            )}
+            ))}
           </div>
         </div>
         </div>
@@ -205,24 +257,20 @@ export default function ChatPane({
         </div>
       )}
       {status === "blocked" && (
-        <div className="shrink-0 px-7 pt-2">
-          <div role="alert" className="max-w-[720px] mx-auto pl-4 pr-2 py-2 rounded-2xl bg-zinc-800 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]">
-            <LineIcon name="warning" className="w-3.5 h-3.5 text-amber-300" />
-            <span className="flex-1 min-w-40 line-clamp-3 break-words text-zinc-200">
-              {statusMessage || tr(lang, "에이전트가 확인을 기다립니다", "The agent is waiting for you")}
-            </span>
-            <button type="button" onClick={onShowTerminal} className="reynr-btn-primary reynr-btn-small ml-auto shrink-0">
-              {tr(lang, "터미널에서 답하기", "Reply in the terminal")}
-            </button>
-          </div>
-        </div>
+        <QuestionCard lang={lang} sessionId={sessionId} cli={cli} message={statusMessage} onShowTerminal={onShowTerminal} />
       )}
       <Composer
         lang={lang}
         sessionId={sessionId}
+        cli={cli}
         status={status}
+        asked={[...pending.map((m) => m.text), ...turns.slice(-1).map((t) => t.prompt)]}
+        onTakenBack={() => setSent([])}
         focusRequest={focusRequest}
-        onSent={(text) => setSent({ text, after: lastPrompt })}
+        scale={scale}
+        onSent={(text) =>
+          setSent([...pending, { text, after: turns[turns.length - 1]?.at ?? null, waiting: status === "working" }])
+        }
         onShowTerminal={onShowTerminal}
         onRenew={onRenew}
       />
@@ -230,14 +278,102 @@ export default function ChatPane({
   );
 }
 
+const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`;
+
+/**
+ * Keeps the same words in view when text above them changes size or more is put in front: the end
+ * if the end was in view, else what is at the top. The agent's question leaves little room, so then
+ * the start of what was asked last stays in view rather than the end.
+ */
+function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, asking: boolean) {
+  const askingRef = useRef(asking);
+  askingRef.current = asking;
+  const place = useRef<{ end: true } | { end: false; part: Element; share: number; gap: number } | null>(null);
+  const size = useRef("");
+  const note = useCallback(() => {
+    const page = ref.current;
+    if (!page || page.clientHeight === 0) return;
+    // The page has just changed size, which moved the end out of view. The place is held first.
+    if (size.current && size.current !== sizeOf(page)) return;
+    if (page.scrollHeight - page.scrollTop - page.clientHeight < 24) {
+      place.current = { end: true };
+      return;
+    }
+    const top = page.getBoundingClientRect().top;
+    const part = [...page.querySelectorAll("article > *, article .reynr-prose > *")].find(
+      (e) => !e.querySelector(".reynr-prose") && !e.matches(".reynr-prose") && e.getBoundingClientRect().bottom > top
+    );
+    if (!part) return;
+    const box = part.getBoundingClientRect();
+    place.current = { end: false, part, share: Math.max(0, top - box.top) / box.height, gap: Math.max(0, box.top - top) };
+  }, [ref]);
+  const hold = useCallback(() => {
+    const page = ref.current;
+    const at = place.current;
+    if (!page || !at || page.clientHeight === 0) return;
+    if (at.end) page.scrollTop = page.scrollHeight;
+    else if (at.part.isConnected) {
+      const box = at.part.getBoundingClientRect();
+      page.scrollTop += box.top + at.share * box.height - at.gap - page.getBoundingClientRect().top;
+    }
+  }, [ref]);
+  useEffect(() => {
+    const page = ref.current;
+    if (!page?.firstElementChild) return;
+    size.current = "";
+    const watch = new ResizeObserver(() => {
+      if (page.clientHeight === 0) return;
+      const now = sizeOf(page);
+      // A new answer makes the page longer without moving what is being read.
+      if (size.current && size.current !== now) {
+        const start = [...page.querySelectorAll("article")].pop();
+        const inView = askingRef.current && place.current?.end;
+        hold();
+        if (start && inView) {
+          page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
+        }
+      }
+      size.current = now;
+      note();
+    });
+    watch.observe(page);
+    watch.observe(page.firstElementChild);
+    return () => watch.disconnect();
+  }, [ref, shown, note, hold]);
+  return { note, hold };
+}
+
 /** What the user asked, on their side of the chat. */
-function Asked({ text }: { text: string }) {
+function Asked({ lang, text }: { lang: UiLanguage; text: string }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const textRef = useRef<HTMLParagraphElement | null>(null);
+  useLayoutEffect(() => {
+    const p = textRef.current;
+    if (!p) return;
+    // Whether something is hidden depends on the width and the text size.
+    const look = () => !open && setLong(p.scrollHeight > p.clientHeight + 1);
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(p);
+    return () => watch.disconnect();
+  }, [text, open]);
   return (
-    <p
-      title={text}
-      className="mb-4 ml-auto w-fit max-w-[78%] px-4 py-2.5 rounded-2xl bg-zinc-800 text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap break-words line-clamp-[10]"
-    >
-      {text}
-    </p>
+    <div className="mb-4 ml-auto w-fit max-w-[78%] px-4 py-2.5 rounded-2xl bg-zinc-800 text-zinc-100">
+      {/* The space around it is outside, or the first hidden line would show in it. */}
+      <p ref={textRef} className={`reynr-chat-text leading-relaxed whitespace-pre-wrap break-words ${open ? "" : "line-clamp-[10]"}`}>
+        {text}
+      </p>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="mt-1.5 -mx-1.5 px-1.5 py-0.5 rounded-md text-xs text-zinc-400 hover:text-zinc-100 transition-colors"
+        >
+          {open ? tr(lang, "접기", "Show less") : tr(lang, "모두 보기", "Show all")}
+        </button>
+      )}
+    </div>
   );
 }

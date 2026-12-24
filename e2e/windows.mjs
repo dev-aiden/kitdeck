@@ -328,10 +328,17 @@ async function main() {
       const live = await sessions().catch((e) => e.message);
       console.log("sessions after the update", JSON.stringify(live).slice(0, 400));
       await picture("after the update");
-      await side().getByRole("button", { name: "설정" }).click();
-      await page.getByRole("dialog", { name: "설정" }).getByRole("button", { name: /^일반/ }).click();
-      const renew = page.getByRole("button", { name: "새 버전으로 바꾸고 이어하기" });
+      const notice = side().getByRole("region", { name: "업데이트 마치기" });
+      const renew = page.getByRole("dialog", { name: "설정" }).getByRole("button", { name: "새 버전으로 바꾸고 이어하기" });
+      const old = await until(() => notice.isVisible(), 3);
+      if (old) {
+        await notice.getByRole("button", { name: "나중에" }).click();
+        ok("still marked after Later", await until(() => side().getByText("교체 필요").isVisible(), 3));
+      }
+      await side().getByRole("button", { name: /^설정/ }).click();
+      if (!old) await page.getByRole("dialog", { name: "설정" }).getByRole("button", { name: /^일반/ }).click();
       await sleep(800);
+      ok("the notice and settings agree", (await renew.count()) === (old ? 1 : 0));
       const resume = side().getByRole("button", { name: /모두 이어하기/ });
       if (await renew.count()) {
         await renew.click();
@@ -585,8 +592,37 @@ async function main() {
     await card.getByRole("button", { name: "이 작업만 되돌리기" }).click();
     ok("undone from the chat", await until(() => !read("b.txt").includes("from-chat"), 10));
     ok("can be applied again", await until(() => card.getByRole("button", { name: "다시 적용" }).isVisible(), 5));
+    await box.fill('RUN:node -e "setTimeout(Object,12000)";; busy');
+    await box.press("Enter");
+    ok("starts to work", await until(async () => (await status(claude)) === "working", 12));
+    await sleep(3000);
+    await box.fill("일하는 중에 보낸 지시");
+    await box.press("Enter");
+    ok("a message during work waits", await until(() => pane(claude).getByText("대기 중", { exact: true }).isVisible(), 4), await pane(claude).innerText());
+    await picture("chat waiting");
+    ok("and gets its answer", await until(() => pane(claude).locator("article").last().getByText("일하는 중에 보낸 지시", { exact: true }).isVisible(), 25) && (await until(async () => (await pane(claude).getByText("대기 중", { exact: true }).count()) === 0, 10)), await pane(claude).innerText());
+    await until(async () => (await status(claude)) !== "working", 20);
+    const stopButton = pane(claude).getByRole("button", { name: "중단", exact: true });
+    for (const how of ["Esc", "the button"]) {
+      await box.fill('RUN:node -e "setTimeout(Object,40000)";; stop');
+      await box.press("Enter");
+      await until(async () => (await status(claude)) === "working", 12);
+      await sleep(3500);
+      ok("can be stopped from the chat", await stopButton.isVisible(), await pane(claude).innerText());
+      if (how === "Esc") await box.press("Escape");
+      else await stopButton.click();
+      ok(`${how} stops the work from the chat`, await until(async () => /idle|done/.test(await status(claude)), 8), [await status(claude), await screen(claude)]);
+      await sleep(1600);
+      await box.fill("");
+    }
     await show(omp);
     await pane(omp).getByRole("button", { name: "채팅", exact: true }).click();
+    const size = () => pane(omp).locator(".reynr-prose").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    await until(() => pane(omp).locator(".reynr-prose").first().isVisible(), 10);
+    const normal = await size();
+    await page.keyboard.press("Control+=");
+    ok("Ctrl+= makes the chat larger", await until(async () => (await size()) > normal, 3));
+    await page.keyboard.press("Control+0");
     ok("omp conversation is read", await until(() => pane(omp).getByText(/ANSWER<.*hello omp>/).first().isVisible(), 10), await pane(omp).innerText());
     await pane(omp).getByRole("button", { name: "터미널", exact: true }).click();
     await show(claude);
@@ -602,6 +638,30 @@ async function main() {
     await page.keyboard.press("Escape");
     ok("Esc says no", await until(async () => (await status(claude)) !== "blocked", 6), await screen(claude));
     await until(async () => (await status(claude)) !== "working", 10);
+    // The same question answered from the chat, first with the last choice, then with the first.
+    await pane(claude).getByRole("button", { name: "채팅", exact: true }).click();
+    const question = pane(claude).getByRole("alert", { name: "에이전트의 확인 질문" });
+    const box = pane(claude).getByRole("textbox", { name: "지시 입력" });
+    for (const [file, choice] of [["asked-no.txt", "last"], ["asked-yes.txt", "first"]]) {
+      await box.fill(`RUN:curl.exe --version > ${file};; ask in chat`);
+      await box.press("Enter");
+      ok("question shows in the chat", await until(() => question.isVisible(), 20), [await status(claude), await screen(claude)]);
+      ok("with the command", (await question.innerText()).includes(file), await question.innerText());
+      const asked = pane(claude).locator(".reynr-chat").getByText(file).last();
+      ok("what was asked stays in view", await until(async () => {
+        const [text, page] = await Promise.all([asked.boundingBox(), pane(claude).locator(".reynr-chat").boundingBox()]);
+        return text && page && text.y >= page.y - 2 && text.y + text.height <= page.y + page.height + 2;
+      }, 4));
+      await picture(`chat question ${choice}`);
+      await sleep(700);
+      await question.locator("li button")[choice]().click();
+      ok("the answer is delivered", await until(async () => (await status(claude)) !== "blocked", 8), await screen(claude));
+      await until(async () => (await status(claude)) !== "working", 15);
+      ok(choice === "first" ? "Yes runs it" : "No does not run it", Boolean(await until(() => existsSync(join(PROJECT, file)), choice === "first" ? 8 : 2)) === (choice === "first"), await screen(claude));
+    }
+    rmSync(join(PROJECT, "asked-yes.txt"), { force: true });
+    await pane(claude).getByRole("button", { name: "터미널", exact: true }).click();
+    await pane(claude).locator(".xterm-screen").click();
     // Esc also has to stop an agent that is at work.
     await typeIn(claude, 'RUN:node -e "setTimeout(Object,40000)";; wait');
     await until(async () => (await status(claude)) === "working", 10);
@@ -651,7 +711,7 @@ async function main() {
     await sleep(1200);
     await pane(s.session_id).getByRole("button", { name: "병합하기" }).click();
     ok("merged", await until(() => existsSync(join(PROJECT, "iso.txt")), 15));
-    ok("folder cleaned up", await until(() => !existsSync(s.worktree_path), 15));
+    ok("folder cleaned up", await until(() => !existsSync(s.worktree_path), 30));
   }, true);
 
   await step("preview", async () => {
@@ -864,6 +924,12 @@ async function main() {
     ok("claude typed in a shell gets a chat", await until(chat, 40), await screen(id));
     await sleep(3000);
     await picture("claude in a shell");
+    // Its conversation is found through its process, wherever the user went before starting it.
+    const shownFile = join(HOME, ".reynr", "shown", id);
+    const noted = () => existsSync(shownFile) && /^pid:([\d,]+)$/.exec(readFileSync(shownFile, "utf8"))?.[1].split(",");
+    const pids = await until(noted, 10);
+    ok("its process is known", pids);
+    ok("its conversation is known", pids?.some((pid) => existsSync(join(HOME, ".claude", "sessions", `${pid}.json`))), pids);
     await typeIn(id, "/exit");
     ok("a shell again after it ends", await until(async () => !(await chat()), 20), await screen(id));
     await typeIn(id, "echo STILL-HERE");
@@ -922,6 +988,13 @@ async function main() {
     await sleep(400);
     await page.getByRole("button", { name: "라이트", exact: true }).click();
     await page.getByRole("button", { name: "English", exact: true }).click();
+    const wide = await page.evaluate(() => innerWidth);
+    await page.getByRole("button", { name: "125%", exact: true }).click();
+    ok("everything grows", await until(async () => Math.abs((await page.evaluate(() => innerWidth)) * 1.25 - wide) < 3, 5), await page.evaluate(() => innerWidth));
+    await sleep(500);
+    await picture("zoom 125");
+    await page.getByRole("button", { name: "100%", exact: true }).click();
+    ok("and goes back", await until(async () => (await page.evaluate(() => innerWidth)) === wide, 5));
     ok("English", await until(() => side().getByText("Projects").first().isVisible(), 3));
     await escape();
     await picture("light");

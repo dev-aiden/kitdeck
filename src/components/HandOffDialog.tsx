@@ -30,7 +30,7 @@ export interface HandOffDialogProps {
 async function lastAnswer(s: TerminalSession): Promise<string | null> {
   const cli = replyCli(s.command);
   if (!cli) return null;
-  const found = await readReplies(cli, s.cwd, terminalText(s.id), movedConversation(s.id), false).catch(() => null);
+  const found = await readReplies(s.id, cli, s.cwd, terminalText(s.id), movedConversation(s.id), false).catch(() => null);
   return found?.turns.filter((t) => t.reply).pop()?.reply ?? null;
 }
 

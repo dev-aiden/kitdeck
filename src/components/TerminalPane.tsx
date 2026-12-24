@@ -7,9 +7,11 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { openMenu, type MenuEntry } from "../lib/contextMenu";
 import { matchShortcut, showChord } from "../lib/shortcuts";
+import { attachColorNotice } from "../lib/colorNotice";
+import { attachEnterKeys } from "../lib/enterKeys";
 import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
-import { insertText, markEntered, registerTerminal } from "../lib/terminalText";
+import { insertText, markEntered, registerTerminal, replyCli } from "../lib/terminalText";
 import { assumeSent, outputMeansWork } from "../lib/workGuess";
 import { tr } from "../lib/i18n";
 import { loadCollabProjects } from "../lib/collab";
@@ -102,6 +104,11 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   // Only what it is started with matters here. What runs later must not start it again.
   const command = useRef(runsNow).current;
+  const colorNoticeRef = useRef<ReturnType<typeof attachColorNotice> | null>(null);
+  const themeModeRef = useRef(themeMode);
+  themeModeRef.current = themeMode;
+  const runsNowRef = useRef(runsNow);
+  runsNowRef.current = runsNow;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -132,7 +139,7 @@ export function TerminalPane({
     const term = new Terminal({
       fontFamily,
       fontSize,
-      fontWeight: "400",
+      fontWeight: themeMode === "dark" ? 450 : 400,
       fontWeightBold: "600",
       lineHeight: 1.2,
       customGlyphs: true,
@@ -191,6 +198,11 @@ export function TerminalPane({
     const mac = isMacOS();
     const windows = isWindows();
     const hangul = attachHangulInput(term, container);
+    const isClaude = () => replyCli(runsNowRef.current) === "claude";
+    // What it asked the terminal when it started may be too far back to be read again.
+    const askedBefore = () => reattached && isClaude();
+    const colorNotice = attachColorNotice(term, askedBefore);
+    const enterKeys = attachEnterKeys(term, isClaude, askedBefore);
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
     term.attachCustomKeyEventHandler((ev) => {
@@ -200,7 +212,8 @@ export function TerminalPane({
         return true;
       }
       if (ev.type !== "keydown") {
-        return true;
+        // The keypress of a key that has been sent already would send it again.
+        return !enterKeys.send(ev);
       }
 
       const key = ev.key.toLowerCase();
@@ -262,7 +275,7 @@ export function TerminalPane({
         return false;
       }
 
-      return true;
+      return !enterKeys.send(ev);
     });
 
     let disposed = false;
@@ -431,13 +444,19 @@ export function TerminalPane({
             if (attached.meta.status?.source === "osc") oscSupported = true;
             if (attached.data) {
               replaying = true;
-              term.write(attached.data, () => {
-                replaying = false;
-              });
+              await new Promise<void>((done) => term.write(attached.data, done));
+              replaying = false;
             }
-            void resizeSession(sessionId, term.cols || 80, term.rows || 24);
+            if (disposed) return;
+            // The theme may have changed while Reynr was closed.
+            colorNotice.changed(themeModeRef.current === "dark");
+            colorNoticeRef.current = colorNotice;
+            // What was sent before it was attached may be for the terminal that was here earlier.
+            lastSentSizeRef.current = { cols: term.cols || 80, rows: term.rows || 24 };
+            void resizeSession(sessionId, lastSentSizeRef.current.cols, lastSentSizeRef.current.rows);
           }
         } else {
+          const size = { cols: term.cols || 80, rows: term.rows || 24 };
           await spawnSession({
             sessionId,
             projectId,
@@ -448,11 +467,16 @@ export function TerminalPane({
             modelArgs,
             worktreePath,
             worktreeBranch,
-            cols: term.cols || 80,
-            rows: term.rows || 24,
+            ...size,
             collab: loadCollabProjects().includes(projectId),
             usage: loadSettings().showUsage,
           });
+          if (!disposed) {
+            colorNoticeRef.current = colorNotice;
+            // The window may have changed while the program started.
+            lastSentSizeRef.current = size;
+            syncResize();
+          }
           if (initialInput && !disposed) {
             const delayMs = command ? 1500 : 250;
             setTimeout(() => {
@@ -481,6 +505,9 @@ export function TerminalPane({
       resizeObserver.disconnect();
       unregister();
       hangul.dispose();
+      enterKeys.dispose();
+      colorNotice.dispose();
+      colorNoticeRef.current = null;
       dataDisposable.dispose();
       unlistenOutput?.();
       unlistenStatus?.();
@@ -519,6 +546,8 @@ export function TerminalPane({
     termRef.current.options.theme =
       terminalTheme(palette, themeMode);
     termRef.current.options.minimumContrastRatio = MIN_CONTRAST[themeMode];
+    termRef.current.options.fontWeight = themeMode === "dark" ? 450 : 400;
+    colorNoticeRef.current?.changed(themeMode === "dark");
   }, [themeMode, palette]);
 
   // Refit when pane becomes visible or split/panel layout changes — without firing redundant SIGWINCH

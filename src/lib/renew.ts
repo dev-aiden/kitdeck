@@ -49,7 +49,7 @@ export async function shownConversations(sessions: TerminalSession[]): Promise<M
   const found = await Promise.all(
     sessions.map(async (s) => {
       const cli = replyCli(s.command);
-      const replies = cli && (await readReplies(cli, s.cwd, terminalText(s.id), movedConversation(s.id), false).catch(() => null));
+      const replies = cli && (await readReplies(s.id, cli, s.cwd, terminalText(s.id), movedConversation(s.id), false).catch(() => null));
       return [s.id, replies ? replies.id : null] as const;
     })
   );
