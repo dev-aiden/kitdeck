@@ -158,6 +158,7 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
       lineHeight: `${height}px`,
       fontFamily: term.options.fontFamily,
       fontSize: `${term.options.fontSize}px`,
+      fontWeight: `${term.options.fontWeight}`,
       color: term.options.theme?.foreground,
     });
   };

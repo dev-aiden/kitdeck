@@ -9,7 +9,7 @@ const step = (label: string, ended: string | null, kind: Step["kind"] = "run"): 
   kind, label, detail: null, at: at(0), ended, failed: false,
 });
 const turn = (from: number, to: number | null): ReplyTurn => ({
-  prompt: "", reply: "", at: at(from), ended: to === null ? null : at(to), tools: 0, steps: [], helpers: [],
+  prompt: "", reply: "", at: at(from), ended: to === null ? null : at(to), tools: 0, steps: [], helpers: [], from: 0,
 });
 const helper = (over: Partial<Helper>): Helper => ({
   id: "a", name: "a", role: null, model: null, at: at(0), ended: at(10), done: false, failed: false, tools: 0, steps: [], ...over,

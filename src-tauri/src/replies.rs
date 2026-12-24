@@ -13,6 +13,8 @@ use std::time::SystemTime;
 /// Only the end of a long conversation is read.
 const MAX_TAIL_BYTES: u64 = 6 * 1024 * 1024;
 const MAX_TURNS: usize = 20;
+/// Looking for earlier turns stops here once there is something to show.
+const MAX_EARLIER_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_CANDIDATES: usize = 12;
 /// Codex keeps every folder's conversations together, so more files have to be looked at.
 const MAX_CODEX_FILES: usize = 300;
@@ -67,6 +69,8 @@ pub struct ReplyTurn {
     pub steps: Vec<Step>,
     /// Only looked up for the latest turn.
     pub helpers: Vec<Helper>,
+    /// Where it begins in the file. Without a prompt it began before that.
+    pub from: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,6 +78,10 @@ pub struct Replies {
     /// Which conversation this is, to be passed back on the next read.
     pub id: String,
     pub turns: Vec<ReplyTurn>,
+    /// There may be earlier turns than these.
+    pub more: bool,
+    /// How far the file was read.
+    pub end: u64,
 }
 
 enum Entry {
@@ -374,25 +382,42 @@ fn omp_entries(line: &Value) -> Vec<Entry> {
     }
 }
 
-/// The lines at the end of a file, and whether earlier ones were left out.
-fn read_lines(path: &Path) -> (Vec<Value>, bool) {
-    let Ok(mut file) = File::open(path) else { return (Vec::new(), false) };
+/// Part of a file, with the place of each line in it.
+#[derive(Default)]
+struct Part {
+    lines: Vec<(u64, Value)>,
+    start: u64,
+    end: u64,
+}
+
+/// The last `size` bytes before `before`, or before the end of the file.
+fn read_part(path: &Path, before: Option<u64>, size: u64) -> Part {
+    let Ok(mut file) = File::open(path) else { return Part::default() };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let cut = len > MAX_TAIL_BYTES;
-    if cut && file.seek(SeekFrom::Start(len - MAX_TAIL_BYTES)).is_err() {
-        return (Vec::new(), cut);
-    }
+    let stop = before.unwrap_or(len).min(len);
+    let start = stop.saturating_sub(size);
     let mut bytes = Vec::new();
-    if file.take(MAX_TAIL_BYTES).read_to_end(&mut bytes).is_err() {
-        return (Vec::new(), cut);
+    if file.seek(SeekFrom::Start(start)).is_err() || file.take(stop - start).read_to_end(&mut bytes).is_err() {
+        return Part { start, end: start, ..Part::default() };
     }
     // The first line is incomplete after a cut, and the last one while it is being written.
-    let lines = bytes
-        .split(|&b| b == b'\n')
-        .skip(usize::from(cut))
-        .filter_map(|line| serde_json::from_slice(line).ok())
-        .collect();
-    (lines, cut)
+    let mut lines = Vec::new();
+    let mut at = start;
+    for (i, line) in bytes.split(|&b| b == b'\n').enumerate() {
+        if i > 0 || start == 0 {
+            if let Ok(value) = serde_json::from_slice(line) {
+                lines.push((at, value));
+            }
+        }
+        at += line.len() as u64 + 1;
+    }
+    let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i as u64 + 1);
+    Part { lines, start, end: start + whole }
+}
+
+/// The lines at the end of a file.
+fn read_lines(path: &Path) -> Vec<Value> {
+    read_part(path, None, MAX_TAIL_BYTES).lines.into_iter().map(|(_, line)| line).collect()
 }
 
 #[derive(Default)]
@@ -495,21 +520,43 @@ impl Reader {
     }
 }
 
-fn read_turns(path: &Path, parse: fn(&Value) -> Vec<Entry>) -> Vec<ReplyTurn> {
-    let (lines, cut) = read_lines(path);
-    let mut reader = Reader::default();
-    if cut {
-        // A long turn may have started before the part that is read.
-        reader.turns.push(ReplyTurn::default());
-    }
-    for line in &lines {
+/// The turns in a part of the file, and whether there may be earlier ones.
+fn turns_in(part: &Part, mut reader: Reader, parse: fn(&Value) -> Vec<Entry>) -> (Vec<ReplyTurn>, bool) {
+    for (from, line) in &part.lines {
+        let known = reader.turns.len();
         reader.add(line, parse);
+        reader.turns[known..].iter_mut().for_each(|turn| turn.from = *from);
     }
-    let mut turns = reader.finish();
-    if cut && turns.len() > 1 && turns[0].prompt.is_empty() {
+    let more = part.start > 0 || reader.turns.len() > MAX_TURNS;
+    (reader.finish(), more)
+}
+
+fn read_replies_in(id: String, path: &Path, parse: fn(&Value) -> Vec<Entry>) -> Replies {
+    let part = read_part(path, None, MAX_TAIL_BYTES);
+    let mut reader = Reader::default();
+    if part.start > 0 {
+        // A long turn may have started before the part that is read.
+        reader.turns.push(ReplyTurn { from: part.start, ..ReplyTurn::default() });
+    }
+    let (mut turns, more) = turns_in(&part, reader, parse);
+    if part.start > 0 && turns.len() > 1 && turns[0].prompt.is_empty() {
         turns.remove(0);
     }
-    turns
+    Replies { id, turns, more, end: part.end }
+}
+
+/// The turns just before a place in the file. Pictures make some of them very large, so it looks
+/// further back until there are enough.
+fn read_earlier(id: String, path: &Path, parse: fn(&Value) -> Vec<Entry>, before: u64) -> Replies {
+    let mut size = MAX_TAIL_BYTES;
+    loop {
+        let part = read_part(path, Some(before), size);
+        let (turns, more) = turns_in(&part, Reader::default(), parse);
+        if part.start == 0 || turns.len() >= MAX_TURNS || (!turns.is_empty() && size >= MAX_EARLIER_BYTES) {
+            return Replies { id, turns, more, end: part.end };
+        }
+        size *= 2;
+    }
 }
 
 fn text_at(v: &Value, key: &str) -> Option<String> {
@@ -517,7 +564,7 @@ fn text_at(v: &Value, key: &str) -> Option<String> {
 }
 
 fn read_helper(path: &Path, parse: fn(&Value) -> Vec<Entry>, helper: Helper) -> Helper {
-    let (lines, _) = read_lines(path);
+    let lines = read_lines(path);
     let mut reader = Reader { turns: vec![ReplyTurn::default()], ..Reader::default() };
     let mut model = None;
     for line in &lines {
@@ -586,7 +633,7 @@ fn codex_helpers(root: &Path, parent: &str, since: &str) -> Vec<Helper> {
 /// Copilot: lines of the same file that carry the subagent's id.
 fn copilot_helpers(conversation: &Path, since: &str) -> Vec<Helper> {
     let mut found: Vec<(Helper, Reader)> = Vec::new();
-    for line in &read_lines(conversation).0 {
+    for line in &read_lines(conversation) {
         let Some(id) = line["agentId"].as_str() else { continue };
         let data = &line["data"];
         if line["type"] == "subagent.started" {
@@ -811,7 +858,7 @@ fn pick(
     let screen = letters(screen);
     let load = |path: &Path| {
         let id = conversation_id(path)?;
-        Some(Replies { id, turns: read_turns(path, parse) })
+        Some(read_replies_in(id, path, parse))
     };
     let known = files
         .iter()
@@ -840,14 +887,10 @@ fn cli_home(var: &str, default: &str) -> Option<PathBuf> {
     Some(PathBuf::from(home).join(default))
 }
 
-/// Answers of the conversation in a terminal, or None when it can't be told which one it is.
-fn find_replies(
-    command: &str,
-    cwd: &str,
-    screen: &str,
-    known: Option<&str>,
-    quick: bool,
-) -> Option<Replies> {
+/// Where a CLI keeps its files, the conversations of a folder, and how to read them.
+type Conversations = (PathBuf, Vec<PathBuf>, fn(&Value) -> Vec<Entry>);
+
+fn conversations(command: &str, cwd: &str, known: Option<&str>) -> Option<Conversations> {
     // macOS folders such as /tmp are links, and the CLIs record the real path.
     let given = PathBuf::from(cwd);
     #[cfg(not(windows))]
@@ -880,6 +923,18 @@ fn find_replies(
     if let Some(id) = known.filter(|id| !files.iter().any(|p| conversation_id(p).as_deref() == Some(id))) {
         files.extend(began_elsewhere(command, &root, id));
     }
+    Some((root, files, parse))
+}
+
+/// Answers of the conversation in a terminal, or None when it can't be told which one it is.
+fn find_replies(
+    command: &str,
+    cwd: &str,
+    screen: &str,
+    known: Option<&str>,
+    quick: bool,
+) -> Option<Replies> {
+    let (root, files, parse) = conversations(command, cwd, known)?;
     let mut replies = pick(files.clone(), parse, screen, known, quick)?;
     let path = files.iter().find(|p| conversation_id(p).as_deref() == Some(&replies.id))?;
     add_helpers(command, &root, path, &mut replies);
@@ -946,6 +1001,23 @@ pub async fn read_replies(
 ) -> Result<Option<Replies>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         replies_of_task(&task, &command, &cwd, &screen, known.as_deref(), quick)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))
+}
+
+/// The turns of a conversation before the ones already shown.
+#[tauri::command]
+pub async fn read_earlier_replies(
+    command: String,
+    cwd: String,
+    id: String,
+    before: u64,
+) -> Result<Option<Replies>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, files, parse) = conversations(&command, &cwd, Some(&id))?;
+        let path = files.iter().find(|p| conversation_id(p).as_deref() == Some(&id))?;
+        Some(read_earlier(id, path, parse, before))
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))
@@ -1121,7 +1193,7 @@ mod tests {
         fs::write(helper.with_extension("meta.json"), r#"{"agentType":"Explore","description":"Look at the cart","model":"m"}"#).unwrap();
 
         let read = || {
-            let mut replies = Replies { id: "c1".into(), turns: read_turns(&main, claude_entries) };
+            let mut replies = read_replies_in("c1".into(), &main, claude_entries);
             add_helpers("claude", &root, &main, &mut replies);
             replies.turns.pop().unwrap()
         };
@@ -1167,7 +1239,7 @@ mod tests {
         );
         // A helper's conversation is never taken for the one in the terminal.
         assert_eq!(codex_files(&root, Path::new("/w")), [main.clone()]);
-        let mut replies = Replies { id: "x".into(), turns: read_turns(&main, codex_entries) };
+        let mut replies = read_replies_in("x".into(), &main, codex_entries);
         add_helpers("codex", &root, &main, &mut replies);
         let turn = &replies.turns[0];
         assert_eq!((turn.steps[0].kind, turn.steps[0].failed), ("read", true));
@@ -1182,11 +1254,41 @@ mod tests {
                 json!({"type":"tool.execution_start","agentId":"a1","timestamp":t,"data":{"toolCallId":"t1","toolName":"view","arguments":{"path":"/w/a.ts"}}}),
             ],
         );
-        let mut replies = Replies { id: "c".into(), turns: read_turns(&events, copilot_entries) };
+        let mut replies = read_replies_in("c".into(), &events, copilot_entries);
         add_helpers("copilot", &root, &events, &mut replies);
         let helper = &replies.turns[0].helpers[0];
         assert!(replies.turns[0].steps.is_empty());
         assert_eq!((helper.name.as_str(), helper.done, helper.steps[0].label.as_str()), ("Look at part 1", false, "w/a.ts"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reads_a_long_conversation_page_by_page() {
+        let root = std::env::temp_dir().join(format!("reynr-replies-{}", uuid::Uuid::new_v4()));
+        let path = root.join("long.jsonl");
+        // 50 questions with a large picture each: more than is read at once.
+        let picture = "x".repeat(400 * 1024);
+        let lines: Vec<Value> = (0..50)
+            .flat_map(|i| {
+                [
+                    claude_user(json!([{"type":"text","text":format!("q{i}")},{"type":"image","data":picture}])),
+                    claude_says(json!([{"type":"text","text":format!("a{i}")}])),
+                ]
+            })
+            .collect();
+        write(&path, &lines);
+        let last = read_replies_in("long".into(), &path, claude_entries);
+        assert!(last.more && last.turns.len() < 20);
+        let mut seen: Vec<ReplyTurn> = last.turns;
+        let mut more = last.more;
+        while more {
+            let page = read_earlier("long".into(), &path, claude_entries, seen[0].from);
+            assert!(!page.turns.is_empty() && page.turns.len() <= MAX_TURNS);
+            more = page.more;
+            seen.splice(0..0, page.turns);
+        }
+        let text: Vec<String> = seen.iter().map(|t| format!("{} {}", t.prompt, t.reply)).collect();
+        assert_eq!(text, (0..50).map(|i| format!("q{i} a{i}")).collect::<Vec<_>>());
         fs::remove_dir_all(root).unwrap();
     }
 

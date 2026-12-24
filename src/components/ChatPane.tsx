@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { WorkSummary } from "./Activity";
 import { Composer } from "./Composer";
 import { LineIcon, StatusMark } from "./Icons";
@@ -9,7 +9,7 @@ import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import type { AgentStatus } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
-import { useConversation } from "../lib/useConversation";
+import { readEarlier, useConversation } from "../lib/useConversation";
 
 const REFRESH_MS = 3000;
 
@@ -77,6 +77,20 @@ export default function ChatPane({
   }, [pending, status]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending !== null);
+  const firstFrom = turns[0]?.from;
+  useLayoutEffect(hold, [hold, scale, firstFrom]);
+
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadEarlier = () => {
+    if (loading) return;
+    setLoading(true);
+    setLoadFailed(false);
+    readEarlier(sessionId, cli, cwd)
+      .catch(() => setLoadFailed(true))
+      .finally(() => setLoading(false));
+  };
   const move = useCallback((direction: -1 | 1) => {
     const page = scrollRef.current;
     if (!page) return;
@@ -127,13 +141,30 @@ export default function ChatPane({
             </button>
           </div>
         )}
-        <div ref={scrollRef} className="reynr-chat flex-1 min-h-0 overflow-y-auto">
+        <div ref={scrollRef} onScroll={note} className="reynr-chat flex-1 min-h-0 overflow-y-auto">
           <div className="max-w-[720px] mx-auto px-7">
+            {replies?.more && (
+              <div className="pt-4 -mb-3 flex flex-col items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={loadEarlier}
+                  aria-busy={loading}
+                  className="px-3 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+                >
+                  {loading ? tr(lang, "불러오는 중", "Loading") : tr(lang, "이전 대화 더 보기", "Show earlier messages")}
+                </button>
+                {loadFailed && (
+                  <p role="alert" className="text-xs text-red-300">
+                    {tr(lang, "이전 대화를 읽지 못했습니다. 다시 눌러 주세요.", "Couldn't read the earlier messages. Try again.")}
+                  </p>
+                )}
+              </div>
+            )}
             {turns.map((turn, i) => {
               const last = i === turns.length - 1;
               return (
                 <article
-                  key={`${turn.at}-${i}`}
+                  key={turn.prompt ? turn.from : "start"}
                   ref={last ? lastRef : undefined}
                   className={`group/turn pt-9 ${last ? "min-h-full pb-12" : "pb-3"}`}
                 >
@@ -233,6 +264,56 @@ export default function ChatPane({
       />
     </div>
   );
+}
+
+/**
+ * Keeps the same words in view when text above them changes size or more is put in front: the end
+ * if the end was in view, else what is at the top.
+ */
+function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean) {
+  const place = useRef<{ end: true } | { end: false; part: Element; share: number; gap: number } | null>(null);
+  const note = useCallback(() => {
+    const page = ref.current;
+    if (!page || page.clientHeight === 0) return;
+    if (page.scrollHeight - page.scrollTop - page.clientHeight < 24) {
+      place.current = { end: true };
+      return;
+    }
+    const top = page.getBoundingClientRect().top;
+    const part = [...page.querySelectorAll("article > *, article .reynr-prose > *")].find(
+      (e) => !e.querySelector(".reynr-prose") && !e.matches(".reynr-prose") && e.getBoundingClientRect().bottom > top
+    );
+    if (!part) return;
+    const box = part.getBoundingClientRect();
+    place.current = { end: false, part, share: Math.max(0, top - box.top) / box.height, gap: Math.max(0, box.top - top) };
+  }, [ref]);
+  const hold = useCallback(() => {
+    const page = ref.current;
+    const at = place.current;
+    if (!page || !at || page.clientHeight === 0) return;
+    if (at.end) page.scrollTop = page.scrollHeight;
+    else if (at.part.isConnected) {
+      const box = at.part.getBoundingClientRect();
+      page.scrollTop += box.top + at.share * box.height - at.gap - page.getBoundingClientRect().top;
+    }
+  }, [ref]);
+  useEffect(() => {
+    const page = ref.current;
+    if (!page?.firstElementChild) return;
+    let size = "";
+    const watch = new ResizeObserver(() => {
+      if (page.clientHeight === 0) return;
+      const now = `${page.clientWidth}x${page.clientHeight}`;
+      // A new answer makes the page longer without moving what is being read.
+      if (size && size !== now) hold();
+      size = now;
+      note();
+    });
+    watch.observe(page);
+    watch.observe(page.firstElementChild);
+    return () => watch.disconnect();
+  }, [ref, shown, note, hold]);
+  return { note, hold };
 }
 
 /** What the user asked, on their side of the chat. */

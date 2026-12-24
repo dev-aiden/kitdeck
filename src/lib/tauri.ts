@@ -576,11 +576,17 @@ export interface ReplyTurn {
   steps: Step[];
   /** Only filled in for the latest turn. */
   helpers: Helper[];
+  /** Where it begins in the file. Without a prompt it began before that. */
+  from: number;
 }
 
 export interface Replies {
   id: string;
   turns: ReplyTurn[];
+  /** There may be earlier turns than these. */
+  more: boolean;
+  /** How far the file was read. */
+  end: number;
 }
 
 /** Answers the CLI saved on this computer. Null when the conversation can't be told apart. */
@@ -594,6 +600,11 @@ export async function readReplies(
 ): Promise<Replies | null> {
   if (!isTauriRuntime()) return null;
   return invoke<Replies | null>("read_replies", { task, command, cwd, screen, known, quick });
+}
+
+/** The turns of a conversation before the place `before` in its file. */
+export async function readEarlierReplies(command: string, cwd: string, id: string, before: number): Promise<Replies | null> {
+  return invoke<Replies | null>("read_earlier_replies", { command, cwd, id, before });
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
