@@ -117,6 +117,7 @@ export default function ChatPane({
     <div
       className="absolute inset-0 z-[5] flex flex-col bg-zinc-900 text-zinc-100"
       style={{ "--chat-scale": scale } as CSSProperties}
+      data-chat
       tabIndex={-1}
       aria-label={tr(lang, "채팅", "Chat")}
     >
@@ -261,7 +262,10 @@ export default function ChatPane({
       <Composer
         lang={lang}
         sessionId={sessionId}
+        cli={cli}
         status={status}
+        asked={[...pending.map((m) => m.text), ...turns.slice(-1).map((t) => t.prompt)]}
+        onTakenBack={() => setSent([])}
         focusRequest={focusRequest}
         scale={scale}
         onSent={(text) =>

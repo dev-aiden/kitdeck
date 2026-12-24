@@ -1,0 +1,47 @@
+import { readQuestion } from "./cliQuestion";
+import { writeSession } from "./tauri";
+import { terminalText, type ReplyCli } from "./terminalText";
+
+const RULE = /^\s*─{20,}/;
+const plain = (text: string) => text.replace(/\s+/g, "");
+
+/** What is in Claude Code's own message box, the last one between two lines, without its spaces. */
+export function claudeBox(screen: string): string {
+  const lines = screen.split("\n");
+  const [start, end] = lines.flatMap((l, i) => (RULE.test(l) ? [i] : [])).slice(-2);
+  const box = lines.slice(start + 1, end);
+  return end !== undefined && /^\s*❯/.test(box[0] ?? "") ? plain(box.join("\n").replace("❯", "")) : "";
+}
+
+/** Which message is in the box. Claude Code shows a long one only as "[Pasted text #1 +13 lines]". */
+export function handedBack(box: string, asked: string[]): string | undefined {
+  const folded = /^\[Pastedtext#\d+\+(\d+)lines\]$/.exec(box);
+  return asked.find((text) =>
+    folded ? text.trim().split("\n").length === Number(folded[1]) + 1 : box !== "" && plain(text) === box
+  );
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Stops what the agent does, as its own key would. Returns the message Claude Code puts back into
+ * its box when it had not begun to answer: left there, the next message would be added to it.
+ */
+export async function stopAgent(sessionId: string, cli: ReplyCli, asked: string[]): Promise<string | null> {
+  // Its key could answer a question that has just appeared.
+  const screen = terminalText(sessionId);
+  if (readQuestion(screen, cli)) return null;
+  // Copilot goes on after Esc.
+  await writeSession(sessionId, cli === "copilot" ? "\x03" : "\x1b");
+  // Text that was there before is the user's own.
+  const mayReturn = cli === "claude" && claudeBox(screen) === "";
+  for (let i = 0; mayReturn && i < 10; i++) {
+    await wait(150);
+    const back = handedBack(claudeBox(terminalText(sessionId)), asked);
+    if (back === undefined) continue;
+    // With text in the box this only empties it.
+    await writeSession(sessionId, "\x03");
+    return back;
+  }
+  return null;
+}

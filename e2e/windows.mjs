@@ -602,6 +602,19 @@ async function main() {
     await picture("chat waiting");
     ok("and gets its answer", await until(() => pane(claude).locator("article").last().getByText("일하는 중에 보낸 지시", { exact: true }).isVisible(), 25) && (await until(async () => (await pane(claude).getByText("대기 중", { exact: true }).count()) === 0, 10)), await pane(claude).innerText());
     await until(async () => (await status(claude)) !== "working", 20);
+    const stopButton = pane(claude).getByRole("button", { name: "중단", exact: true });
+    for (const how of ["Esc", "the button"]) {
+      await box.fill('RUN:node -e "setTimeout(Object,40000)";; stop');
+      await box.press("Enter");
+      await until(async () => (await status(claude)) === "working", 12);
+      await sleep(3500);
+      ok("can be stopped from the chat", await stopButton.isVisible(), await pane(claude).innerText());
+      if (how === "Esc") await box.press("Escape");
+      else await stopButton.click();
+      ok(`${how} stops the work from the chat`, await until(async () => /idle|done/.test(await status(claude)), 8), [await status(claude), await screen(claude)]);
+      await sleep(1600);
+      await box.fill("");
+    }
     await show(omp);
     await pane(omp).getByRole("button", { name: "채팅", exact: true }).click();
     const size = () => pane(omp).locator(".reynr-prose").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));

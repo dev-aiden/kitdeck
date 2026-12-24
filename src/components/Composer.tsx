@@ -5,7 +5,9 @@ import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
+import { stopAgent } from "../lib/stopAgent";
 import { oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
+import type { ReplyCli } from "../lib/terminalText";
 
 /** Unsent text of each session, kept while the terminal is shown. */
 const drafts = new Map<string, string>();
@@ -15,18 +17,35 @@ const carets = new Map<string, [start: number, end: number]>();
 export interface ComposerProps {
   lang: UiLanguage;
   sessionId: string;
+  cli: ReplyCli;
   status: AgentStatus;
+  /** The messages the agent may be working on, for when it hands one back. */
+  asked: string[];
   /** Changes when the keyboard should come here; null while something else is in front. */
   focusRequest: number | null;
   /** Text size against the normal one. */
   scale: number;
   onSent: (text: string) => void;
+  /** It was stopped before it began to answer, and the message is in the box again. */
+  onTakenBack: () => void;
   onShowTerminal: () => void;
   onRenew: () => void;
 }
 
 /** Types into the agent's own terminal. Never while the CLI asks a question, which Enter would answer. */
-export function Composer({ lang, sessionId, status, focusRequest, scale, onSent, onShowTerminal, onRenew }: ComposerProps) {
+export function Composer({
+  lang,
+  sessionId,
+  cli,
+  status,
+  asked,
+  focusRequest,
+  scale,
+  onSent,
+  onTakenBack,
+  onShowTerminal,
+  onRenew,
+}: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(sessionId) ?? "");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -96,6 +115,44 @@ export function Composer({ lang, sessionId, status, focusRequest, scale, onSent,
     }
   };
 
+  // Pressed again too soon, the key would do something else in the CLI, such as quit Copilot.
+  const stoppingRef = useRef(false);
+  const stop = async () => {
+    if (status !== "working" || stoppingRef.current || sendingRef.current) return;
+    stoppingRef.current = true;
+    const pause = new Promise((r) => setTimeout(r, 1500));
+    try {
+      const back = await stopAgent(sessionId, cli, asked);
+      if (back !== null) {
+        const written = boxRef.current?.value ?? "";
+        change(written.trim() ? `${back}\n${written}` : back);
+        onTakenBack();
+      }
+    } catch (err) {
+      setError(String(err));
+    }
+    await pause;
+    stoppingRef.current = false;
+  };
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  const inFront = focusRequest !== null;
+  useEffect(() => {
+    if (!inFront) return;
+    // Also when nothing has the keyboard, as after a click on an answer.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
+      const chat = boxRef.current?.closest("[data-chat]");
+      const at = e.target as Node | null;
+      if (at !== document.body && !chat?.contains(at)) return;
+      if (document.querySelector(".reynr-overlay")) return;
+      void stopRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inFront]);
+  const canStop = status === "working" && text.trim() === "" && !sending;
+
   // With a Korean input method WebKit can report Enter as a key of the input method (229), which
   // looks like finishing a syllable. If it then breaks the line, it was meant to send.
   const sendRef = useRef(send);
@@ -162,13 +219,13 @@ export function Composer({ lang, sessionId, status, focusRequest, scale, onSent,
           />
           <button
             type="button"
-            disabled={!canSend}
-            onClick={() => void send()}
-            aria-label={tr(lang, "보내기", "Send")}
-            title={tr(lang, "보내기 (Enter)", "Send (Enter)")}
+            disabled={!canSend && !canStop}
+            onClick={() => void (canStop ? stop() : send())}
+            aria-label={canStop ? tr(lang, "중단", "Stop") : tr(lang, "보내기", "Send")}
+            title={canStop ? tr(lang, "중단 (Esc)", "Stop (Esc)") : tr(lang, "보내기 (Enter)", "Send (Enter)")}
             className="reynr-btn-primary !h-8 !w-8 !px-0 !rounded-[10px]"
           >
-            <LineIcon name="arrowUp" />
+            <LineIcon name={canStop ? "stop" : "arrowUp"} />
           </button>
         </div>
       </div>
