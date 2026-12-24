@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { closeMenu, useOpenMenu, type OpenMenu } from "../lib/contextMenu";
 
 const EDGE = 8;
@@ -80,9 +81,10 @@ function Menu({ menu }: { menu: OpenMenu }) {
               disabled={entry.disabled}
               onPointerEnter={(e) => e.currentTarget.focus({ preventScroll: true })}
               onClick={() => {
-                closeMenu();
-                // After the cursor went back, so that what opens next can take it.
-                setTimeout(entry.onSelect);
+                // At once: the cursor goes back first, and what opens next takes it before another key can
+                // reach the terminal.
+                flushSync(closeMenu);
+                entry.onSelect();
               }}
             >
               <span>{entry.label}</span>
