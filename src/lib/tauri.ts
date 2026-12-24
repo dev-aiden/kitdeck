@@ -585,6 +585,7 @@ export interface Replies {
 
 /** Answers the CLI saved on this computer. Null when the conversation can't be told apart. */
 export async function readReplies(
+  task: string,
   command: string,
   cwd: string,
   screen: string,
@@ -592,7 +593,7 @@ export async function readReplies(
   quick: boolean
 ): Promise<Replies | null> {
   if (!isTauriRuntime()) return null;
-  return invoke<Replies | null>("read_replies", { command, cwd, screen, known, quick });
+  return invoke<Replies | null>("read_replies", { task, command, cwd, screen, known, quick });
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

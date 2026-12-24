@@ -26,7 +26,7 @@ async function read(sessionId: string, cli: ReplyCli, cwd: string, quick: boolea
   entry.busy = true;
   let next: Replies | null | undefined;
   try {
-    next = await readReplies(cli, cwd, terminalText(sessionId), entry.known, quick);
+    next = await readReplies(sessionId, cli, cwd, terminalText(sessionId), entry.known, quick);
     entry.known = next?.id ?? entry.known;
   } catch {
     next = entry.data ?? null;

@@ -841,7 +841,7 @@ fn cli_home(var: &str, default: &str) -> Option<PathBuf> {
 }
 
 /// Answers of the conversation in a terminal, or None when it can't be told which one it is.
-pub fn find_replies(
+fn find_replies(
     command: &str,
     cwd: &str,
     screen: &str,
@@ -891,6 +891,12 @@ fn began_elsewhere(command: &str, root: &Path, id: &str) -> Option<PathBuf> {
     let files = match command {
         "codex" => codex_sessions(root),
         "copilot" => vec![root.join("session-state").join(id).join("events.jsonl")],
+        "claude" => fs::read_dir(root.join("projects"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|folder| folder.path().join(format!("{id}.jsonl")))
+            .collect(),
         _ => return None,
     };
     files.into_iter().find(|p| conversation_id(p).as_deref() == Some(id) && p.is_file())
@@ -911,8 +917,27 @@ fn add_helpers(command: &str, root: &Path, path: &Path, replies: &mut Replies) {
     turn.helpers.sort_by(|a, b| (&a.at, &a.id).cmp(&(&b.at, &b.id)));
 }
 
+/// What the CLI says itself is surer than what can be recognised on the screen.
+pub fn replies_of_task(
+    task: &str,
+    command: &str,
+    cwd: &str,
+    screen: &str,
+    known: Option<&str>,
+    quick: bool,
+) -> Option<Replies> {
+    if command == "claude" {
+        if let Some(id) = crate::usage::shown_conversation(task) {
+            // A conversation without a question has no file yet.
+            return find_replies(command, cwd, screen, Some(&id), true).filter(|r| r.id == id);
+        }
+    }
+    find_replies(command, cwd, screen, known, quick)
+}
+
 #[tauri::command]
 pub async fn read_replies(
+    task: String,
     command: String,
     cwd: String,
     screen: String,
@@ -920,7 +945,7 @@ pub async fn read_replies(
     quick: bool,
 ) -> Result<Option<Replies>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        find_replies(&command, &cwd, &screen, known.as_deref(), quick)
+        replies_of_task(&task, &command, &cwd, &screen, known.as_deref(), quick)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))
@@ -1162,6 +1187,17 @@ mod tests {
         let helper = &replies.turns[0].helpers[0];
         assert!(replies.turns[0].steps.is_empty());
         assert_eq!((helper.name.as_str(), helper.done, helper.steps[0].label.as_str()), ("Look at part 1", false, "w/a.ts"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finds_a_claude_conversation_of_another_folder_by_its_id() {
+        let root = std::env::temp_dir().join(format!("reynr-replies-{}", uuid::Uuid::new_v4()));
+        write(&root.join("projects/-work-other/abc-1.jsonl"), &[claude_user(json!("어디서 왔어?"))]);
+        fs::create_dir_all(root.join("projects/-work-app")).unwrap();
+        let found = began_elsewhere("claude", &root, "abc-1").unwrap();
+        assert!(found.ends_with("-work-other/abc-1.jsonl"));
+        assert!(began_elsewhere("claude", &root, "abc-2").is_none());
         fs::remove_dir_all(root).unwrap();
     }
 

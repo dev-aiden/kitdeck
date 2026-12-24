@@ -97,6 +97,39 @@ pub async fn read_usage() -> Result<Vec<Usage>, String> {
     tauri::async_runtime::spawn_blocking(read_usage_sync).await.map_err(|e| e.to_string())
 }
 
+/// Where the conversation is kept that Claude Code shows in a task.
+fn shown_file(task: &str) -> Option<PathBuf> {
+    is_plain_id(task).then(|| endpoint_file_path().with_file_name("shown").join(task))
+}
+
+fn is_plain_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The conversation Claude Code last said it shows in this task. `/resume` can bring one from
+/// another folder, which can't be found by looking in the folder of the task.
+pub fn shown_conversation(task: &str) -> Option<String> {
+    let id = fs::read_to_string(shown_file(task)?).ok()?;
+    is_plain_id(&id).then_some(id)
+}
+
+fn note_shown(task: &str, status: &Value) {
+    let Some(id) = status["session_id"].as_str().filter(|id| is_plain_id(id)) else { return };
+    let Some(file) = shown_file(task) else { return };
+    if fs::read_to_string(&file).is_ok_and(|old| old == id) {
+        return;
+    }
+    let _ = write_private(&file, id);
+}
+
+/// For when Claude Code ended in a task. Without a task, forget all of them.
+pub fn forget_shown(task: Option<&str>) {
+    let _ = match task {
+        Some(task) => shown_file(task).map(fs::remove_file),
+        None => Some(fs::remove_dir_all(endpoint_file_path().with_file_name("shown"))),
+    };
+}
+
 /// The status line the user has set up, looked up like Claude Code does.
 fn own_status_line(project: Option<&str>) -> Option<String> {
     let project = project.map(|p| Path::new(p).join(".claude"));
@@ -119,6 +152,9 @@ pub fn run_usage_command() -> i32 {
         return 0;
     }
     let status: Value = serde_json::from_slice(&input).unwrap_or_default();
+    if let Ok(task) = std::env::var("REYNR_TASK") {
+        note_shown(&task, &status);
+    }
     let limits = claude_limits(&status);
     if !limits.is_empty() {
         let usage = Usage { cli: "claude".into(), limits, at: seconds(SystemTime::now()) };
@@ -151,6 +187,14 @@ mod tests {
         }}));
         assert_eq!(limits, [Limit { minutes: 300, used_percent: 23.5, resets_at: Some(1738425600) }]);
         assert!(claude_limits(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn only_plain_names_become_files() {
+        assert!(is_plain_id("sess-qc-1798117685278-di1"));
+        for bad in ["", "../daemon", "a/b", "a\\b", "a.json"] {
+            assert!(shown_file(bad).is_none());
+        }
     }
 
     #[test]

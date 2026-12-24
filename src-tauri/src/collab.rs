@@ -6,7 +6,7 @@
 
 use crate::daemon::{spawn_in_daemon, DaemonRequest, DaemonResponse, DaemonState, LiveSession, SessionMeta};
 use crate::osc::{strip_ansi, AgentStatus, StatusSource};
-use crate::replies::find_replies;
+use crate::replies::replies_of_task;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Read, Write};
@@ -458,7 +458,7 @@ fn find<'a>(state: &'a DaemonState, project: &str, task: &str) -> Result<&'a Ses
 
 fn last_answers(meta: &SessionMeta, screen: &str, count: usize) -> Option<String> {
     let command = meta.command.as_deref()?;
-    let turns = find_replies(command, &meta.cwd, &strip_ansi(screen), None, false)?.turns;
+    let turns = replies_of_task(&meta.session_id, command, &meta.cwd, &strip_ansi(screen), None, false)?.turns;
     let from = turns.len().saturating_sub(count.clamp(1, 10));
     let text: Vec<String> = turns[from..]
         .iter()

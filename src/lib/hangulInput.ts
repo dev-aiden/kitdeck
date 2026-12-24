@@ -22,6 +22,9 @@ export function nextTyped(prev: TypedText, value: string): { state: TypedText; d
   };
 }
 
+/** One letter of a key that needs no input method. */
+const LATIN = /^[\x20-\x7e]$/;
+
 /** Columns a character takes in the terminal. */
 const columns = (char: string) =>
   /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}]/u.test(char) ? 2 : 1;
@@ -89,7 +92,7 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
   const unprinted = new Unprinted();
   let printTimer: ReturnType<typeof setTimeout> | undefined;
   /** xterm.js already sent this key from its keypress event; the input event only echoes it. */
-  let keySent = false;
+  let keySent = "";
 
   const overlay = document.createElement("div");
   overlay.className = "reynr-hangul";
@@ -143,6 +146,8 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
         const cell = document.createElement("span");
         cell.textContent = char;
         cell.style.width = `${columns(char) * width}px`;
+        cell.style.background = term.options.theme?.background ?? "";
+        if (LATIN.test(char)) cell.style.visibility = "hidden";
         return cell;
       })
     );
@@ -154,7 +159,6 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
       fontFamily: term.options.fontFamily,
       fontSize: `${term.options.fontSize}px`,
       color: term.options.theme?.foreground,
-      background: term.options.theme?.background,
     });
   };
 
@@ -173,14 +177,32 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
     state = { sent: sent + pending, pending: "" };
     keepUntilPrinted(pending);
     draw();
-    term.input(pending);
+    pass(pending);
   };
 
+  /** Set while this file sends, so that `onKeys` only hears what xterm.js sends for a key. */
+  let sending = false;
+  const pass = (data: string) => {
+    sending = true;
+    term.input(data);
+    sending = false;
+  };
   const send = (text: string) => {
     if (!text) return;
     keepUntilPrinted(text);
-    term.input(text);
+    pass(text);
   };
+  /**
+   * Latin letters take their place too, or a syllable typed right after them would be put where
+   * they are about to be printed. They are not drawn: it could be a password.
+   */
+  const onKeys = term.onData((data) => {
+    if (sending) return;
+    if (LATIN.test(data)) {
+      place();
+      keepUntilPrinted(data);
+    } else unprinted.text = "";
+  });
 
   const onBeforeInput = () => {
     // xterm.js empties the input by itself (Enter, blur), so start over from what is there now.
@@ -195,13 +217,13 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
       flush();
       textarea.value = "";
       state = { sent: "", pending: "" };
-      term.input("\r");
+      pass("\r");
       return;
     }
     // Pasted and dropped text has its own path in xterm.js.
     if (!/^(insert(Replacement)?Text|delete)/.test(inputType)) return;
-    if (keySent) {
-      keySent = false;
+    if (keySent && keySent === (e as InputEvent).data) {
+      keySent = "";
       state = { sent: textarea.value, pending: "" };
       return;
     }
@@ -212,7 +234,7 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
     if (next.data.startsWith(DEL)) unprinted.text = "";
     else if (next.data) keepUntilPrinted(next.data);
     draw();
-    if (next.data) term.input(next.data);
+    if (next.data) pass(next.data);
   };
   // xterm.js must not see these, or it would send the text a second time.
   const onCompositionStart = (e: Event) => {
@@ -269,14 +291,15 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
         if (ev.key === "Enter") unprinted.text = "";
       }
       if (ev.type === "keypress") {
-        keySent = true;
-        setTimeout(() => (keySent = false));
+        keySent = ev.key;
+        setTimeout(() => (keySent = ""));
       }
       return false;
     },
     dispose() {
       for (const [name, fn] of events) container.removeEventListener(name, fn, true);
       cursorMoved.dispose();
+      onKeys.dispose();
       clearTimeout(printTimer);
       clearTimeout(restTimer);
       overlay.remove();

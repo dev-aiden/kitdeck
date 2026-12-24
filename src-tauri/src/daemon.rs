@@ -329,6 +329,7 @@ impl DaemonState {
             return;
         }
         sess.meta.command = command.map(str::to_string);
+        crate::usage::forget_shown(Some(session_id));
         // They chose the model of the program before.
         sess.meta.model_args.clear();
         if let Ok(mut program) = sess.program.lock() {
@@ -1401,6 +1402,7 @@ fn handle_client(
                             let sess = g.remove(&session_id);
                             if sess.is_some() {
                                 g.save();
+                                crate::usage::forget_shown(Some(&session_id));
                             }
                             sess
                         });
@@ -1509,6 +1511,7 @@ pub fn run_daemon() {
         token: (*token).clone(),
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
     };
+    crate::usage::forget_shown(None);
     if let Err(e) = write_endpoint(&endpoint) {
         eprintln!("reynr-daemon write_endpoint failed: {e}");
         return;
