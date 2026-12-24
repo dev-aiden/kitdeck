@@ -179,9 +179,13 @@ footer .perch{position:absolute;left:50%;bottom:92px;width:clamp(150px,16vw,210p
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}.fly{display:none}.msg.a{left:0}.msg.b{left:auto;right:0}.wire::before{opacity:1}.wire::after{left:auto;right:0}}
 
 /* facts, clips, details, comparison */
-.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
-.facts li{padding:26px 24px;color:var(--mist);font-size:15px;line-height:1.5}.facts li+li{border-left:1px solid var(--rule)}.facts li:first-child{padding-left:0}
-.facts b{display:block;font-size:30px;line-height:1.2;font-weight:560;letter-spacing:-.03em;color:#fff;margin-bottom:4px}
+#play{flex:none;white-space:nowrap}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 clamp(24px,3vw,44px);padding-block:clamp(44px,5vw,68px)}.facts svg{width:26px;flex:none;fill:none;stroke:var(--mint);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.facts li>div{margin-top:16px}.facts p{margin-top:6px;font-size:15.5px;line-height:1.55;color:var(--mist);text-wrap:pretty}
+@media(max-width:1000px){.facts{grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 40px}}
+@media(max-width:640px){.facts{grid-template-columns:minmax(0,1fr);gap:0}.facts li{display:flex;gap:18px;padding-block:20px;border-top:1px solid var(--rule)}.facts li:first-child{border-top:0}.facts svg{align-self:flex-start}.facts br{display:none}.facts li>div{margin-top:0}.facts p{margin-top:3px}}
+
+
+
 .tour{padding-block:clamp(80px,9vw,130px) clamp(20px,3vw,40px)}
 .pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:clamp(30px,4vw,48px) 0 22px}
 .pick button{text-align:left;padding:16px 0 0;border-top:2px solid var(--rule);position:relative;color:var(--soft);font-size:15.5px;line-height:1.5;display:flex;flex-direction:column;justify-content:flex-start;transition:color .25s}
@@ -201,7 +205,6 @@ footer .perch{position:absolute;left:50%;bottom:92px;width:clamp(150px,16vw,210p
 .vs thead th{color:var(--soft);font-size:15px;border-top:1px solid var(--rule)}.vs .us{background:var(--panel);color:#fff;font-weight:560}.vs thead .us{font-weight:640}
 .vs small{display:block;margin-top:14px;font-size:14px;color:var(--soft)}.ver{color:inherit;text-underline-offset:4px;text-decoration-color:#ffffff40}
 @media(max-width:800px){
- .facts{grid-template-columns:repeat(2,minmax(0,1fr))}.facts li{padding:18px 14px}.facts li:nth-child(odd){border-left:0;padding-left:0}.facts li:nth-child(n+3){border-top:1px solid var(--rule)}.facts b{font-size:25px}.facts br{display:none}
  .pick{gap:12px}.pick button span{display:none}.pick button b span[lang]{display:revert}.pick b{font-size:16px}
  html[lang=en] .pick b [lang=ko],html[lang=ko] .pick b [lang=en]{display:none!important}
  .reel{margin-inline:-20px;border-radius:0;overflow-x:auto;aspect-ratio:auto}.reel video{width:175vw;max-width:none;height:auto;aspect-ratio:1920/1166}
@@ -246,7 +249,7 @@ nav .ghstar{gap:8px;font-weight:560;color:#fff}
 <svg class="ptr" id="ptr" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.500 19.500 12l-6.900 1.500-3.400 6.700Z" fill="#fff" stroke="#10262c" stroke-width="1.600" stroke-linejoin="round"/></svg></div>
 <div class="under"><span id="told" role="status"><span lang="en">An example project. Press any Undo yourself.</span><span lang="ko">예시 프로젝트입니다. 되돌리기를 직접 눌러 보세요.</span></span><button type="button" id="play"></button></div></div></div></header>
 
-<ul class="wrap facts"><li><b>3</b><span lang="en">official CLIs in one window. <br>Claude Code, Codex, Copilot</span><span lang="ko">공식 CLI를 한 창에서. <br>Claude Code, Codex, Copilot</span></li><li><b>200</b><span lang="en">recent tasks you can undo, <br>kept for up to 30 days</span><span lang="ko">최근 작업까지 자동 기록. <br>30일 동안 되돌릴 수 있습니다</span></li><li><b>0</b><span lang="en">accounts, servers <br>or usage tracking</span><span lang="ko">계정, 서버, 사용 기록 수집이 <br>하나도 없습니다</span></li><li><b>MIT</b><span lang="en">free and open source. <br>Read every line</span><span lang="ko">무료 오픈소스. <br>코드를 모두 볼 수 있습니다</span></li></ul>
+<ul class="wrap facts"><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7l5 5-5 5M12.500 17H19"/></svg><div><h3><span lang="en">The CLIs you already use</span><span lang="ko">쓰던 CLI 그대로</span></h3><p><span lang="en">Claude Code, Codex and Copilot in one&nbsp;window</span><span lang="ko">Claude Code, Codex, Copilot을 <br>한&nbsp;창에서 씁니다</span></p></div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.300-5.400L4.500 8.800M4.500 4.500v4.300h4.300M12 8v4.300l2.800 1.700"/></svg><div><h3><span lang="en">Every task is recorded</span><span lang="ko">모든 작업을 자동 기록</span></h3><p><span lang="en">Undo any of the last 200, for up to 30 days</span><span lang="ko">30일 안의 최근 작업을 <br>200개까지 되돌립니다</span></p></div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.500h14v10H5zM2.500 19h19"/></svg><div><h3><span lang="en">Stays on your computer</span><span lang="ko">내 컴퓨터에서만</span></h3><p><span lang="en">No account, no servers, no usage tracking</span><span lang="ko">계정, 서버, 사용 기록 수집이 없습니다</span></p></div></li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.500 4.500 12 9 16.500M15 7.500l4.500 4.500-4.500 4.500"/></svg><div><h3><span lang="en">Free and open source</span><span lang="ko">무료 오픈소스</span></h3><p><span lang="en">MIT license. Read every line</span><span lang="ko">코드를 모두 볼 수 있습니다 (MIT)</span></p></div></li></ul>
 <section class="tour" id="tour"><div class="wrap"><h2><span lang="en">Let agents work.<br><i>Undo any of it.</i></span><span lang="ko">맡기고, 확인하고,<br><i>그 작업만 되돌립니다</i></span></h2><div class="pick" role="tablist" id="pick"><button type="button" role="tab" id="tab-0" data-clip="run" aria-controls="reel" aria-selected="true" tabindex="0"><b><span lang="en">Hand it off</span><span lang="ko">맡기고</span></b><span lang="en">Run agents side by side and see who needs you.</span><span lang="ko">여러 AI에게 동시에 일을 시키고, 누가 나를 기다리는지 봅니다.</span></button><button type="button" role="tab" id="tab-1" data-clip="review" aria-controls="reel" aria-selected="false" tabindex="-1"><b><span lang="en">Review it</span><span lang="ko">확인하고</span></b><span lang="en">Read the changes side by side and send notes back.</span><span lang="ko">바뀐 줄을 나란히 보고, 의견을 달아 다시 보냅니다.</span></button><button type="button" role="tab" id="tab-2" data-clip="undo" aria-controls="reel" aria-selected="false" tabindex="-1"><b><span lang="en">Undo it</span><span lang="ko">되돌립니다</span></b><span lang="en">Take out that one task and keep the rest.</span><span lang="ko">그 작업만 빼고 나머지는 그대로 둡니다.</span></button></div>
 <div class="reel" id="reel" role="tabpanel" aria-labelledby="tab-0" tabindex="0"><video id="film" muted playsinline preload="none" width="1920" height="1166"></video></div>
 <div class="reelbar"><span><span lang="en">The real app, running an example project.</span><span lang="ko">실제 앱 화면입니다. 작업 내용은 예시입니다.</span></span><button type="button" id="hold"></button></div></div></section>
@@ -365,6 +368,6 @@ const speak=l=>{root.lang=l;const b=$('lang');b.textContent=L('한국어','Engli
  if(calm||!auto){auto=false;all();draw();if(calm&&!off.some(x=>x))undo(1)}else film()};
 $('lang').onclick=()=>{const l=L('ko','en');try{localStorage.setItem('reynr.lang',l)}catch{}speak(l)};
 speak(root.lang);scroll();
-fetch('https://api.github.com/repos/reynrhq/reynr').then(r=>r.json()).then(d=>{const n=d.stargazers_count;if(n>0){const b=document.getElementById('stars');b.textContent=n<1000?n:(n/1000).toFixed(1).replace('.0','')+'k';b.className=''}}).catch(()=>{});
+fetch('https://api.github.com/repos/reynrhq/reynr').then(r=>r.json()).then(d=>{const n=d.stargazers_count;if(n>=100){const b=document.getElementById('stars');b.textContent=n<1000?n:(n/1000).toFixed(1).replace('.0','')+'k';b.className=''}}).catch(()=>{});
 fetch('https://api.github.com/repos/reynrhq/reynr/releases/latest').then(r=>r.json()).then(d=>{if(/^v[\d.]+$/.test(d.tag_name)){const a=$('ver');a.textContent=d.tag_name;a.hidden=false}}).catch(()=>{});
 }</script></body></html>
