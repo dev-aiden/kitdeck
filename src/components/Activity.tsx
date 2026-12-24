@@ -97,12 +97,12 @@ export function WorkSummary({
   if (!working && turn.steps.length === 0) return null;
   const text = took === null ? null : duration(took, lang);
   return (
-    <section className="mb-3">
+    <section className="mb-2.5">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setChosen(!open)}
-        className="-ml-2 px-2 h-7 max-w-full rounded-lg flex items-center gap-2.5 text-[13px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 transition"
+        className="-ml-2 px-2 h-7 max-w-full rounded-lg flex items-center gap-2 text-xs text-zinc-500 hover:bg-zinc-800/60 hover:text-zinc-300 transition"
       >
         {working && <StatusMark status="working" lang={lang} />}
         <span className="truncate">
@@ -112,11 +112,11 @@ export function WorkSummary({
               ? tr(lang, `${text} 동안 작업`, `Worked for ${text}`)
               : tr(lang, "한 일", "Steps")}
         </span>
-        {turn.tools > 0 && <span className="shrink-0 text-xs text-zinc-500">{toolCount(turn.tools, lang)}</span>}
+        {turn.tools > 0 && <span className="shrink-0">{toolCount(turn.tools, lang)}</span>}
         <ChevronIcon open={open} className="w-2.5 h-2.5 text-zinc-500" />
       </button>
       {open && (
-        <div className="mt-1.5 pl-0.5">
+        <div className="mt-1 ml-1 pl-4 border-l border-hairline">
           <StepList steps={turn.steps} lang={lang} live={working} now={now} />
         </div>
       )}
@@ -270,7 +270,7 @@ export function ActivityStrip({ lang, sessionId, cli, cwd, status, visible, answ
         e.stopPropagation();
         close();
       }}
-      className={`reynr-activity relative shrink-0 px-2 pb-1.5 text-zinc-300 ${answers && !busy && !someAlive ? "invisible" : ""}`}
+      className={`reynr-activity relative shrink-0 px-2 pb-1.5 text-zinc-300 ${answers && !someAlive ? "invisible" : ""}`}
     >
       {open !== null && turn && (
         <section

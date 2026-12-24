@@ -10,6 +10,7 @@ import { openExternalUrl } from "../lib/tauri";
 
 const Diagram = lazy(() => import("./Diagram"));
 
+/** With a `label`, a small button with an icon that only names itself to those who point at it. */
 export function CopyButton({ text, lang, label }: { text: string; lang: UiLanguage; label?: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -17,13 +18,16 @@ export function CopyButton({ text, lang, label }: { text: string; lang: UiLangua
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+  const now = copied ? tr(lang, "복사됨", "Copied") : (label ?? tr(lang, "복사", "Copy"));
   return (
     <button
       type="button"
       onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
-      className="reynr-copy"
+      className={label ? "reynr-icon-btn text-zinc-500" : "reynr-copy"}
+      aria-label={label && now}
+      title={label && now}
     >
-      {copied ? tr(lang, "복사됨", "Copied") : (label ?? tr(lang, "복사", "Copy"))}
+      {label ? <LineIcon name={copied ? "check" : "copy"} /> : now}
     </button>
   );
 }

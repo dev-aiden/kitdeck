@@ -459,10 +459,41 @@ input[type="checkbox"] {
   overflow: auto;
 }
 
+/* The chat ends softly above the box instead of being cut off. */
+.reynr-chat {
+  mask-image: linear-gradient(to bottom, transparent, #000 20px, #000 calc(100% - 28px), transparent);
+}
+
+/* Lies over the page, so it has a ground of its own. */
+.reynr-chat-jump {
+  border-radius: 10px;
+  background: var(--color-zinc-900);
+  opacity: 0.75;
+  transition: opacity 0.15s;
+}
+.reynr-chat-jump:is(:hover, :focus-within) {
+  opacity: 1;
+}
+
+.reynr-composer {
+  border: 1px solid var(--color-zinc-800);
+  border-radius: 18px;
+  background: var(--color-zinc-950);
+  box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.45);
+  transition: border-color 0.15s;
+}
+.reynr-composer:focus-within {
+  border-color: var(--color-zinc-600);
+}
+
 /* One file's changes inside the chat. */
+.reynr-inline-diff .cm-editor :is(.cm-changedText, .cm-deletedText) {
+  background: none !important;
+}
 .reynr-inline-diff {
   --editor-font: var(--font-mono);
   --editor-size: 12px;
+  background: var(--color-zinc-950);
 }
 .reynr-inline-diff .cm-editor {
   height: auto;
