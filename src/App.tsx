@@ -1980,7 +1980,7 @@ export default function App() {
             </div>
           ) : activeProjectSessions.length === 0 ? (
             <div className="reynr-glow flex-1 flex items-center justify-center p-6 text-center text-zinc-100">
-              <div className="max-w-sm space-y-3">
+              <div className="max-w-md space-y-3">
                 <h2 className="text-sm font-semibold text-zinc-100">
                   {isQuickChat ? t(settings.language, "quickChat") : activeProject?.name}
                 </h2>
@@ -1993,26 +1993,40 @@ export default function App() {
                     : t(settings.language, "noActiveTasks")}
                 </p>
                 {isQuickChat ? (
-                  <div className="flex items-center justify-center gap-2">
-                    {clis
-                      .filter((c) => c.installed)
-                      .map((cli) => (
+                  <div className="pt-1 space-y-3">
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {[
+                        ...clis.filter((c) => c.installed),
+                        ...customClis,
+                        { id: "shell", name: t(settings.language, "plainShell"), command: undefined },
+                      ].map((cli) => (
                         <button
                           key={cli.id}
                           type="button"
                           onClick={() => void launchQuickChat(cli.name, cli.command)}
                           className="reynr-btn-soft"
                         >
-                          + {cli.name}
+                          <SessionKindIcon command={cli.command} className="w-3.5 h-3.5" />
+                          {cli.name}
                         </button>
                       ))}
-                    <button
-                      type="button"
-                      onClick={() => void launchQuickChat(t(settings.language, "plainShell"))}
-                      className="reynr-btn-soft"
-                    >
-                      + {t(settings.language, "plainShell")}
-                    </button>
+                    </div>
+                    {clis.some((c) => !c.installed) && (
+                      <div className="flex flex-wrap items-center justify-center gap-1">
+                        {clis
+                          .filter((c) => !c.installed)
+                          .map((cli) => (
+                            <button
+                              key={cli.id}
+                              type="button"
+                              onClick={() => setInstallDialog(cli.id as CliId)}
+                              className="reynr-btn reynr-btn-small text-zinc-400!"
+                            >
+                              {tr(settings.language, `${cli.name} 설치`, `Install ${cli.name}`)}
+                            </button>
+                          ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   activeProject && (
