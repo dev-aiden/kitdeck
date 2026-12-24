@@ -5,7 +5,7 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { backendMessage, invoke } from "./backend";
 import { tr } from "./i18n";
 import { loadSettings, type UiLanguage } from "./settings";
@@ -599,6 +599,21 @@ export async function openExternalUrl(url: string): Promise<void> {
     return;
   }
   await openUrl(url);
+}
+
+/** Show a file or folder in Finder or File Explorer. */
+export async function revealPath(path: string): Promise<void> {
+  if (isTauriRuntime()) await revealItemInDir(path);
+}
+
+export function revealLabel(lang: UiLanguage): string {
+  if (isWindows()) return lang === "ko" ? "탐색기에서 보기" : "Show in File Explorer";
+  return lang === "ko" ? "Finder에서 보기" : "Reveal in Finder";
+}
+
+/** Text on the clipboard. Read by the app, because the webview would ask with a "Paste" button. */
+export async function readClipboardText(): Promise<string> {
+  return isTauriRuntime() ? invoke<string>("read_clipboard_text") : navigator.clipboard.readText();
 }
 
 export async function onPtyOutput(handler: (payload: PtyOutputPayload) => void): Promise<UnlistenFn> {

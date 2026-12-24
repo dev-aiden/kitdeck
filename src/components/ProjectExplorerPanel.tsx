@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronIcon, FileTypeIcon, FolderIcon, LineIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import type { Project } from "../lib/projects";
-import { startFileDrag } from "../lib/drop";
+import { openMenu, type MenuEntry } from "../lib/contextMenu";
+import { fullPath, startFileDrag } from "../lib/drop";
 import type { Place } from "../lib/fileTabs";
 import type { UiLanguage } from "../lib/settings";
 import { groupMatches, type SymbolResults } from "../lib/symbols";
@@ -10,6 +11,8 @@ import {
   listProjectFiles,
   searchProjectFiles,
   searchProjectText,
+  revealLabel,
+  revealPath,
   type FileEntry,
   type SearchMatch,
 } from "../lib/tauri";
@@ -19,6 +22,8 @@ export interface ProjectExplorerPanelProps {
   project: Project | null;
   hasActiveSession?: boolean;
   onSendToAgent?: (prompt: string) => void;
+  /** Writes a path into the terminal in front. */
+  onInsertPath?: (path: string) => void;
   /** File shown in the centre, highlighted in the tree. */
   activePath: string | null;
   /** The user asked to open a file by name: put the cursor in the search. */
@@ -36,6 +41,7 @@ export function ProjectExplorerPanel({
   project,
   hasActiveSession = false,
   onSendToAgent,
+  onInsertPath,
   activePath,
   findFile,
   onFindFile,
@@ -253,6 +259,7 @@ export function ProjectExplorerPanel({
           <button
             type="button"
             onPointerDown={(e) => startFileDrag(e, project.path, item.rel_path)}
+            onContextMenu={(e) => openMenu(e, fileMenu(item, () => toggleDir(item.rel_path)))}
             onClick={() => {
               if (item.is_dir) {
                 toggleDir(item.rel_path);
@@ -282,6 +289,21 @@ export function ProjectExplorerPanel({
         </div>
       );
     });
+  };
+
+  const fileMenu = (item: FileEntry, openDir: () => void): MenuEntry[] => {
+    if (!project) return [];
+    const path = fullPath(project.path, item.rel_path);
+    return [
+      {
+        label: !item.is_dir ? (isKo ? "열기" : "Open") : expandedDirs.has(item.rel_path) ? (isKo ? "접기" : "Collapse") : isKo ? "펼치기" : "Expand",
+        onSelect: () => (item.is_dir ? openDir() : onOpenFile(item.rel_path)),
+      },
+      "line",
+      { label: isKo ? "경로를 터미널에 넣기" : "Insert path in terminal", disabled: !hasActiveSession, onSelect: () => onInsertPath?.(path) },
+      { label: isKo ? "경로 복사" : "Copy path", onSelect: () => void navigator.clipboard.writeText(path) },
+      { label: revealLabel(lang), onSelect: () => void revealPath(path).catch(() => {}) },
+    ];
   };
 
   const renderMatch = (m: SearchMatch, idx: number, open: () => void) => (
@@ -434,6 +456,7 @@ export function ProjectExplorerPanel({
                         key={item.rel_path}
                         type="button"
                         onPointerDown={(e) => startFileDrag(e, project.path, item.rel_path)}
+                        onContextMenu={(e) => openMenu(e, fileMenu(item, () => revealDir(item.rel_path)))}
                         onClick={() =>
                           item.is_dir ? revealDir(item.rel_path) : onOpenFile(item.rel_path)
                         }

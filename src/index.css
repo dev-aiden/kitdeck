@@ -217,6 +217,95 @@ button:disabled {
   animation: reynr-fade 0.12s ease-out;
 }
 
+/* Between two panes: a hairline that is easy to grab */
+.reynr-divider {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 1px;
+  background: var(--color-hairline);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.reynr-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+  border-radius: 4px;
+  transition: background-color 0.12s;
+}
+
+.reynr-divider-down {
+  cursor: row-resize;
+}
+
+.reynr-divider-down::after {
+  inset: -4px 0;
+}
+
+.reynr-divider:hover::after,
+.reynr-divider[data-dragging]::after {
+  background: color-mix(in srgb, var(--color-blue-500) 50%, transparent);
+}
+
+@container (max-width: 560px) {
+  .reynr-divider {
+    cursor: row-resize;
+  }
+
+  .reynr-divider::after {
+    inset: -4px 0;
+  }
+}
+
+/* Right-click menu (ContextMenu.tsx) */
+.reynr-menu {
+  position: fixed;
+  min-width: 208px;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  padding: 5px;
+  overflow-y: auto;
+  outline: none;
+  font-size: 13px;
+}
+
+.reynr-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 7px;
+  text-align: left;
+  color: var(--color-zinc-200);
+  outline: none;
+}
+
+.reynr-menu button:focus {
+  background: var(--color-zinc-800);
+  color: var(--color-zinc-50);
+}
+
+.reynr-menu button:disabled {
+  color: var(--color-zinc-500);
+}
+
+.reynr-menu kbd {
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--color-zinc-400);
+}
+
+.reynr-menu-line {
+  height: 1px;
+  margin: 5px 10px;
+  background: var(--color-hairline);
+}
+
 .reynr-dialog h2 {
   font-size: 15px;
   line-height: 1.4;

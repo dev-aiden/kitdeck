@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LineIcon, SessionKindIcon } from "./Icons";
 import { collabGuide, onBoardChanged, teamBoard, type BoardAction, type HandedOver, type TeamBoard } from "../lib/collab";
 import { displaySessionTitle } from "../lib/i18n";
+import { taskName } from "../lib/taskNames";
 import type { UiLanguage } from "../lib/settings";
 import type { TerminalSession } from "../lib/sessions";
 import { isWindows, oldDaemonMessage, promptSession, withOldDaemon } from "../lib/tauri";
@@ -72,8 +73,9 @@ export function TeamPanel({ lang, projectId, sessions, collab, onCollab, onOpenS
   };
 
   const task = (id: string, title: string) => {
-    const label = displaySessionTitle(lang, title);
-    return sessions.some((s) => s.id === id) ? (
+    const open = sessions.find((s) => s.id === id);
+    const label = open ? taskName(lang, open) : displaySessionTitle(lang, title);
+    return open ? (
       <button type="button" onClick={() => onOpenSession(id)} className="truncate font-medium text-zinc-100 hover:underline">
         {label}
       </button>

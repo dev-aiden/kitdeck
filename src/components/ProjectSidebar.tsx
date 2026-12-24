@@ -4,14 +4,17 @@ import { isStatusUnknown } from "../lib/customClis";
 import { useEffect, useState } from "react";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./Icons";
 import { QuickFolderPicker } from "./QuickFolderPicker";
+import { openMenu, type MenuEntry } from "../lib/contextMenu";
 import { displaySessionTitle, t } from "../lib/i18n";
+import type { SplitSide } from "../lib/split";
+import { taskName } from "../lib/taskNames";
 import { folderNameFromPath, type Project } from "../lib/projects";
 import {
   QUICK_CHAT_PROJECT_ID,
   type TerminalSession,
 } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
-import type { DetectedCli, SessionMeta } from "../lib/tauri";
+import { revealLabel, revealPath, type DetectedCli, type SessionMeta } from "../lib/tauri";
 
 export interface ProjectSidebarProps {
   lang?: UiLanguage;
@@ -41,6 +44,8 @@ export interface ProjectSidebarProps {
   onResumeInterrupted: (sessionIds: string[]) => void;
   onDismissInterrupted: () => void;
   onCloseSession: (sessionId: string) => void;
+  onSplitSession: (session: TerminalSession, side: SplitSide) => void;
+  onRenameSession: (sessionId: string, name: string) => void;
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
   /** Where Quick Chat starts; null is the home folder. */
@@ -77,6 +82,8 @@ export function ProjectSidebar({
   onResumeInterrupted,
   onDismissInterrupted,
   onCloseSession,
+  onSplitSession,
+  onRenameSession,
   onOpenNewSession,
   onLaunchQuickChat,
   quickFolder,
@@ -126,8 +133,53 @@ export function ProjectSidebar({
 
   const anyExpanded = projects.some((p) => expandedIds.has(p.id));
 
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const finishRename = (sessionId: string, name: string | null) => {
+    setRenamingId(null);
+    if (name !== null) onRenameSession(sessionId, name);
+  };
+
+  const sessionMenu = (s: TerminalSession): MenuEntry[] => [
+    { label: isKo ? "열기" : "Open", onSelect: () => onSelectSession(s.projectId, s.id) },
+    { label: isKo ? "오른쪽에 나란히 열기" : "Open on the right", disabled: s.id === activeSessionId, onSelect: () => onSplitSession(s, "right") },
+    { label: isKo ? "아래에 나란히 열기" : "Open below", disabled: s.id === activeSessionId, onSelect: () => onSplitSession(s, "down") },
+    "line",
+    { label: isKo ? "이름 바꾸기" : "Rename", onSelect: () => setRenamingId(s.id) },
+    "line",
+    { label: isKo ? "작업 닫기" : "Close task", onSelect: () => onCloseSession(s.id) },
+  ];
+
+  const projectMenu = (p: Project): MenuEntry[] => [
+    { label: isKo ? "새 작업" : "New task", keys: p.id === activeProjectId ? newTaskShortcut : undefined, onSelect: () => onOpenNewSession(p.id) },
+    { label: isKo ? "새 창으로 열기" : "Open in new window", onSelect: () => onOpenProjectWindow(p.id, p.name) },
+    "line",
+    { label: revealLabel(lang), onSelect: () => void revealPath(p.path).catch(() => {}) },
+    { label: isKo ? "경로 복사" : "Copy path", onSelect: () => void navigator.clipboard.writeText(p.path) },
+    "line",
+    { label: isKo ? "목록에서 빼기" : "Remove from list", onSelect: () => onRemoveProject(p.id) },
+  ];
+
   const renderSessionCard = (s: TerminalSession, projectId: string) => {
-    const name = displaySessionTitle(lang, s.title);
+    const name = taskName(lang, s);
+    if (renamingId === s.id) {
+      return (
+        <input
+          key={s.id}
+          autoFocus
+          defaultValue={name}
+          maxLength={80}
+          aria-label={isKo ? "작업 이름" : "Task name"}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={(e) => finishRename(s.id, e.currentTarget.value === name ? null : e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") e.currentTarget.blur();
+            else if (e.key === "Escape") finishRename(s.id, null);
+          }}
+          className="reynr-input w-full"
+        />
+      );
+    }
     return (
       <div
         key={s.id}
@@ -138,6 +190,7 @@ export function ProjectSidebar({
               ? "bg-raised/50"
               : "hover:bg-raised/50"
         }`}
+        onContextMenu={(e) => openMenu(e, sessionMenu(s))}
       >
         <button
           type="button"
@@ -202,7 +255,7 @@ export function ProjectSidebar({
                     <SessionKindIcon command={s.command} title={s.title} />
                     <span className="flex-1 min-w-0 truncate text-zinc-200">
                       {projects.find((p) => p.id === s.projectId)?.name ?? t(lang, "quickChat")}
-                      <span className="text-zinc-400"> · {displaySessionTitle(lang, s.title)}</span>
+                      <span className="text-zinc-400"> · {taskName(lang, s)}</span>
                     </span>
                     {s.status === "blocked" ? (
                       <span className="shrink-0 text-amber-300">{t(lang, "statusBlocked")}</span>
@@ -379,6 +432,7 @@ export function ProjectSidebar({
                         : "text-zinc-300 hover:bg-raised/40"
                     }`}
                     title={proj.path}
+                    onContextMenu={(e) => openMenu(e, projectMenu(proj))}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
                       <button

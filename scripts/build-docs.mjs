@@ -149,7 +149,14 @@ const GROUPS = [
       dko: "작업을 나란히 돌리고, 파일이 겹치지 않게 나눕니다.", den: "Run tasks at once and keep their files apart.",
       body: () =>
         h("many", "여러 개 시작하기", "Start more than one") +
-        p("프로젝트마다 작업을 여러 개 열 수 있습니다. 왼쪽 목록에 일하는 중인지, 대답을 기다리는지, 끝났는지가 보입니다. <b>화면 나누기</b>로 두 작업을 나란히 볼 수 있습니다.", "Open several tasks per project. The list on the left shows which are working, waiting for you or done. Use <b>Split view</b> to see two at once.") +
+        p("프로젝트마다 작업을 여러 개 열 수 있습니다. 왼쪽 목록에 일하는 중인지, 대답을 기다리는지, 끝났는지가 보입니다.", "Open several tasks per project. The list on the left shows which are working, waiting for you or done.") +
+        h("split", "두 작업 함께 보기", "See two at once") +
+        p("터미널 위의 <b>나누기</b>를 누르거나 터미널을 우클릭하고 <b>오른쪽에 나누기</b>나 <b>아래에 나누기</b>를 고릅니다. 새 칸에서 열려 있는 작업을 고르거나 새 작업을 시작합니다. 가운데 선을 끌면 크기가 바뀌고, 두 번 누르면 반반이 됩니다.", "Press <b>Split</b> above the terminal, or right-click the terminal and choose <b>Split right</b> or <b>Split down</b>. In the new pane, pick an open task or start a new one. Drag the line between them to resize, or double-click it for equal halves.") +
+        h("menus", "우클릭 메뉴", "Right-click menus") +
+        ul(["<b>터미널</b>: 복사, 붙여넣기, 찾기, 나누기, 다른 작업에 맡기기. 링크 위에서는 링크를 열거나 복사합니다.", "<b>Terminal</b>: copy, paste, find, split, hand over. On a link, open or copy it."],
+          ["<b>왼쪽의 작업</b>: 나란히 열기, 이름 바꾸기", "<b>A task on the left</b>: open beside, rename"],
+          ["<b>왼쪽의 프로젝트</b>: 새 창으로 열기, 폴더 보기, 경로 복사", "<b>A project on the left</b>: open in a new window, show the folder, copy its path"],
+          ["<b>오른쪽의 파일</b>: 경로를 터미널에 넣기, 경로 복사, 폴더에서 보기", "<b>A file on the right</b>: insert its path in the terminal, copy it, show it in its folder"]) +
         h("isolated", "독립 작업 공간", "Isolated workspaces") +
         p("두 AI가 같은 파일을 고치면 서로 덮어쓸 수 있습니다. 새 작업에서 <b>독립 작업 공간에서 시작</b>을 켜면 별도 브랜치와 폴더에서 일합니다. 마지막 커밋에서 시작하므로 커밋하지 않은 변경은 보이지 않습니다.", "Two agents editing the same file can overwrite each other. Turn on <b>Start in an isolated workspace</b> for a new task and it gets its own branch and folder. It starts from the last commit, so uncommitted changes are not there.") +
         p("끝나면 터미널 위에서 <b>병합하기</b>로 합치거나 <b>정리</b>로 지웁니다. 병합하기 전과 지우기 전에 내용을 백업합니다.", "When it is done, press <b>Merge</b> above the terminal to bring it in, or <b>Discard</b> to delete it. Both back up first.") +

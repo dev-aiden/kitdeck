@@ -408,6 +408,16 @@ async function main() {
     await sleep(600);
     const copied = ps("Get-Clipboard -Raw");
     ok("Ctrl+C copies the selection", copied.length > 4 && copied !== "none", copied);
+    await page.keyboard.press("Escape"); // drops the selection
+    ps("Set-Clipboard -Value 'echo 우클릭-PASTED'");
+    await pane(ids.shell).locator(".xterm-screen").click({ button: "right", position: { x: 80, y: 40 } });
+    const menu = page.getByRole("menu");
+    ok("right click opens the menu", await until(() => menu.isVisible(), 3));
+    await picture("terminal menu");
+    await menu.getByRole("menuitem", { name: "붙여넣기" }).click();
+    ok("Paste in the menu types the clipboard", await until(async () => (await screen(ids.shell)).includes("우클릭-PASTED"), 10), await screen(ids.shell));
+    await page.keyboard.press("Enter");
+    await sleep(1000);
     await typeIn(ids.shell, "ping -n 60 127.0.0.1");
     await sleep(2500);
     await page.keyboard.press("Control+c");
@@ -618,8 +628,19 @@ async function main() {
     }
     await page.keyboard.press("Control+\\");
     await sleep(500);
-    ok("Ctrl+\\ splits", (await page.locator("[data-session-pane]:visible").count()) === 2);
-    await page.keyboard.press("Control+\\");
+    const chooser = page.getByRole("heading", { name: "여기에 띄울 작업을 고르세요" });
+    ok("Ctrl+\\ splits and asks what to show", await chooser.isVisible());
+    await chooser.locator("xpath=following-sibling::button[1]").click();
+    ok("both tasks are on screen", await until(async () => (await page.locator("[data-session-pane]:visible").count()) === 2, 3));
+    await page.keyboard.press("Control+Shift+Backslash");
+    await sleep(500);
+    const panes = await page.locator("[data-session-pane]:visible").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().left));
+    ok("Ctrl+Shift+\\ puts them above each other", panes.length === 2 && panes[0] === panes[1], panes);
+    await picture("split down");
+    await page.keyboard.press("Control+Shift+Backslash");
+    await sleep(300);
+    ok("the same key closes the split", (await page.locator("[data-session-pane]:visible").count()) === 1);
+    await pane(claude).locator(".xterm-screen").click();
     const active = () => page.evaluate(() => document.activeElement?.closest("[data-session-pane]")?.dataset.sessionPane);
     const before = await active();
     await page.keyboard.press("Control+Shift+BracketRight");
