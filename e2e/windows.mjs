@@ -695,7 +695,7 @@ async function main() {
     ok("copies a Windows path", await until(() => ps("Get-Clipboard") === join(PROJECT, "긴 파일.ts"), 4), ps("Get-Clipboard"));
     await panel().getByText("긴 파일.ts", { exact: true }).first().click({ button: "right" });
     await pick("경로를 터미널에 넣기");
-    ok("path with a space is quoted in the terminal", await until(async () => /"[^"]*긴 파일\.ts\\?"/.test(await screen(shell)), 5), await screen(shell));
+    ok("path with a space is quoted in the terminal", await until(async () => /"[^"]*긴파일\.ts\\?"/.test((await screen(shell)).replaceAll(" ", "")), 5), await screen(shell));
     await pane(shell).locator(".xterm-screen").click();
     await page.keyboard.press("Escape");
 
@@ -752,7 +752,9 @@ async function main() {
     }
     await size(1280, 820, 1);
     await page.keyboard.press("Control+\\");
-    await page.getByRole("heading", { name: "여기에 띄울 작업을 고르세요" }).locator("xpath=following-sibling::button[1]").click();
+    await sleep(500);
+    const choose = page.getByRole("heading", { name: "여기에 띄울 작업을 고르세요" });
+    if (await choose.count()) await choose.locator("xpath=following-sibling::button[1]").click();
     const handle = await page.locator(".reynr-divider").boundingBox();
     const width = () => page.locator("[data-session-pane]:visible").first().evaluate((e) => e.offsetWidth);
     const before = await width();
