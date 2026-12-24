@@ -31,6 +31,11 @@ describe("typedChange", () => {
   it("keeps numbers, spaces and syllables in order", () => {
     expect(program(["오", "옿", "오후", "오후 ", "오후 1", "오후 10", "오후 10ㅅ", "오후 10시", "오후 10시ㅇ", "오후 10시에"])).toBe("오후 10시에");
   });
+  it("does not take a space that WebKit rewrote for a change", () => {
+    // "오후 10시": the number is not in the hidden input, and a deletion would remove its 0.
+    expect(typedChange("오후\u00a0", "오후 ㅅ")).toBe("ㅅ");
+    expect(typedChange("오후", "오후\u00a0")).toBe(" ");
+  });
   it("follows deletion inside a syllable", () => {
     expect(program(["ㅎ", "하", "한", "하", "ㅎ", ""])).toBe("");
   });

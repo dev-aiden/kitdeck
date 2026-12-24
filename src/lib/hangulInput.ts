@@ -3,10 +3,16 @@ import type { Terminal } from "@xterm/xterm";
 const DEL = "\x7f";
 const HANGUL = /^[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]*$/;
 
-/** What to send so that a program holding `before` ends up with `after`: deletions, then new text. */
+/** WebKit keeps a space at the end of the input as U+00A0 and turns it back when a letter follows. */
+const characters = (text: string) => [...text.replace(/\u00a0/g, " ")];
+
+/**
+ * What to send so that a program holding `before` ends up with `after`: deletions, then new text.
+ * A deletion too many removes a number, because xterm.js sends those without the hidden input.
+ */
 export function typedChange(before: string, after: string): string {
-  const a = [...before];
-  const b = [...after];
+  const a = characters(before);
+  const b = characters(after);
   let same = 0;
   while (same < a.length && a[same] === b[same]) same++;
   return DEL.repeat(a.length - same) + b.slice(same).join("");
