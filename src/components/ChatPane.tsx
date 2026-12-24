@@ -80,7 +80,7 @@ export default function ChatPane({
   }, [pending.length, starting, status]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0);
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked");
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
 
@@ -282,9 +282,12 @@ const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`
 
 /**
  * Keeps the same words in view when text above them changes size or more is put in front: the end
- * if the end was in view, else what is at the top.
+ * if the end was in view, else what is at the top. The agent's question leaves little room, so then
+ * the start of what was asked last stays in view rather than the end.
  */
-function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean) {
+function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, asking: boolean) {
+  const askingRef = useRef(asking);
+  askingRef.current = asking;
   const place = useRef<{ end: true } | { end: false; part: Element; share: number; gap: number } | null>(null);
   const size = useRef("");
   const note = useCallback(() => {
@@ -322,7 +325,14 @@ function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean) 
       if (page.clientHeight === 0) return;
       const now = sizeOf(page);
       // A new answer makes the page longer without moving what is being read.
-      if (size.current && size.current !== now) hold();
+      if (size.current && size.current !== now) {
+        const start = [...page.querySelectorAll("article")].pop();
+        const inView = askingRef.current && place.current?.end;
+        hold();
+        if (start && inView) {
+          page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
+        }
+      }
       size.current = now;
       note();
     });
