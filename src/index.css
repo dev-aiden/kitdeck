@@ -128,6 +128,9 @@ body,
 
 /* Numbers that change in place (counts, sizes) keep their width. */
 body {
+  /* Korean breaks between words, not inside them. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
   font-variant-numeric: tabular-nums;
 }
 
@@ -149,6 +152,21 @@ button:disabled {
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--color-zinc-700) transparent;
+  }
+
+  /* On Windows the thin scrollbar keeps its arrow buttons, even where nothing scrolls. */
+  [data-os="windows"] * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  [data-os="windows"] ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  [data-os="windows"] ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 5px;
+    background: var(--color-zinc-700) content-box;
   }
 }
 

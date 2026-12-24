@@ -199,6 +199,8 @@ function prepare() {
     "c.txt": lines(20, "row"),
     "긴 파일.ts": lines(4000, "export const x = 1; //"),
     "README.md": "# 데모\r\n\r\n- [x] 완료\r\n",
+    "price.ts": "export function priceOf(n: number) {\r\n  return n * 2;\r\n}\r\n",
+    "cart.ts": 'import { priceOf } from "./price";\r\n\r\nexport const total = priceOf(3);\r\n',
     ".gitignore": ".env\r\n.reynr-worktrees/\r\n",
     "package.json": '{"name":"demo","scripts":{"test":"node -e \\"process.exit(0)\\""}}\r\n',
   }))
@@ -659,6 +661,139 @@ async function main() {
     await sleep(400);
     ok("Ctrl+Shift+F searches the terminal", (await pane(claude).locator("input").count()) > 0);
     await page.keyboard.press("Escape");
+  });
+
+  await step("right-click menus and names", async () => {
+    const shell = ids.shell;
+    const menu = page.getByRole("menu");
+    const pick = (name) => menu.getByRole("menuitem", { name }).click();
+    await show(shell);
+    await typeIn(shell, "cls");
+    await typeIn(shell, "echo https://example.com/link");
+    await sleep(600);
+    const area = await pane(shell).locator(".xterm-screen").boundingBox();
+    let onLink = false;
+    for (let y = 8; y < 160 && !onLink; y += 8) {
+      await page.mouse.move(area.x + 60, area.y + y);
+      await page.mouse.move(area.x + 66, area.y + y);
+      await sleep(80);
+      await page.mouse.click(area.x + 66, area.y + y, { button: "right" });
+      await sleep(120);
+      onLink = (await menu.getByRole("menuitem", { name: "링크 복사" }).count()) > 0;
+      if (!onLink) await page.keyboard.press("Escape");
+    }
+    ok("a link has its own menu", onLink);
+    if (onLink) await pick("링크 복사");
+    ok("copies the link", await until(() => ps("Get-Clipboard").includes("https://example.com/link"), 4), ps("Get-Clipboard"));
+
+    await tab("탐색");
+    await panel().getByText("긴 파일.ts", { exact: true }).first().click({ button: "right" });
+    await sleep(300);
+    await picture("file menu");
+    ok("names the Windows file manager", await menu.getByRole("menuitem", { name: "탐색기에서 보기" }).isVisible());
+    await pick("경로 복사");
+    ok("copies a Windows path", await until(() => ps("Get-Clipboard") === join(PROJECT, "긴 파일.ts"), 4), ps("Get-Clipboard"));
+    await panel().getByText("긴 파일.ts", { exact: true }).first().click({ button: "right" });
+    await pick("경로를 터미널에 넣기");
+    ok("path with a space is quoted in the terminal", await until(async () => /"[^"]*긴 파일\.ts\\?"/.test(await screen(shell)), 5), await screen(shell));
+    await pane(shell).locator(".xterm-screen").click();
+    await page.keyboard.press("Escape");
+
+    await panel().getByText("a.txt", { exact: true }).first().click({ button: "right" });
+    await pick("탐색기에서 보기");
+    const explorer = () => ps("(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Document.Folder.Self.Path }");
+    ok("shows the file in Explorer", await until(() => explorer().includes(PROJECT), 10), explorer());
+    ps("(New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.Quit() }");
+
+    await side().locator('[title="Copilot CLI"]').first().click({ button: "right" });
+    await pick("이름 바꾸기");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.insertText("요금 안내 문구를 아주 길게 다시 쓰는 작업");
+    await page.keyboard.press("Enter");
+    ok("task is renamed", await until(() => side().getByText("요금 안내 문구를", { exact: false }).first().isVisible(), 3));
+    await picture("renamed");
+  });
+
+  await step("go to the definition", async () => {
+    await tab("탐색");
+    await panel().getByText("cart.ts", { exact: true }).first().click();
+    await sleep(900);
+    await page.locator(".cm-content:visible").getByText("priceOf").last().click();
+    await page.keyboard.press("F12");
+    ok("opens the file that defines it", await until(() => page.locator(".cm-content:visible").getByText("export function").isVisible(), 6));
+    await page.keyboard.press("Control+Shift+W");
+    await page.keyboard.press("Control+Shift+W");
+  }, true);
+
+  await step("commit", async () => {
+    await tab("변경");
+    await panel().getByRole("textbox", { name: "커밋 메시지" }).fill("윈도우에서 커밋");
+    await panel().getByRole("button", { name: "커밋", exact: true }).click();
+    ok("committed", await until(() => git("log", "-1", "--format=%s") === "윈도우에서 커밋", 10), git("log", "-1", "--format=%s"));
+    ok("nothing is left", await until(() => git("status", "--porcelain") === "", 5), git("status", "--porcelain"));
+  }, true);
+
+  await step("how it looks", async () => {
+    const cdp = await page.context().newCDPSession(page);
+    const size = (width, height, deviceScaleFactor) => cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: false });
+    const tidy = async (name) => {
+      await sleep(700);
+      const bad = await page.evaluate(() => ({
+        wide: document.documentElement.scrollWidth - innerWidth,
+        rows: [...document.querySelectorAll("[data-session-pane]")].filter((e) => e.offsetParent).map((e) => e.firstElementChild.offsetHeight).filter((h) => h > 42),
+      }));
+      ok(`${name}: title row is one line and nothing sticks out`, bad.wide <= 0 && !bad.rows.length, bad);
+      await picture(name);
+    };
+    await show(claude);
+    for (const [w, h, z] of [[900, 580, 1.5], [1280, 820, 1.25], [1920, 1040, 1]]) {
+      await size(w, h, z);
+      await tidy(`${w} wide at ${z * 100}%`);
+    }
+    await size(1280, 820, 1);
+    await page.keyboard.press("Control+\\");
+    await page.getByRole("heading", { name: "여기에 띄울 작업을 고르세요" }).locator("xpath=following-sibling::button[1]").click();
+    const handle = await page.locator(".reynr-divider").boundingBox();
+    const width = () => page.locator("[data-session-pane]:visible").first().evaluate((e) => e.offsetWidth);
+    const before = await width();
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 90, handle.y + 200, { steps: 6 });
+    await page.mouse.up();
+    ok("dragging the line resizes", Math.abs((await width()) - before) > 50, [before, await width()]);
+    await tidy("split right");
+    await page.keyboard.press("Control+\\");
+    for (const theme of ["다크", "라이트"]) {
+      await page.keyboard.press("Control+,");
+      const settings = page.getByRole("dialog", { name: "설정" });
+      await settings.getByRole("button", { name: /^화면/ }).first().click().catch(() => {});
+      await settings.getByRole("button", { name: theme, exact: true }).click();
+      const pages = settings.locator("nav button");
+      for (let i = 0; i < (await pages.count()); i++) {
+        await pages.nth(i).click();
+        await sleep(500);
+        const out = await settings.evaluate((e) => [...e.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX === "visible" && x.clientWidth > 0 && getComputedStyle(x).display !== "inline").map((x) => x.textContent.slice(0, 40)).slice(0, 3));
+        ok(`settings ${i + 1}: text fits`, !out.length, out);
+        await picture(`settings ${theme === "다크" ? "dark" : "light"} ${i + 1}`);
+      }
+      await escape();
+    }
+    await picture("light task");
+    await page.keyboard.press("Control+Shift+N");
+    await sleep(500);
+    await picture("light new task");
+    await escape();
+    await page.keyboard.press("Control+k");
+    await sleep(500);
+    await picture("light search");
+    await escape();
+    await page.keyboard.press("Control+,");
+    await page.getByRole("button", { name: "다크", exact: true }).click().catch(async () => {
+      await page.getByRole("dialog", { name: "설정" }).locator("nav button").first().click();
+      await page.getByRole("button", { name: "다크", exact: true }).click();
+    });
+    await escape();
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
   });
 
   await step("quick chat folder", async () => {

@@ -4,6 +4,9 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "@fontsource-variable/jetbrains-mono/wght.css";
 import "./index.css";
+import { isWindows } from "./lib/tauri";
+
+if (isWindows()) document.documentElement.dataset.os = "windows";
 
 // The terminal measures its letters once, so its font has to be there before the first one opens.
 const terminalFont = document.fonts.load('13px "JetBrains Mono Variable"').catch(() => []);

@@ -1988,7 +1988,7 @@ export default function App() {
                       ?.focus();
                   }}
                 >
-                  <div className="flex items-center gap-2 min-w-28 max-w-full flex-1">
+                  <div className="flex items-center gap-2 min-w-20 max-w-full flex-1">
                     <SessionKindIcon
                       command={s.command}
                       title={s.title}
@@ -2040,7 +2040,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSessionDialog({ kind: "handoff", id: s.id })}
-                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : ""}`}
+                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : "@max-[340px]:hidden!"}`}
                         aria-label={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
                         title={tr(settings.language, "다른 작업에 맡기기", "Hand over to another task")}
                       >
@@ -2051,7 +2051,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setSessionDialog({ kind: "remote", id: s.id })}
-                        className={`reynr-icon-btn ${split ? "@max-[420px]:hidden!" : ""}`}
+                        className="reynr-icon-btn @max-[460px]:hidden!"
                         aria-label={tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device")}
                         title={tr(settings.language, "다른 기기에서 이어 하기", "Continue on another device")}
                       >
@@ -2144,7 +2144,7 @@ export default function App() {
                       title={tr(settings.language, "화면 나누기", "Split view")}
                     >
                       <LineIcon name={split === "down" ? "splitDown" : "split"} />
-                      {!split && <span>{t(settings.language, "splitView")}</span>}
+                      {!split && <span className="@max-[360px]:hidden">{t(settings.language, "splitView")}</span>}
                     </button>
                     <button
                       type="button"
