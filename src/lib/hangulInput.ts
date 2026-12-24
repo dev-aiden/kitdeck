@@ -140,6 +140,7 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
     const width = screen.clientWidth / term.cols;
     const height = screen.clientHeight / term.rows;
     const chars = [...text];
+    const onlyLatin = chars.every((c) => LATIN.test(c));
     const total = chars.reduce((n, c) => n + columns(c), 0);
     overlay.replaceChildren(
       ...chars.map((char) => {
@@ -147,7 +148,7 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
         cell.textContent = char;
         cell.style.width = `${columns(char) * width}px`;
         cell.style.background = term.options.theme?.background ?? "";
-        if (LATIN.test(char)) cell.style.visibility = "hidden";
+        if (onlyLatin) cell.style.visibility = "hidden";
         return cell;
       })
     );
@@ -195,7 +196,7 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
   };
   /**
    * Latin letters take their place too, or a syllable typed right after them would be put where
-   * they are about to be printed. They are not drawn: it could be a password.
+   * they are about to be printed. Alone they are not drawn: it could be a password.
    */
   const onKeys = term.onData((data) => {
     if (sending) return;
@@ -278,7 +279,8 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
     flush,
     /** For xterm's key handler: true when the key only feeds the input method. */
     ownsKey(ev: KeyboardEvent): boolean {
-      if (ev.keyCode === 229 || HANGUL_TAIL.test(ev.key)) return true;
+      const shortcut = ev.ctrlKey || ev.metaKey;
+      if (ev.type !== "keypress" && !shortcut && (ev.keyCode === 229 || HANGUL_TAIL.test(ev.key))) return true;
       const modifier = ["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(ev.key);
       if (ev.type === "keydown" && !modifier) {
         flush();
@@ -291,7 +293,16 @@ export function attachHangulInput(term: Terminal, container: HTMLElement) {
         // The line goes away with Enter, and what is still shown above it would stay behind.
         if (ev.key === "Enter") unprinted.text = "";
       }
+      // In Korean mode the key of a shortcut can arrive as one of the input method, without its letter.
+      const letter = /^Key([A-Z])$/.exec(ev.code)?.[1];
+      if (ev.keyCode === 229 && letter && ev.ctrlKey && !ev.metaKey && !ev.altKey && /Mac/.test(navigator.userAgent)) {
+        ev.preventDefault();
+        if (ev.type === "keydown") pass(String.fromCharCode(letter.charCodeAt(0) - 64));
+        return true;
+      }
       if (ev.type === "keypress") {
+        // Its keydown can look like one of the input method, and then did not send the syllable.
+        flush();
         keySent = ev.key;
         setTimeout(() => (keySent = ""));
       }

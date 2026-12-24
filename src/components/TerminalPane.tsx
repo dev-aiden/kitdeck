@@ -7,9 +7,10 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { openMenu, type MenuEntry } from "../lib/contextMenu";
 import { matchShortcut, showChord } from "../lib/shortcuts";
+import { attachEnterKeys } from "../lib/enterKeys";
 import { attachHangulInput } from "../lib/hangulInput";
 import { terminalTheme, type PaletteId } from "../lib/themes";
-import { insertText, markEntered, registerTerminal } from "../lib/terminalText";
+import { insertText, markEntered, registerTerminal, replyCli } from "../lib/terminalText";
 import { assumeSent, outputMeansWork } from "../lib/workGuess";
 import { tr } from "../lib/i18n";
 import { loadCollabProjects } from "../lib/collab";
@@ -102,6 +103,8 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   // Only what it is started with matters here. What runs later must not start it again.
   const command = useRef(runsNow).current;
+  const runsNowRef = useRef(runsNow);
+  runsNowRef.current = runsNow;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -191,6 +194,7 @@ export function TerminalPane({
     const mac = isMacOS();
     const windows = isWindows();
     const hangul = attachHangulInput(term, container);
+    const enterKeys = attachEnterKeys(term, () => replyCli(runsNowRef.current) === "claude");
 
     // Keyboard shortcuts & Korean IME composition safety (WebKit + WebView2)
     term.attachCustomKeyEventHandler((ev) => {
@@ -200,7 +204,8 @@ export function TerminalPane({
         return true;
       }
       if (ev.type !== "keydown") {
-        return true;
+        // The keypress of a key that has been sent already would send it again.
+        return !enterKeys.send(ev);
       }
 
       const key = ev.key.toLowerCase();
@@ -262,7 +267,7 @@ export function TerminalPane({
         return false;
       }
 
-      return true;
+      return !enterKeys.send(ev);
     });
 
     let disposed = false;
@@ -481,6 +486,7 @@ export function TerminalPane({
       resizeObserver.disconnect();
       unregister();
       hangul.dispose();
+      enterKeys.dispose();
       dataDisposable.dispose();
       unlistenOutput?.();
       unlistenStatus?.();
