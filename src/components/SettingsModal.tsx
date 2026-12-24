@@ -382,12 +382,12 @@ export function SettingsModal({
               <label className="flex items-center justify-between gap-3 cursor-pointer">
                 <div>
                   <div className="font-medium text-zinc-200">
-                    {isKo ? "시작 시 새 버전 확인" : "Check for updates on launch"}
+                    {isKo ? "새 버전 확인" : "Check for updates"}
                   </div>
                   <div className="mt-0.5 text-xs text-zinc-400">
                     {isKo
-                      ? "GitHub Releases 최신 버전만 확인합니다."
-                      : "Queries GitHub Releases only. No telemetry."}
+                      ? "켤 때와 하루에 한 번 GitHub에서 최신 버전만 확인합니다."
+                      : "Asks GitHub for the latest version at launch and once a day. No telemetry."}
                   </div>
                 </div>
                 <input

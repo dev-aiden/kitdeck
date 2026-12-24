@@ -102,7 +102,7 @@ import type { FileTab, Place } from "./lib/fileTabs";
 import { definitionFor, type NameAt, type SymbolResults } from "./lib/symbols";
 import { useFileTabs } from "./lib/useFileTabs";
 import { useGitStatus } from "./lib/useGitStatus";
-import { checkForReleaseUpdate, type UpdateInfo } from "./lib/update";
+import { watchForUpdates, type UpdateInfo } from "./lib/update";
 
 // The editor is only downloaded into the window when a file is first opened.
 const FileTabPane = lazy(() => import("./components/FileTabPane"));
@@ -457,13 +457,13 @@ export default function App() {
     saveCustomPresets(customPresets);
   }, [customPresets]);
 
-  // Optional startup check for newer GitHub Releases
+  // Optional check for newer GitHub Releases
   useEffect(() => {
     if (!settings.checkUpdates) {
       setUpdateInfo(null);
       return;
     }
-    void checkForReleaseUpdate().then(setUpdateInfo);
+    return watchForUpdates(setUpdateInfo);
   }, [settings.checkUpdates]);
 
   // Persist projects & active project selection
@@ -1513,9 +1513,9 @@ export default function App() {
               type="button"
               onClick={() => void openExternalUrl(updateInfo.url)}
               className="px-2 py-0.5 rounded-full border border-blue-500/60 bg-blue-950/40 text-blue-300 text-[11px] hover:border-blue-400 shrink-0 transition"
-              title={tr(settings.language, "GitHub Releases에서 새 버전 보기", "See the new version on GitHub Releases")}
+              title={tr(settings.language, "GitHub에서 바뀐 점을 보고 내려받기", "See what's new and download it on GitHub")}
             >
-              v{updateInfo.version}
+              {tr(settings.language, `업데이트 v${updateInfo.version}`, `Update v${updateInfo.version}`)}
             </button>
           )}
           {activeProject && (

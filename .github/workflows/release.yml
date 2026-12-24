@@ -25,6 +25,7 @@ jobs:
     outputs:
       published: ${{ steps.release.outputs.published }}
       signed: ${{ steps.apple.outputs.signed }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +50,18 @@ jobs:
             echo "$out" >&2
             exit 1
           fi
+
+      - id: notes
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          file="docs/releases/$TAG.md"
+          if [ ! -s "$file" ]; then
+            echo "::error::Write what changed in $file first."
+            exit 1
+          fi
+          end=$(openssl rand -hex 16)
+          { echo "notes<<$end"; cat "$file"; echo; echo "$end"; } >> "$GITHUB_OUTPUT"
 
       # The macOS app is signed and notarised only when asked for. A missing secret would otherwise
       # only show after a long build.
@@ -158,6 +171,10 @@ jobs:
           tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: "Reynr ${{ inputs.tag || github.ref_name }}"
           releaseBody: |
+            ${{ needs.check.outputs.notes }}
+
+            ---
+
             See [README.md](https://github.com/reynrhq/reynr#install) for installation notes.
 
             ${{ needs.check.outputs.signed == 'true' && '> Note: The macOS app is signed and notarised. Windows builds are not signed yet; choose **More info → Run anyway**.' || '> Note: Beta builds are not code-signed yet. On macOS, run `xattr -cr /Applications/Reynr.app` once after installing (via Homebrew or `.dmg`); on Windows choose **More info → Run anyway**.' }}
