@@ -585,6 +585,16 @@ async function main() {
     await card.getByRole("button", { name: "이 작업만 되돌리기" }).click();
     ok("undone from the chat", await until(() => !read("b.txt").includes("from-chat"), 10));
     ok("can be applied again", await until(() => card.getByRole("button", { name: "다시 적용" }).isVisible(), 5));
+    await box.fill('RUN:node -e "setTimeout(Object,12000)";; busy');
+    await box.press("Enter");
+    ok("starts to work", await until(async () => (await status(claude)) === "working", 12));
+    await sleep(3000);
+    await box.fill("일하는 중에 보낸 지시");
+    await box.press("Enter");
+    ok("a message during work waits", await until(() => pane(claude).getByText("대기 중", { exact: true }).isVisible(), 4), await pane(claude).innerText());
+    await picture("chat waiting");
+    ok("and gets its answer", await until(() => pane(claude).locator("article").last().getByText("일하는 중에 보낸 지시", { exact: true }).isVisible(), 25) && (await until(async () => (await pane(claude).getByText("대기 중", { exact: true }).count()) === 0, 10)), await pane(claude).innerText());
+    await until(async () => (await status(claude)) !== "working", 20);
     await show(omp);
     await pane(omp).getByRole("button", { name: "채팅", exact: true }).click();
     const size = () => pane(omp).locator(".reynr-prose").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
