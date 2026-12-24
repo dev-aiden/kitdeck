@@ -140,7 +140,7 @@ addEventListener("keydown", (e) => {
 fetch("https://api.github.com/repos/reynrhq/reynr")
   .then((r) => r.json())
   .then(({ stargazers_count: n }) => {
-    if (n > 0) {
+    if (n >= 100) {
       $("stars").textContent = n < 1000 ? n : (n / 1000).toFixed(1).replace(".0", "") + "k";
       $("stars").className = "";
     }
