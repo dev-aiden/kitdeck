@@ -1,8 +1,6 @@
 import logoUrl from "./assets/reynr-logo.png";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
-import { RolesDialog } from "./components/RolesDialog";
-import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { matchShortcut, shortcutLabel, shortcutText, useShortcuts, withShortcut, type ShortcutId } from "./lib/shortcuts";
 import { FileTabStrip } from "./components/FileTabStrip";
 import { LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
@@ -21,7 +19,7 @@ import { ProjectSidebar } from "./components/ProjectSidebar";
 import { QuickPromptsBar } from "./components/QuickPromptsBar";
 import { ConfirmDialog, type Confirmation } from "./components/ConfirmDialog";
 import { RemoteDialog } from "./components/RemoteDialog";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { TerminalPane } from "./components/TerminalPane";
 import {
   folderNameFromPath,
@@ -203,15 +201,13 @@ export default function App() {
   const [previewUrlByProject, setPreviewUrlByProject] = useState<Record<string, string>>({});
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [rolesOpen, setRolesOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [ownRoles, setOwnRoles] = useState<Role[] | null>(loadRoles);
   useEffect(() => saveRoles(ownRoles), [ownRoles]);
   // 콜백 안에서도 지금 언어를 쓰도록 ref 로 들고 있는다.
   const langRef = useRef(settings.language);
   langRef.current = settings.language;
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /** Changes when the user sets a shortcut, so the keys shown on buttons follow. */
   const ownShortcuts = useShortcuts();
   /** Put the cursor in the file name search once the panel is there. */
@@ -719,7 +715,7 @@ export default function App() {
       setSessions([]);
       setActiveSessionByProject({});
       setSecondarySessionByProject({});
-      setSettingsOpen(false);
+      setSettingsTab(null);
       addToast({
         projectId: activeProjectId ?? "",
         sessionId: "",
@@ -741,7 +737,7 @@ export default function App() {
     await setCollab(collabIds, settings.language === "ko", startRoles).catch(() => {});
     setSessions((prev) => prev.map((s) => (live.has(s.id) ? startedAgain(s, conversations.get(s.id)) : s)));
     setRenewals((n) => n + 1);
-    setSettingsOpen(false);
+    setSettingsTab(null);
   };
 
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
@@ -982,7 +978,7 @@ export default function App() {
     if (!on) setFocusTick((n) => n + 1);
   }, []);
   const dialogOpen =
-    installDialog !== null || renewing || settingsOpen || shortcutsOpen || rolesOpen || paletteOpen || modalProjectId !== null || sessionDialog !== null || confirmation !== null;
+    installDialog !== null || renewing || settingsTab !== null || paletteOpen || modalProjectId !== null || sessionDialog !== null || confirmation !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -1227,8 +1223,8 @@ export default function App() {
     checkpoint: () => {
       if (activeProject?.isGitRepo) void saveCheckpoint();
     },
-    settings: () => setSettingsOpen((v) => !v),
-    shortcuts: () => setShortcutsOpen((v) => !v),
+    settings: () => setSettingsTab((tab) => (tab ? null : "look")),
+    shortcuts: () => setSettingsTab((tab) => (tab === "shortcuts" ? null : "shortcuts")),
   };
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
@@ -1383,7 +1379,7 @@ export default function App() {
       label: isKo ? "설정 열기" : "Open settings",
       shortcut: shortcutText("settings"),
       keywords: "settings theme language cli daemon",
-      onSelect: () => setSettingsOpen(true),
+      onSelect: () => setSettingsTab("look"),
     });
 
     const more: [ShortcutId, boolean, string][] = [
@@ -1660,7 +1656,7 @@ export default function App() {
           onInstallCli={setInstallDialog}
           showUsage={settings.showUsage}
           usageRefresh={sessions.filter((s) => s.status === "working").length}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => setSettingsTab("look")}
           onAddProject={() => void handleAddProject()}
           onRemoveProject={requestRemoveProject}
           onSelectProject={(projectId) => setActiveProjectId(projectId)}
@@ -2508,7 +2504,7 @@ export default function App() {
         clis={clis}
         customClis={customClis}
         roles={startRoles}
-        onEditRoles={() => setRolesOpen(true)}
+        onEditRoles={() => setSettingsTab("roles")}
         customPresets={
           modalProject ? customPresets.filter((cp) => cp.projectId === modalProject.id) : []
         }
@@ -2559,6 +2555,33 @@ export default function App() {
         <RemoteDialog lang={settings.language} session={dialogSession} onClose={closeSessionDialog} onFailed={(err) => showNotice(tr(settings.language, "보내지 못했습니다", "Not sent"), err, "error")} />
       )}
 
+      {/* Command Palette (⌘K / Ctrl+K) */}
+      <CommandPalette
+        open={paletteOpen}
+        isKo={settings.language === "ko"}
+        items={paletteItems}
+        onClose={() => setPaletteOpen(false)}
+      />
+
+      {/* Settings Modal */}
+      <SettingsModal
+        tab={settingsTab}
+        onTab={setSettingsTab}
+        settings={settings}
+        clis={clis}
+        daemonSessionCount={sessions.length}
+        onChange={setSettings}
+        onRefreshClis={refreshClis}
+        onInstallCli={setInstallDialog}
+        customClis={customClis}
+        onCustomClis={setCustomClis}
+        roles={roles}
+        ownRoles={ownRoles !== null}
+        onRoles={setOwnRoles}
+        onShutdownDaemon={requestShutdown}
+        onRenew={() => setRenewing(true)}
+        onClose={() => setSettingsTab(null)}
+      />
       {installDialog && (
         <InstallDialog
           lang={settings.language}
@@ -2567,6 +2590,7 @@ export default function App() {
           onInstall={(name, command) => {
             const cli = installDialog;
             setInstallDialog(null);
+            setSettingsTab(null);
             showTerminal();
             void launchQuickChat(
               tr(settings.language, `${name} 설치`, `Install ${name}`),
@@ -2576,53 +2600,6 @@ export default function App() {
             ).then((sessionId) => sessionId && setInstalling((prev) => [...prev.filter((i) => i.cli !== cli), { cli, sessionId }]));
           }}
           onClose={() => setInstallDialog(null)}
-        />
-      )}
-
-      {/* Command Palette (⌘K / Ctrl+K) */}
-      <CommandPalette
-        open={paletteOpen}
-        isKo={settings.language === "ko"}
-        items={paletteItems}
-        onClose={() => setPaletteOpen(false)}
-      />
-
-      {shortcutsOpen && <ShortcutsDialog lang={settings.language} onClose={() => setShortcutsOpen(false)} />}
-
-      {/* Settings Modal */}
-      <SettingsModal
-        open={settingsOpen}
-        settings={settings}
-        clis={clis}
-        daemonSessionCount={sessions.length}
-        onChange={setSettings}
-        onRefreshClis={refreshClis}
-        onInstallCli={(id) => {
-          setSettingsOpen(false);
-          setInstallDialog(id);
-        }}
-        customClis={customClis}
-        onCustomClis={setCustomClis}
-        onRoles={() => {
-          setSettingsOpen(false);
-          setRolesOpen(true);
-        }}
-        onShortcuts={() => {
-          setSettingsOpen(false);
-          setShortcutsOpen(true);
-        }}
-        onShutdownDaemon={requestShutdown}
-        onRenew={() => setRenewing(true)}
-        onClose={() => setSettingsOpen(false)}
-      />
-      {rolesOpen && (
-        <RolesDialog
-          lang={settings.language}
-          roles={roles}
-          own={ownRoles !== null}
-          clis={clis}
-          onChange={setOwnRoles}
-          onClose={() => setRolesOpen(false)}
         />
       )}
       {renewing && (

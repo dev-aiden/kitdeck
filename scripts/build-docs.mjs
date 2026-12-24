@@ -63,7 +63,7 @@ const GROUPS = [
       body: () =>
         h("need", "필요한 것", "What you need") +
         ul(["Claude Code, Codex, Copilot CLI 중 하나와 그 서비스의 계정", "One of Claude Code, Codex or Copilot CLI, and an account for it"], ["Git 2.38 이상", "Git 2.38 or later"]) +
-        p("CLI가 아직 없으면 Reynr의 <b>설정</b>에서 설치할 수 있습니다. 이때 npm이 필요합니다.", "If you have no CLI yet, install one from <b>Settings</b> in Reynr. That needs npm.") +
+        p("CLI가 아직 없으면 Reynr의 <b>설정</b> → <b>AI CLI</b>에서 설치할 수 있습니다. 이때 npm이 필요합니다.", "If you have no CLI yet, install one from <b>Settings</b> → <b>AI CLIs</b> in Reynr. That needs npm.") +
         h("macos", "macOS", "macOS") + p("터미널에 네 줄을 붙여 넣습니다.", "Paste these four lines into Terminal.") +
         code(`brew tap reynrhq/reynr ${REPO}.git\nbrew trust reynrhq/reynr\nbrew install --cask reynr\nxattr -cr /Applications/Reynr.app`) +
         note("베타 버전은 아직 서명되지 않아 macOS가 실행을 막습니다. 마지막 줄이 그 표시를 지웁니다.", "Beta builds are not signed yet, so macOS blocks them. The last line removes that mark.") +
@@ -199,7 +199,7 @@ const GROUPS = [
       body: () =>
         h("out", "밖으로 나가는 것", "What leaves your computer") +
         ul(["Reynr는 코드를 보내지 않습니다. 계정, 서버, 사용 기록 수집이 없습니다.", "Reynr sends no code. There is no account, server or telemetry."],
-          ["스스로 하는 요청은 GitHub의 새 버전 확인뿐이고, <b>설정</b>에서 끌 수 있습니다.", "The only request it makes on its own is checking GitHub for a new version. Turn it off in <b>Settings</b>."],
+          ["스스로 하는 요청은 GitHub의 새 버전 확인뿐이고, <b>설정</b> → <b>일반</b>에서 끌 수 있습니다.", "The only request it makes on its own is checking GitHub for a new version. Turn it off in <b>Settings</b> → <b>General</b>."],
           ["AI와 주고받는 내용은 각 CLI가 해당 회사로 직접 보냅니다.", "What you share with an AI goes from its CLI straight to that company."],
           ["푸시, PR, 원격 기능은 직접 눌렀을 때만 GitHub나 각 회사로 보냅니다.", "Push, PRs and remote access contact GitHub or the AI company only when you press them."]) +
         h("in", "저장하는 곳", "Where things are stored") +
@@ -210,7 +210,7 @@ const GROUPS = [
       dko: "자주 겪는 문제와 푸는 방법입니다.", den: "Common problems and how to fix them.",
       body: () =>
         h("open", "macOS가 앱을 열지 못하게 합니다", "macOS will not open the app") + p("터미널에서 실행한 뒤 다시 여세요.", "Run this in Terminal, then open it again.") + code("xattr -cr /Applications/Reynr.app") +
-        h("cli", "설치한 CLI가 보이지 않습니다", "A CLI I installed does not show up") + p("<b>설정</b>의 <b>AI 코딩 CLI 설치 상태</b>에서 <b>다시 확인</b>을 누르세요.", "In <b>Settings</b>, find <b>AI coding CLIs</b> and press <b>Re-check</b>.") +
+        h("cli", "설치한 CLI가 보이지 않습니다", "A CLI I installed does not show up") + p("<b>설정</b> → <b>AI CLI</b>에서 <b>다시 확인</b>을 누르세요.", "In <b>Settings</b>, open <b>AI CLIs</b> and press <b>Re-check</b>.") +
         h("history", "기록이 쌓이지 않습니다", "History stays empty") + p("프로젝트가 Git 저장소인지 확인하세요. 아니라면 <b>변경</b> 탭에서 <b>Git 시작하기</b>를 누릅니다. 저장소가 맞다면 CLI를 최신 버전으로 올려 보세요. 예전 버전은 작업이 끝난 때를 알려 주지 않습니다.", "Check that the project is a Git repository. If not, press <b>Initialize Git</b> in the <b>Changes</b> tab. If it is, update your CLI: older versions do not report when a task ends.") +
         h("undo", "되돌리기 버튼을 누를 수 없습니다", "The undo button is disabled") + p("AI가 그 폴더에서 일하는 중입니다. 끝난 뒤에 누르세요.", "An agent is working in that folder. Wait until it finishes.") +
         h("preview", "미리보기가 비어 있습니다", "Preview is empty") + p("개발 서버가 켜져 있는지 확인하고 <b>다시 시도</b>를 누르세요.", "Check that your dev server is running, then press <b>Retry</b>.") +

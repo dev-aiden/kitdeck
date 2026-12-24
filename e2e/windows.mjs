@@ -310,12 +310,13 @@ async function main() {
       console.log("sessions after the update", JSON.stringify(live).slice(0, 400));
       await picture("after the update");
       await side().getByRole("button", { name: "설정" }).click();
+      await page.getByRole("dialog", { name: "설정" }).getByRole("button", { name: /^일반/ }).click();
       const renew = page.getByRole("button", { name: "새 버전으로 바꾸고 이어하기" });
       await sleep(800);
       const resume = side().getByRole("button", { name: /모두 이어하기/ });
       if (await renew.count()) {
         await renew.click();
-        await page.getByRole("dialog").getByRole("button", { name: "바꾸고 이어하기" }).click();
+        await page.getByRole("dialog").getByRole("button", { name: "바꾸고 이어하기", exact: true }).click();
       } else {
         await escape();
         ok("work that ended is offered again", await resume.count());
@@ -630,7 +631,7 @@ async function main() {
     await page.keyboard.press("Control+Shift+O");
     ok("Ctrl+Shift+O is ready for a file name", await until(() => page.getByPlaceholder("파일명 검색").evaluate((e) => e === document.activeElement), 3));
     await page.keyboard.press("Control+Shift+Slash");
-    ok("Ctrl+Shift+/ lists the shortcuts", await until(() => page.getByRole("dialog", { name: "단축키" }).isVisible(), 3));
+    ok("Ctrl+Shift+/ lists the shortcuts", await until(() => page.getByRole("dialog").getByRole("heading", { name: "단축키" }).isVisible(), 3));
     await escape();
     await pane(claude).locator(".xterm-screen").click();
     await page.keyboard.press("Control+Shift+F");
@@ -679,6 +680,7 @@ async function main() {
   await step("stop everything", async () => {
     await page.keyboard.press("Control+,");
     await sleep(500);
+    await page.getByRole("dialog", { name: "설정" }).getByRole("button", { name: /^일반/ }).click();
     await page.getByRole("button", { name: "모든 세션·데몬 종료" }).click();
     ok("asks first", await until(() => page.getByRole("alertdialog").isVisible(), 3));
     await page.getByRole("alertdialog").getByRole("button", { name: "모두 종료" }).click();

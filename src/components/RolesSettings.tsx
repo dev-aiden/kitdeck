@@ -1,22 +1,20 @@
 import { useEffect, useState, type ComponentProps } from "react";
-import { LineIcon, SessionKindIcon } from "./Icons";
+import { SessionKindIcon } from "./Icons";
 import { AGENT_CLIS } from "../lib/clis";
 import { tr } from "../lib/i18n";
 import { CLAUDE_MODELS, EFFORTS, isModelName, REVIEW_ROLE, roleSummary, type Role } from "../lib/roles";
 import type { UiLanguage } from "../lib/settings";
 import { cliModels, type CliModel, type DetectedCli } from "../lib/tauri";
-import { useDialog } from "../lib/useDialog";
 
 const OTHER = "\0other";
 
-/** Which CLI and model does which kind of work. */
-export function RolesDialog({
+/** Which CLI and model does which kind of work. A page of the settings window. */
+export function RolesSettings({
   lang,
   roles,
   own,
   clis,
   onChange,
-  onClose,
 }: {
   lang: UiLanguage;
   roles: Role[];
@@ -25,111 +23,80 @@ export function RolesDialog({
   clis: DetectedCli[];
   /** Null goes back to the defaults. */
   onChange: (roles: Role[] | null) => void;
-  onClose: () => void;
 }) {
-  const overlay = useDialog(true, onClose);
   const [open, setOpen] = useState<string | null>(null);
   const update = (role: Role) => onChange(roles.map((r) => (r.id === role.id ? role : r)));
-  const title = tr(lang, "역할별 모델", "Models by role");
   return (
-    <div
-      ref={overlay}
-      className="reynr-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(e) => e.stopPropagation()}
-        className="reynr-dialog w-full max-w-md"
-      >
-        <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
-          <div>
-            <h2>{title}</h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              {tr(
-                lang,
-                "일의 종류마다 쓸 AI를 정합니다. 새로 시작하는 작업부터 적용됩니다.",
-                "Choose the AI for each kind of work. Applies to new tasks."
-              )}
-            </p>
-          </div>
-          <button type="button" onClick={onClose} aria-label={tr(lang, "닫기", "Close")} className="reynr-icon-btn">
-            <LineIcon name="close" />
-          </button>
-        </div>
-
-        <div className="px-2.5 pb-3 space-y-0.5 max-h-[calc(100vh-12rem)] overflow-y-auto">
-          {roles.map((role) => {
-            const missing = !clis.some((c) => c.id === role.cli && c.installed);
-            const on = open === role.id;
-            return (
-              <div key={role.id} className={on ? "rounded-lg bg-zinc-800/50" : ""}>
-                <button
-                  type="button"
-                  aria-expanded={on}
-                  onClick={() => setOpen(on ? null : role.id)}
-                  className="w-full px-2.5 py-2 rounded-lg flex items-center gap-3 text-left hover:bg-zinc-800/50 transition"
-                >
-                  <SessionKindIcon command={role.cli} className="w-4 h-4" />
-                  <span className="flex-1 min-w-0">
-                    <span className="block truncate text-[13px] font-medium text-zinc-100">
-                      {role.name.trim() || tr(lang, "이름 없음", "No name")}
-                    </span>
-                    <span className="block truncate text-xs text-zinc-400">
-                      {roleSummary(role)}
-                      {missing && ` · ${tr(lang, "설치되지 않음", "Not installed")}`}
-                    </span>
+    <>
+      <div className="flex-1 min-h-0 px-2.5 pb-3 space-y-0.5 overflow-y-auto">
+        {roles.map((role) => {
+          const missing = !clis.some((c) => c.id === role.cli && c.installed);
+          const on = open === role.id;
+          return (
+            <div key={role.id} className={on ? "rounded-lg bg-zinc-800/50" : ""}>
+              <button
+                type="button"
+                aria-expanded={on}
+                onClick={() => setOpen(on ? null : role.id)}
+                className="w-full px-2.5 py-2 rounded-lg flex items-center gap-3 text-left hover:bg-zinc-800/50 transition"
+              >
+                <SessionKindIcon command={role.cli} className="w-4 h-4" />
+                <span className="flex-1 min-w-0">
+                  <span className="block truncate text-[13px] font-medium text-zinc-100">
+                    {role.name.trim() || tr(lang, "이름 없음", "No name")}
                   </span>
-                  <Chevron className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${on ? "rotate-180" : ""}`} />
-                </button>
-                {on && (
-                  <RoleFields
-                    lang={lang}
-                    role={role}
-                    onChange={update}
-                    onRemove={
-                      role.id === REVIEW_ROLE
-                        ? null
-                        : () => {
-                            setOpen(null);
-                            onChange(roles.filter((r) => r.id !== role.id));
-                          }
-                    }
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="px-5 py-3 border-t border-hairline flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              const id = `role-${Date.now()}`;
-              onChange([...roles, { id, name: tr(lang, "새 역할", "New role"), cli: roles[0]?.cli ?? "claude", model: "", effort: "" }]);
-              setOpen(id);
-            }}
-            className="reynr-btn-soft"
-          >
-            {tr(lang, "역할 추가", "Add a role")}
-          </button>
-          <button
-            type="button"
-            disabled={!own}
-            onClick={() => {
-              setOpen(null);
-              onChange(null);
-            }}
-            className="reynr-btn"
-          >
-            {tr(lang, "모두 기본값으로", "Reset all")}
-          </button>
-        </div>
+                  <span className="block truncate text-xs text-zinc-400">
+                    {roleSummary(role)}
+                    {missing && ` · ${tr(lang, "설치되지 않음", "Not installed")}`}
+                  </span>
+                </span>
+                <Chevron className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${on ? "rotate-180" : ""}`} />
+              </button>
+              {on && (
+                <RoleFields
+                  lang={lang}
+                  role={role}
+                  onChange={update}
+                  onRemove={
+                    role.id === REVIEW_ROLE
+                      ? null
+                      : () => {
+                          setOpen(null);
+                          onChange(roles.filter((r) => r.id !== role.id));
+                        }
+                  }
+                />
+              )}
+            </div>
+          );
+        })}
       </div>
-    </div>
+
+      <div className="px-5 py-3 border-t border-hairline flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            const id = `role-${Date.now()}`;
+            onChange([...roles, { id, name: tr(lang, "새 역할", "New role"), cli: roles[0]?.cli ?? "claude", model: "", effort: "" }]);
+            setOpen(id);
+          }}
+          className="reynr-btn-soft"
+        >
+          {tr(lang, "역할 추가", "Add a role")}
+        </button>
+        <button
+          type="button"
+          disabled={!own}
+          onClick={() => {
+            setOpen(null);
+            onChange(null);
+          }}
+          className="reynr-btn"
+        >
+          {tr(lang, "모두 기본값으로", "Reset all")}
+        </button>
+      </div>
+    </>
   );
 }
 
