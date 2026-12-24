@@ -25,26 +25,41 @@ export function isNewerVersion(latestTag: string, currentVersion = CURRENT_VERSI
   return false;
 }
 
+/** The latest release when it is newer than this app, null when there is none. Throws when GitHub can't be asked. */
+async function checkForReleaseUpdate(): Promise<UpdateInfo | null> {
+  const res = await fetch("https://api.github.com/repos/reynrhq/reynr/releases/latest", {
+    headers: { Accept: "application/vnd.github+json" },
+  });
+  if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+  const data = (await res.json()) as { tag_name?: string; html_url?: string };
+  if (!data.tag_name || !data.html_url || !isNewerVersion(data.tag_name)) return null;
+  return { version: data.tag_name.replace(/^v/i, ""), url: data.html_url };
+}
+
+const HOUR = 60 * 60 * 1000;
+
 /**
- * Optional check against GitHub Releases latest tag.
- * Returns null if offline, no release exists yet, or already up to date.
+ * Asks at the start and then once a day, because the app often stays open for days.
+ * Looks at the clock every hour instead of waiting 24: timers stand still while the computer sleeps.
+ * When GitHub can't be reached it asks again an hour later. Returns a function that stops it.
  */
-export async function checkForReleaseUpdate(): Promise<UpdateInfo | null> {
-  try {
-    const res = await fetch("https://api.github.com/repos/reynrhq/reynr/releases/latest", {
-      headers: { Accept: "application/vnd.github+json" },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { tag_name?: string; html_url?: string };
-    if (!data.tag_name || !data.html_url) return null;
-    if (isNewerVersion(data.tag_name)) {
-      return {
-        version: data.tag_name.replace(/^v/i, ""),
-        url: data.html_url,
-      };
+export function watchForUpdates(onFound: (info: UpdateInfo) => void): () => void {
+  let stopped = false;
+  let next = 0;
+  const check = async () => {
+    if (Date.now() < next) return;
+    next = Date.now() + 24 * HOUR;
+    try {
+      const info = await checkForReleaseUpdate();
+      if (info && !stopped) onFound(info);
+    } catch {
+      next = 0;
     }
-    return null;
-  } catch {
-    return null;
-  }
+  };
+  void check();
+  const timer = setInterval(() => void check(), HOUR);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
 }
