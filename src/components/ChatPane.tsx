@@ -9,6 +9,7 @@ import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import type { AgentStatus } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
+import { QuestionCard } from "./QuestionCard";
 import { stillPending, type SentMessage } from "../lib/sentMessages";
 import { readEarlier, useConversation } from "../lib/useConversation";
 
@@ -38,7 +39,7 @@ export interface ChatPaneProps {
 
 /**
  * The conversation of a session as a chat, with what each answer changed. What is written here is
- * typed into the terminal, where the agent runs and where it asks for permission.
+ * typed into the terminal, where the agent runs. Its questions for permission can be answered here too.
  */
 export default function ChatPane({
   lang,
@@ -156,7 +157,7 @@ export default function ChatPane({
                   {loading ? tr(lang, "불러오는 중", "Loading") : tr(lang, "이전 대화 더 보기", "Show earlier messages")}
                 </button>
                 {loadFailed && (
-                  <p role="alert" className="text-xs text-red-300">
+                  <p role="alert" className="text-xs text-rose-300">
                     {tr(lang, "이전 대화를 읽지 못했습니다. 다시 눌러 주세요.", "Couldn't read the earlier messages. Try again.")}
                   </p>
                 )}
@@ -255,17 +256,7 @@ export default function ChatPane({
         </div>
       )}
       {status === "blocked" && (
-        <div className="shrink-0 px-7 pt-2">
-          <div role="alert" className="max-w-[720px] mx-auto pl-4 pr-2 py-2 rounded-2xl bg-zinc-800 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px]">
-            <LineIcon name="warning" className="w-3.5 h-3.5 text-amber-300" />
-            <span className="flex-1 min-w-40 line-clamp-3 break-words text-zinc-200">
-              {statusMessage || tr(lang, "에이전트가 확인을 기다립니다", "The agent is waiting for you")}
-            </span>
-            <button type="button" onClick={onShowTerminal} className="reynr-btn-primary reynr-btn-small ml-auto shrink-0">
-              {tr(lang, "터미널에서 답하기", "Reply in the terminal")}
-            </button>
-          </div>
-        </div>
+        <QuestionCard lang={lang} sessionId={sessionId} cli={cli} message={statusMessage} onShowTerminal={onShowTerminal} />
       )}
       <Composer
         lang={lang}

@@ -618,6 +618,25 @@ async function main() {
     await page.keyboard.press("Escape");
     ok("Esc says no", await until(async () => (await status(claude)) !== "blocked", 6), await screen(claude));
     await until(async () => (await status(claude)) !== "working", 10);
+    // The same question answered from the chat, first with the last choice, then with the first.
+    await pane(claude).getByRole("button", { name: "채팅", exact: true }).click();
+    const question = pane(claude).getByRole("alert", { name: "에이전트의 확인 질문" });
+    const box = pane(claude).getByRole("textbox", { name: "지시 입력" });
+    for (const [file, choice] of [["asked-no.txt", "last"], ["asked-yes.txt", "first"]]) {
+      await box.fill(`RUN:curl.exe --version > ${file};; ask in chat`);
+      await box.press("Enter");
+      ok("question shows in the chat", await until(() => question.isVisible(), 20), [await status(claude), await screen(claude)]);
+      ok("with the command", (await question.innerText()).includes(file), await question.innerText());
+      await picture(`chat question ${choice}`);
+      await sleep(700);
+      await question.locator("li button")[choice]().click();
+      ok("the answer is delivered", await until(async () => (await status(claude)) !== "blocked", 8), await screen(claude));
+      await until(async () => (await status(claude)) !== "working", 15);
+      ok(choice === "first" ? "Yes runs it" : "No does not run it", Boolean(await until(() => existsSync(join(PROJECT, file)), choice === "first" ? 8 : 2)) === (choice === "first"), await screen(claude));
+    }
+    rmSync(join(PROJECT, "asked-yes.txt"), { force: true });
+    await pane(claude).getByRole("button", { name: "터미널", exact: true }).click();
+    await pane(claude).locator(".xterm-screen").click();
     // Esc also has to stop an agent that is at work.
     await typeIn(claude, 'RUN:node -e "setTimeout(Object,40000)";; wait');
     await until(async () => (await status(claude)) === "working", 10);

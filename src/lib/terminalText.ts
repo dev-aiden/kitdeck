@@ -42,6 +42,12 @@ export function terminalText(sessionId: string): string {
   return lines.join("\n");
 }
 
+/** What an arrow key sends in the mode the program chose. */
+export function arrowKey(sessionId: string, key: "up" | "down"): string {
+  const application = terminals.get(sessionId)?.modes.applicationCursorKeysMode;
+  return `\x1b${application ? "O" : "["}${key === "up" ? "A" : "B"}`;
+}
+
 /** Whether a program has the whole screen, so nothing it showed before can be scrolled back to. */
 export function isFullScreen(sessionId: string): boolean {
   return terminals.get(sessionId)?.buffer.active.type === "alternate";

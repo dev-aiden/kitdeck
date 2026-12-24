@@ -22,7 +22,7 @@ export interface ComposerProps {
   onRenew: () => void;
 }
 
-/** Types into the agent's own terminal. Questions the CLI asks are answered there, never here. */
+/** Types into the agent's own terminal. Never while the CLI asks a question, which Enter would answer. */
 export function Composer({ lang, sessionId, status, focusRequest, scale, onSent, onShowTerminal, onRenew }: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(sessionId) ?? "");
   const [error, setError] = useState<string | null>(null);
