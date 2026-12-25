@@ -161,6 +161,11 @@ async function newTask(label, isolated = null) {
   }
   await dialog.locator(".reynr-btn-primary").last().click();
   await until(async () => !(await dialog.count()), 5);
+  // Agents open as a chat. These tests type in the terminal, except the one about the chat.
+  const terminal = page.getByRole("button", { name: "터미널", exact: true }).filter({ visible: true }).last();
+  const asChat = await until(() => page.locator("[data-chat]").filter({ visible: true }).first().isVisible(), 4);
+  if (asChat) await terminal.click();
+  return Boolean(asChat);
 }
 async function show(id) {
   const s = (await sessions()).find((x) => x.session_id === id);
@@ -286,7 +291,8 @@ async function startAgents() {
     ["copilot", /Copilot/],
     ["omp", /omp/i],
   ]) {
-    await newTask(name);
+    const asChat = await newTask(name);
+    ok(`${cli} opens as a chat`, asChat);
     ids[cli] = (await until(() => session(cli), 10))?.session_id;
     ok(`${cli} starts`, ids[cli]);
   }

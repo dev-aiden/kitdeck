@@ -781,6 +781,17 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
   padding: 8px 13px;
   text-align: left;
   vertical-align: top;
+  /* With "anywhere" a column may shrink to one letter, and "18" is written on two lines. */
+  overflow-wrap: break-word;
+}
+
+/* Long paths and addresses may still break, so that they don't push the other columns out. */
+.reynr-prose :is(th, td) :is(code, a) {
+  overflow-wrap: anywhere;
+}
+
+.reynr-prose td:has(code, a) {
+  min-width: 6em;
 }
 
 .reynr-prose th {

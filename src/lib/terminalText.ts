@@ -97,7 +97,7 @@ export function boxText(lines: string[], cli: CliId): { row: number; text: strin
   for (let row = lines.length - 1; row >= 0; row--) {
     if (!PROMPT[cli].test(lines[row])) continue;
     // The conversation has lines that start like this too.
-    if (cli === "claude" && !/^\s*[─╌]{3}/.test(lines[row - 1] ?? "")) continue;
+    if (cli === "claude" && !/^\s*(?:[─╌]{3}|[─╌]+$)/.test(lines[row - 1] ?? "")) continue;
     if (cli === "copilot" && !/^\s*╻/.test(lines[row - 1] ?? "")) continue;
     return { row, text: lines[row].replace(PROMPT[cli], "").trim() };
   }

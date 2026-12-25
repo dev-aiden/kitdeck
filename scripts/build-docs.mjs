@@ -77,7 +77,7 @@ const GROUPS = [
         h("start", "시작하기", "Start") +
         steps(["왼쪽 <b>프로젝트</b> 옆의 폴더 버튼을 눌러 작업할 폴더를 고릅니다.", "Press the folder button next to <b>Projects</b> and choose your folder."],
           ["프로젝트 이름 옆의 <b>+</b>를 누르고 쓸 AI를 고릅니다.", "Press <b>+</b> next to the project name and pick an AI."],
-          ["<b>작업 시작</b>을 누르고, 열린 터미널에 하고 싶은 일을 적습니다.", "Press <b>Start Task</b> and type what you want in the terminal."]) +
+          ["<b>작업 시작</b>을 누르고, 열린 채팅에 하고 싶은 일을 적습니다. 로그인이나 폴더 확인이 필요하면 터미널이 대신 보입니다.", "Press <b>Start Task</b> and write what you want in the chat. If the AI asks you to sign in or confirm the folder, the terminal is shown instead."]) +
         note("Git 저장소가 아닌 폴더라면 오른쪽 <b>변경</b> 탭에서 <b>Git 시작하기</b>를 먼저 누르세요. 기록과 되돌리기에 필요합니다.", "If the folder is not a Git repository, first press <b>Initialize Git</b> in the <b>Changes</b> tab. History and undo need it.") +
         h("after", "작업이 끝나면", "When it finishes") +
         p("왼쪽 위 <b>확인할 작업</b>에 나타납니다. AI가 대답을 기다릴 때도 여기에 먼저 보입니다. 누르면 그 작업으로 이동합니다.", "The task appears under <b>To review</b> at the top left. Tasks waiting for your answer come first. Press one to go to it.") +

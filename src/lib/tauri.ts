@@ -13,7 +13,8 @@ import { tr } from "./i18n";
 import type { ReportInfo } from "./problemReport";
 import { loadSettings, type UiLanguage } from "./settings";
 import type { CliId } from "./clis";
-import { asPaste, boxIsEmpty, listIsOpen, terminalText } from "./terminalText";
+import { startScreen } from "./startScreen";
+import { asPaste, boxIsEmpty, listIsOpen, screenLines, terminalText } from "./terminalText";
 import { noteInput } from "./workGuess";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
@@ -516,12 +517,19 @@ export async function promptSession(
       "A list or settings page is open in the terminal. Choose there or close it with Esc, then send."
     );
   }
+  // The daemon only counts keys, and one key can delete a word or a picture. The box itself is certain.
+  const empty = cli !== undefined && boxIsEmpty(sessionId, cli);
   try {
-    // The daemon only counts keys, and one key can delete a word or a picture. The box itself is certain.
-    const empty = cli !== undefined && boxIsEmpty(sessionId, cli);
     await invoke("prompt_session", { sessionId, text, guide, afterDraft: afterDraft || empty });
   } catch (err) {
-    throw withOldDaemon(lang, err);
+    // Before the first message it looks for the word "trust" in all that was written so far, also in a
+    // question that was answered.
+    if (err !== backendMessage(lang, "reynr:prompt-question") || !empty || !cli || startScreen(screenLines(sessionId), cli) !== "ready") {
+      throw withOldDaemon(lang, err);
+    }
+    await writeSession(sessionId, asPaste(sessionId, text));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return writeSession(sessionId, "\r");
   }
   noteInput(sessionId, "\r");
 }

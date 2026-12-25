@@ -338,11 +338,12 @@ export default function ChatPane({
                             type="button"
                             aria-pressed={pin.isPinned(turn)}
                             onClick={() => pin.toggle(turn)}
-                            className={`reynr-icon-btn ${pin.isPinned(turn) ? "text-zinc-200" : "text-zinc-500"}`}
+                            data-on={pin.isPinned(turn)}
+                            className="reynr-icon-btn"
                             aria-label={tr(lang, "위에 고정", "Pin to the top")}
                             title={pin.isPinned(turn) ? tr(lang, "고정 풀기", "Unpin") : tr(lang, "위에 고정", "Pin to the top")}
                           >
-                            <LineIcon name="pin" />
+                            <LineIcon name="pin" className={`w-3.5 h-3.5 ${pin.isPinned(turn) ? "fill-current" : ""}`} />
                           </button>
                         )}
                       </div>
@@ -411,8 +412,8 @@ export default function ChatPane({
                 <p className="text-xs leading-relaxed text-zinc-500">
                   {tr(
                     lang,
-                    "아래에 시킬 일을 쓰면 여기에서 대화가 이어집니다. 처음 쓰는 CLI라면 터미널에서 로그인을 먼저 마쳐 주세요.",
-                    "Write what to do below and the conversation continues here. If this CLI is new to you, sign in through the terminal first."
+                    "아래에 시킬 일을 쓰면 여기에서 대화가 이어집니다. 로그인이나 폴더 확인이 필요하면 터미널을 대신 보여 줍니다.",
+                    "Write what to do below and the conversation continues here. If it needs you to sign in or confirm the folder, the terminal is shown instead."
                   )}
                 </p>
                 <button
@@ -440,6 +441,7 @@ export default function ChatPane({
         onSendNow={canSendNow ? takeUpNow : null}
         focusRequest={focusRequest}
         scale={scale}
+        first={turns.length === 0}
         onSent={(text) =>
           setSent([...pending, { text, after: turns[turns.length - 1]?.at ?? null, waiting: status === "working" }])
         }

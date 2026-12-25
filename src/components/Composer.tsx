@@ -25,7 +25,10 @@ export function writeMessage(sessionId: string, text: string): void {
   carets.delete(sessionId);
 }
 
-export interface ComposerProps {
+export /** How long a first message waits for its CLI to start. */
+const STARTING_MS = 30_000;
+
+interface ComposerProps {
   lang: UiLanguage;
   sessionId: string;
   cli: ReplyCli;
@@ -36,6 +39,8 @@ export interface ComposerProps {
   focusRequest: number | null;
   /** Text size against the normal one. */
   scale: number;
+  /** Nothing was said yet, so the CLI may still be starting. */
+  first: boolean;
   onSent: (text: string) => void;
   /** It was stopped before it began to answer, and the message is in the box again. */
   onTakenBack: () => void;
@@ -54,6 +59,7 @@ export function Composer({
   asked,
   focusRequest,
   scale,
+  first,
   onSent,
   onTakenBack,
   onSendNow,
@@ -64,6 +70,13 @@ export function Composer({
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const change = (value: string) => {
     drafts.set(sessionId, value);
@@ -114,8 +127,8 @@ export function Composer({
     setPicked(0);
     if (query === null) setClosed(false);
   }, [query]);
-  const asks = query !== null && !closed && focusRequest !== null && (status === "idle" || status === "done");
-  const { menu, loadMore, takeBack } = useSlashMenu(sessionId, cli, asks ? query : null);
+  const asks = query !== null && !closed && focusRequest !== null && status !== "blocked";
+  const { menu, why, loadMore, takeBack } = useSlashMenu(sessionId, cli, asks ? query : null, status === "working");
   const count = menu?.items.length ?? 0;
   useEffect(() => {
     if (count > 0 && picked >= count - 2) loadMore();
@@ -140,6 +153,25 @@ export function Composer({
   const busy = status === "blocked";
   const canSend = text.trim() !== "" && !busy && !sending;
   const sendingRef = useRef(false);
+  const [waits, setWaits] = useState(false);
+  /** The first message can be written before the CLI has started. It is sent as soon as it can take one. */
+  const untilReady = async (ask: () => Promise<void>) => {
+    const starting = first ? ["reynr:prompt-busy", "reynr:prompt-unknown", "reynr:prompt-shell"].map((code) => backendMessage(lang, code)) : [];
+    const end = Date.now() + STARTING_MS;
+    try {
+      for (;;) {
+        try {
+          return await ask();
+        } catch (err) {
+          if (!starting.includes(String(err)) || Date.now() > end || !aliveRef.current) throw err;
+        }
+        setWaits(true);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    } finally {
+      setWaits(false);
+    }
+  };
   const send = async (afterDraft = false, now = false) => {
     // The box has the last syllable before React does.
     const question = boxRef.current?.value ?? text;
@@ -149,7 +181,7 @@ export function Composer({
     setSending(true);
     try {
       await takeBack();
-      await promptSession(sessionId, question, lang, { afterDraft, cli });
+      await untilReady(() => promptSession(sessionId, question, lang, { afterDraft, cli }));
       if (question.startsWith("/")) void followList();
       onSent(question.trim());
       noteSent(sessionId, question);
@@ -238,7 +270,15 @@ export function Composer({
 
   const hint =
     error ??
-    (text.trim() && busy ? tr(lang, "에이전트의 확인 질문에 먼저 답해 주세요", "Answer the agent's question first") : null);
+    (waits ? tr(lang, "AI가 시작하는 중입니다. 준비되면 보냅니다", "The agent is starting. This is sent when it is ready") : null) ??
+    (text.trim() && busy ? tr(lang, "에이전트의 확인 질문에 먼저 답해 주세요", "Answer the agent's question first") : null) ??
+    (why && !menu
+      ? {
+          draft: tr(lang, "터미널에 쓰다 만 글이 있어 명령 목록을 볼 수 없습니다", "The commands can't be listed while there is unsent text in the terminal"),
+          question: tr(lang, "터미널에 질문이나 목록이 열려 있어 명령 목록을 볼 수 없습니다", "The commands can't be listed while a question or a list is open in the terminal"),
+          unread: tr(lang, "명령 목록을 읽지 못했습니다. 명령을 알면 그대로 보내도 됩니다", "The commands couldn't be read. You can still send one you know"),
+        }[why]
+      : null);
 
   return (
     <div className="shrink-0 px-7 pt-2 pb-1">

@@ -1,19 +1,44 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readQuestion } from "./cliQuestion";
-import { addBelow, readSlashMenu, type SlashMenu } from "./slashMenu";
+import { addBelow, matching, readSlashMenu, type SlashMenu } from "./slashMenu";
 import { writeSession } from "./tauri";
-import { arrowKey, boxIsEmpty, listIsOpen, screenLines, terminalText, type ReplyCli } from "./terminalText";
+import { arrowKey, boxIsEmpty, boxText, listIsOpen, screenLines, terminalText, type ReplyCli } from "./terminalText";
 
 const LOOK_MS = 80;
 /** How long the CLI may take to show the next commands. */
 const SETTLE_MS = 600;
+/** How long letters that were taken back may stay on the screen. */
+const CLEAR_MS = 1000;
+/** After this the user is told that no list came. */
+const GIVE_UP_MS = 2500;
+/** How long reading a whole list may take. */
+const WHOLE_MS = 15_000;
+/** How long a whole list is used again. New skills are rare. */
+const KEEP_MS = 10 * 60_000;
+
+/** Whole lists by task. Read once while an agent works, so that little is typed then. */
+const whole = new Map<string, { menu: SlashMenu; at: number }>();
+const wholeOf = (sessionId: string) => {
+  const known = whole.get(sessionId);
+  return known && Date.now() - known.at < KEEP_MS ? known.menu : null;
+};
+
+/** Why no list is shown. */
+export type NoSlashMenu = "draft" | "question" | "unread";
 
 /**
  * The commands of the CLI itself. What is written after a slash in the chat is written into the box
  * of the terminal too, and the list that the CLI shows there is read; it is taken back afterwards.
- * Enter is never pressed. `query` is the text with its slash, or null when it is no command.
+ * Enter is never pressed. `written` is the text with its slash, or null when it is no command.
+ *
+ * While the agent works (`busy`) a question of it can come up at any moment, and a letter could
+ * answer it. Then only the slash is typed, once, to read the whole list, which is searched here.
  */
-export function useSlashMenu(sessionId: string, cli: ReplyCli, query: string | null) {
+export function useSlashMenu(sessionId: string, cli: ReplyCli, written: string | null, busy: boolean) {
+  const [, setReads] = useState(0);
+  const known = busy ? wholeOf(sessionId) : null;
+  const query = written === null || known ? null : busy ? "/" : written;
+  const [why, setWhy] = useState<NoSlashMenu | null>(null);
   const [menu, setMenu] = useState<SlashMenu | null>(null);
   const menuRef = useRef<SlashMenu | null>(null);
   /** What this has written into the terminal. */
@@ -44,14 +69,24 @@ export function useSlashMenu(sessionId: string, cli: ReplyCli, query: string | n
   }, [write]);
 
   useEffect(() => {
+    setWhy(null);
     if (query === null) return void takeBack();
-    if (typedRef.current === "") {
+    // Not over the user's own text, and not into a question or a list.
+    const inTheWay = (): NoSlashMenu | null => {
+      if (typedRef.current !== "") return null;
       const screen = terminalText(sessionId);
-      // Not over the user's own text, and not into a question or a list.
-      if (!boxIsEmpty(sessionId, cli) || listIsOpen(screen) || readQuestion(screen, cli)) return;
-    }
-    at.current = { row: 0, bigSteps: true, waitsUntil: 0, ended: false };
-    write(query).catch(() => (typedRef.current = ""));
+      if (listIsOpen(screen) || readQuestion(screen, cli)) return "question";
+      return boxIsEmpty(sessionId, cli) ? null : boxText(screenLines(sessionId), cli) ? "draft" : "unread";
+    };
+    let begun = false;
+    const begin = () => {
+      const reason = inTheWay();
+      if (reason) return reason;
+      begun = true;
+      at.current = { row: 0, bigSteps: true, waitsUntil: 0, ended: false };
+      write(query).catch(() => (typedRef.current = ""));
+      return null;
+    };
     let fresh = true;
     const look = () => {
       const seen = readSlashMenu(screenLines(sessionId), cli, query);
@@ -78,16 +113,37 @@ export function useSlashMenu(sessionId: string, cli: ReplyCli, query: string | n
         loadMoreRef.current();
       }
     };
+    const started = Date.now();
+    begin();
     const timer = setInterval(() => {
-      if (at.current.row === 0 || at.current.waitsUntil > 0) look();
+      if (!begun) {
+        // What was taken back a moment ago can still be on the screen.
+        const reason = begin();
+        if (reason && Date.now() - started > CLEAR_MS) setWhy(reason);
+        else if (!reason) setWhy(null);
+        return;
+      }
+      const now = at.current;
+      if (now.row === 0 || now.waitsUntil > 0) look();
+      const seen = menuRef.current;
+      if (!busy || !seen || now.waitsUntil > 0) return;
+      if (seen.more === 0 || now.ended || Date.now() - started > WHOLE_MS) {
+        whole.set(sessionId, { menu: seen, at: Date.now() });
+        setReads((n) => n + 1);
+      } else loadMoreRef.current();
     }, LOOK_MS);
     // An answer of the CLI that nothing matches takes the old list away.
     const none = setTimeout(() => fresh && show(null), SETTLE_MS);
+    // Nothing for a whole word is an answer. Nothing for the slash alone is not.
+    const given = setTimeout(() => {
+      if (begun && fresh && (query === "/" || !boxText(screenLines(sessionId), cli)?.text.startsWith(query))) setWhy("unread");
+    }, GIVE_UP_MS);
     return () => {
       clearInterval(timer);
       clearTimeout(none);
+      clearTimeout(given);
     };
-  }, [query, sessionId, cli, write, takeBack]);
+  }, [query, busy, sessionId, cli, write, takeBack]);
 
   useEffect(() => () => void write("").catch(() => {}), [write]);
 
@@ -120,8 +176,10 @@ export function useSlashMenu(sessionId: string, cli: ReplyCli, query: string | n
   loadMoreRef.current = loadMore;
 
   const usable = useMemo(() => {
-    const items = menu?.items.filter((i) => !i.cut) ?? [];
-    return menu && items.length > 0 ? { ...menu, items } : null;
-  }, [menu]);
-  return { menu: usable, loadMore, takeBack };
+    const from = known ?? menu;
+    if (written === null || !from) return null;
+    const items = (busy ? matching(from.items, written) : from.items).filter((i) => !i.cut);
+    return items.length > 0 ? { ...from, items } : null;
+  }, [menu, known, busy, written]);
+  return { menu: usable, why: written === null ? null : why, loadMore, takeBack };
 }

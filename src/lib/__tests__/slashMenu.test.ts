@@ -1,9 +1,10 @@
 import type { Terminal } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
 import type { CliId } from "../clis";
-import { addBelow, readSlashMenu } from "../slashMenu";
+import { addBelow, matching, readSlashMenu } from "../slashMenu";
 import { boxIsEmpty, registerTerminal } from "../terminalText";
 // Screens of Claude Code 2.1.358, Codex 0.180, Copilot 1.0 and omp, with the look of the text in braces.
+import fullScreen from "./screens/fullScreen.json";
 import boxes from "./screens/boxes.json";
 // The same with 34 columns.
 import narrow from "./screens/boxesNarrow.json";
@@ -104,4 +105,21 @@ it("knows how many more Claude Code has, and puts the parts together", () => {
   expect(new Set(both.items.map((i) => i.name)).size).toBe(both.items.length);
   expect(addBelow(both, list)).toBeNull();
   expect(readSlashMenu(plain(boxes.claude.narrow), "claude", "/mo")!.items.find((i) => i.name === "doctor")!.about).toContain("duplicated");
+});
+
+it("reads the list above the box when Claude Code has the whole screen", () => {
+  expect(readSlashMenu(fullScreen.slash, "claude", "/")!.items.slice(0, 2).map((i) => i.name)).toEqual(["add-dir", "auto-mode-setup"]);
+  expect(readSlashMenu(fullScreen.mo, "claude", "/mo")!.items.map((i) => i.name)).toEqual(["model", "mobile", "mo-helper"]);
+});
+
+it("does not take a message in the conversation for a command", () => {
+  const rule = "─".repeat(40);
+  expect(readSlashMenu(["❯ /model", "  done", "", rule, "❯ /zzz", rule, "  status"], "claude", "/zzz")).toBeNull();
+  expect(readSlashMenu(["❯ /model", rule, "❯ /zzz", rule], "claude", "/zzz")).toBeNull();
+});
+
+it("searches a list that was read before", () => {
+  const items = ["add-dir", "memory", "cave:more", "mobile", "remove"].map((name) => ({ name, about: "" }));
+  expect(matching(items, "/mo").map((i) => i.name)).toEqual(["cave:more", "mobile", "memory", "remove"].filter((n) => n.includes("mo")));
+  expect(matching(items, "/").length).toBe(5);
 });

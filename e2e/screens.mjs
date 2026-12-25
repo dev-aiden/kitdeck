@@ -474,6 +474,63 @@ await Promise.all([
     ok("a list that it opens is shown in the terminal", await until(() => t.button("Terminal").getAttribute("aria-pressed").then((p) => p === "true"), 4));
   }),
 
+  // Claude Code lists the commands above its box when it has the whole screen. While it works only the slash is typed.
+  test("slash-full-screen", { setup: `const line = "─".repeat(60); let text = ""; const all = ["add-dir", "compact", "mobile", "model"];
+    const draw = () => { const list = text.startsWith("/") ? all.filter((c) => c.startsWith(text.slice(1))) : []; return "\\x1b[2J\\x1b[H❯ hello\\r\\n\\r\\n⏺ Hi\\r\\n\\r\\n" + list.map((c, i) => (i ? "    /" : "  ❯ /") + c.padEnd(20) + "About " + c + "\\r\\n").join("") + line + "\\r\\n❯ " + text + "\\r\\n" + line + "\\r\\n  auto mode on"; };
+    window.__demo.screens.s3 = draw(); window.__typed = () => text; window.__keys = "";
+    const quick = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "write_session" && a.sessionId === "s3" && !a.data.startsWith("\\x1b[?")) { window.__keys += a.data; for (const k of a.data.match(/\\x1b\\[.|./gs) ?? []) if (k === "\\x7f") text = text.slice(0, -1); else if (k.length === 1) text += k; setTimeout(() => window.__demo.out("s3", draw()), 20); return null; } return quick(c, a, ...r); };` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN);
+    const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+    const options = async () => (await page.getByRole("option").allInnerTexts()).map((o) => o.trim().split("\n")[0]);
+    await box.click();
+    await box.pressSequentially("/mo", { delay: 60 });
+    ok("reads the list above the box", await until(async () => (await options()).join() === "/mobile,/model"), await options());
+    await box.fill("");
+    await until(() => page.evaluate(() => window.__typed() === ""));
+    await page.evaluate(() => { window.__keys = ""; window.__demo.status("s3", "working"); });
+    await box.pressSequentially("/mo", { delay: 60 });
+    ok("lists them while the agent works", await until(async () => (await options()).join() === "/mobile,/model", 6), await options());
+    ok("types only the slash then", await page.evaluate(() => /^[/\x7f]*$|^\/(\x1b\[B|\x7f)*$/.test(window.__keys)), await page.evaluate(() => JSON.stringify(window.__keys)));
+    await box.fill("");
+    await page.waitForTimeout(400);
+    await page.evaluate(() => { window.__demo.status("s3", "done"); window.__demo.out("s3", "\x1b[2J\x1b[Hsomething else"); });
+    await page.waitForTimeout(300);
+    await box.pressSequentially("/m", { delay: 60 });
+    ok("says why there is no list", await until(() => page.getByRole("status").filter({ hasText: "couldn't be read" }).isVisible(), 6));
+  }),
+
+  test("new-task", { setup: `const quick = window.__TAURI_INTERNALS__.invoke; window.__tries = 0; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "read_replies") return null; if (c === "spawn_session") { window.__sid = JSON.stringify(a).match(/sess-[a-z0-9-]+/)[0]; return null; } if (a?.sessionId && a.sessionId === window.__sid) { if (c === "prompt_session") { window.__tries++; if (!window.__ready) throw "reynr:prompt-unknown"; window.__sent = a.text; return null; } } return quick(c, a, ...r); };` }, async (t) => {
+    const { page, ok } = t;
+    await page.locator("aside").first().getByRole("button", { name: /New task/i }).first().click();
+    const dialog = page.locator(".reynr-overlay .reynr-dialog");
+    await dialog.getByRole("radio", { name: /Claude Code/ }).click();
+    await dialog.locator(".reynr-btn-primary").last().click();
+    const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+    ok("opens as a chat", await until(() => box.isVisible()));
+    ok("with the cursor in the box", await until(() => box.evaluate((e) => e === document.activeElement)));
+    const line = "─".repeat(40);
+    await page.evaluate(() => window.__demo.out(window.__sid, "\x1b[2J\x1b[H Trust this folder?\r\n ❯ No, exit\r\n   Yes, I trust this folder"));
+    ok("a question before the first message is shown in the terminal", await until(async () => !(await box.isVisible())));
+    await page.evaluate((l) => window.__demo.out(window.__sid, "\x1b[2J\x1b[H" + l + "\r\n❯ \r\n" + l), line);
+    ok("and the chat comes back after it", await until(() => box.isVisible()));
+    await page.waitForTimeout(300);
+    await page.keyboard.type("first words");
+    await page.keyboard.press("Enter");
+    ok("waits for the agent to start", await until(() => page.getByRole("status").filter({ hasText: "is starting" }).isVisible()));
+    await page.evaluate(() => { window.__ready = true; });
+    ok("and sends it then", await until(async () => (await page.evaluate(() => window.__sent)) === "first words"), await page.evaluate(() => window.__tries));
+  }),
+
+  test("table", { setup: `window.__demo.talk = [{ prompt: "List", reply: "| | What | How | Good when |\\n|---|---|---|---|\\n| 18 | Tell the agent about it | " + "Have a file changed and undo it, then press the button below the answer. ".repeat(3) + " | " + "Text with the file name is in the box, and it is shown in the chat as well. ".repeat(3) + " |", at: new Date(1767000000000).toISOString(), ended: new Date(1767000060000).toISOString(), tools: 0, steps: [], helpers: [], from: 0 }];` }, async (t) => {
+    await t.row("s3").click();
+    await t.button("Chat").click();
+    const cell = t.page.locator(".reynr-prose td").first();
+    await cell.waitFor();
+    const lines = await cell.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; });
+    t.ok("a number stays on one line", lines === 1, lines);
+  }),
+
   // A password is not shown, so nobody sees that the keyboard is set to Korean.
   test("password", { setup: `window.__demo.screens.s3 = "$ sudo true\\r\\nPassword:";` }, async (t) => {
     const { page, ok } = t;
@@ -510,7 +567,10 @@ await Promise.all([
     const pinTurn = async (n) => { const a = page.locator(`article[data-from="${n}"]`); await a.hover(); await a.getByRole("button", { name: "Pin to the top" }).click(); };
     const more = page.getByRole("button", { name: "Show earlier messages" });
     while (!(await page.locator('article[data-from="300"]').count())) { await more.click(); await page.waitForTimeout(150); }
+    const drawn = (n) => page.locator(`article[data-from="${n}"]`).getByRole("button", { name: "Pin to the top" }).locator("svg").evaluate((e) => getComputedStyle(e).fill + getComputedStyle(e).color);
+    const empty = await drawn(300);
     await pinTurn(300);
+    ok("the pressed pin looks different", empty.startsWith("none") && !(await drawn(300)).startsWith("none"), [empty, await drawn(300)]);
     ok("shows its title", (await line.innerText()).trim().endsWith("Answer 3"), await line.innerText());
     await pinTurn(1200);
     ok("another one takes its place", (await line.count()) === 1 && (await line.innerText()).trim().endsWith("Answer 12"));

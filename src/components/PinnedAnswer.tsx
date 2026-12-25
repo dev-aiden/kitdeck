@@ -62,7 +62,7 @@ export function PinnedAnswer({
             title={open ? tr(lang, "접기", "Collapse") : tr(lang, "펼치기", "Expand")}
             className="h-full min-w-0 flex-1 flex items-center gap-2.5 text-left"
           >
-            <LineIcon name="pin" className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
+            <LineIcon name="pin" className="w-3.5 h-3.5 shrink-0 fill-current text-blue-300" />
             <span className="sr-only">{tr(lang, "고정한 답변", "Pinned answer")}</span>
             <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-200">{firstLine(text)}</span>
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={`w-3.5 h-3.5 mr-1 shrink-0 text-zinc-500 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>

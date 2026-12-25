@@ -41,6 +41,7 @@ import {
 import { AGENT_CLIS, installCommand, remoteCommand, type CliId } from "./lib/clis";
 import { ActivityStrip } from "./components/Activity";
 import { InstallDialog } from "./components/InstallDialog";
+import { StartWatch } from "./lib/startScreen";
 import { savePin } from "./lib/pinnedAnswer";
 import { forgetConversation } from "./lib/useConversation";
 import { forgetPlace } from "./lib/chatPlace";
@@ -287,6 +288,8 @@ export default function App() {
       .catch(() => {});
   }, []);
 
+  /** Set below, where the views are kept. */
+  const openAsChatRef = useRef<(session: Pick<TerminalSession, "id" | "command">) => void>(() => {});
   const addSessions = useCallback(
     (metas: SessionMeta[], prepare: (list: TerminalSession[]) => TerminalSession[]) => {
       const { sessions: found, newProjects } = sessionsFromMetas(
@@ -590,6 +593,7 @@ export default function App() {
         status: "idle",
         statusMessage: worktreeBranch ?? null,
       };
+      openAsChatRef.current(next);
       setSessions((prev) => [...prev, next]);
       setActiveProjectId(proj.id);
 
@@ -634,6 +638,8 @@ export default function App() {
         statusMessage: null,
       };
 
+      openAsChatRef.current(primarySession);
+      openAsChatRef.current(secondarySession);
       setSessions((prev) => [...prev, primarySession, secondarySession]);
       setActiveProjectId(proj.id);
       setActiveSessionByProject((prev) => ({ ...prev, [proj.id]: primaryId }));
@@ -856,6 +862,7 @@ export default function App() {
         status: "idle",
         statusMessage: null,
       };
+      openAsChatRef.current(next);
       setSessions((prev) => [...prev, next]);
       setActiveProjectId(QUICK_CHAT_PROJECT_ID);
       const currentPrimary = activeSessionByProject[QUICK_CHAT_PROJECT_ID];
@@ -983,7 +990,19 @@ export default function App() {
       (s) => (s.status === "working" || s.status === "blocked") && normalizePathKey(s.cwd) === normalizePathKey(path)
     );
   const openNamed = (path: string, line?: number) => fileTabs.open(path, !line && hasPreview(path) ? "preview" : "edit", line);
+  /** New tasks until their CLI can take a message, and whether it asks something before that. */
+  const [starting, setStarting] = useState<ReadonlyMap<string, "loading" | "asks">>(new Map());
+  const setStart = useCallback((sessionId: string, state: "loading" | "asks" | null) => {
+    setStarting((prev) => {
+      if ((prev.get(sessionId) ?? null) === state) return prev;
+      const next = new Map(prev);
+      if (state) next.set(sessionId, state);
+      else next.delete(sessionId);
+      return next;
+    });
+  }, []);
   const showAnswers = useCallback((sessionId: string, on: boolean) => {
+    setStart(sessionId, null);
     setAnswerViews((prev) => {
       const next = new Set(prev);
       if (on) next.add(sessionId);
@@ -991,7 +1010,12 @@ export default function App() {
       return next;
     });
     if (!on) setFocusTick((n) => n + 1);
-  }, []);
+  }, [setStart]);
+  openAsChatRef.current = ({ id, command }) => {
+    if (!replyCli(command)) return;
+    showAnswers(id, true);
+    setStart(id, "loading");
+  };
   // Elsewhere the webview would offer its own menu, with "Reload" in it. Text keeps copy and paste.
   useEffect(() => {
     const block = (e: MouseEvent) => {
@@ -1587,7 +1611,6 @@ export default function App() {
                 if (!guideAgent) return;
                 setActiveProjectId(guideAgent.projectId);
                 setActiveSessionByProject((prev) => ({ ...prev, [guideAgent.projectId]: guideAgent.id }));
-                showAnswers(guideAgent.id, false);
                 showTerminal();
               }}
               onShowTask={(task) => {
@@ -1745,7 +1768,7 @@ export default function App() {
               activeWorkspaceId === s.projectId && s.id === effectiveSecondaryId;
             const isVisible = isPrimary || isSecondary;
             const cli = replyCli(s.command);
-            const answers = cli !== null && answerViews.has(s.id);
+            const answers = cli !== null && answerViews.has(s.id) && starting.get(s.id) !== "asks";
             const otherSessions = activeWorkspaceId
               ? activeProjectSessions.filter((item) => item.id !== activeSessionId)
               : [];
@@ -2001,6 +2024,19 @@ export default function App() {
                   onUrlDetected={(url) => handleUrlDetected(s.id, url)}
                   menu={() => paneMenu(s)}
                 />
+                {cli && starting.has(s.id) && (
+                  <StartWatch
+                    sessionId={s.id}
+                    cli={cli}
+                    working={s.status === "working"}
+                    onAsks={() => setStart(s.id, "asks")}
+                    onReady={() => {
+                      setStart(s.id, "loading");
+                      if (starting.get(s.id) === "asks") setFocusTick((n) => n + 1);
+                    }}
+                    onDone={() => setStart(s.id, null)}
+                  />
+                )}
                 {/* Covers the terminal, which keeps running at the same size underneath. */}
                 {answers && isVisible && (
                   <Suspense fallback={null}>
