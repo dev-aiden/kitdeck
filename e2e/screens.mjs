@@ -325,12 +325,13 @@ await Promise.all([
   }),
 
   // The changed files of earlier answers come in later and must not push away what is being read.
-  ...["done", "working"].map((status) =>
-    test(`chat-place-changes-${status}`, { setup: `window.__demo.metas[2].status.status = "${status}"; const m = structuredClone(window.__demo.metas[0]); m.session_id = "d1"; m.project_id = "p2"; m.cwd = "/Users/me/projects/docs"; window.__demo.metas.push(m);
+  // Long questions also get a "Show all" line then.
+  ...[["done", 1, 1], ["working", 1, 1], ["long", 14, 30]].map(([name, lines, parts, status = name === "long" ? "done" : name]) =>
+    test(`chat-place-changes-${name}`, { setup: `const LINES = ${lines}, PARTS = ${parts}; window.__demo.metas[2].status.status = "${status}"; const m = structuredClone(window.__demo.metas[0]); m.session_id = "d1"; m.project_id = "p2"; m.cwd = "/Users/me/projects/docs"; window.__demo.metas.push(m);
       const D = window.__demo, now = Date.now(), base = D.turns[0]; D.turns = []; D.talk = [];
       for (let i = 0; i < 6; i++) { const from = now - (60 - i * 8) * 6e4, to = from + 6e4;
         D.turns.unshift({ ...structuredClone(base), id: "x" + i, commit: "x" + i, ref_name: "refs/reynr/turns/x" + i, created_at: Math.floor(to / 1000), turn: { ...base.turn, session: "s3", started_ms: from, ended_ms: to } });
-        D.talk.push({ prompt: "Question " + (i + 1) + "\\nsecond line", reply: "Answer " + (i + 1), at: new Date(from).toISOString(), ended: new Date(to).toISOString(), tools: 0, steps: [], helpers: [], from: i * 100 }); }
+        D.talk.push({ prompt: "Question " + (i + 1) + "\\nanother line".repeat(LINES), reply: Array(PARTS).fill("Answer " + (i + 1)).join("\\n\\n"), at: new Date(from).toISOString(), ended: new Date(to).toISOString(), tools: 0, steps: [], helpers: [], from: i * 100 }); }
       const quick = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, ...a) => { if (/checkpoint/.test(c)) await new Promise((r) => setTimeout(r, 250)); return quick(c, ...a); };` }, async (t) => {
       const { page, ok } = t;
       await chat(t, EN, "working");
@@ -344,14 +345,26 @@ await Promise.all([
       const first = await settled();
       ok("the files are listed", first.files >= 5, first);
       ok("opens at the last question and answer", first.y >= -4 && (first.y < 4 || first.left < 4), first);
-      for (const by of [0, -500]) {
+      for (const by of [0, 9000, -500]) {
         if (by) { await page.locator(".reynr-chat").hover(); await page.mouse.wheel(0, by); await page.waitForTimeout(500); }
         const before = await at();
         await t.row("d1").click();
         await page.waitForTimeout(500);
         await t.row("s3").click();
         const after = await settled();
-        ok(`comes back to the same place (${by})`, Math.abs(after.y - before.y) < 4, { before, after });
+        if (by === 9000) {
+          // Right after coming back, something is sent: that is shown then, not the place from before.
+          await t.row("d1").click();
+          await t.row("s3").click();
+          const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+          await box.fill("a\nb\nc\nd");
+          await box.press("Enter");
+          await page.waitForTimeout(700);
+          const seen = await page.evaluate(() => { const b = document.querySelector(".reynr-chat").getBoundingClientRect(); const l = [...document.querySelectorAll(".reynr-chat article")].pop().getBoundingClientRect(); return { top: Math.round(l.top - b.top), view: Math.round(b.height), sent: document.querySelectorAll(".reynr-chat article:not([data-from])").length }; });
+          ok("what is sent then comes into view", seen.sent === 1 && seen.top >= -4 && seen.top < seen.view - 20, seen);
+          await page.waitForTimeout(8500);
+        }
+        ok(`comes back to the same place (${by})`, Math.abs(after.y - before.y) < 4 && (by !== 9000 || after.left < 2), { before, after });
       }
     })
   ),

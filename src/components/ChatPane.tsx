@@ -10,7 +10,7 @@ import type { UiLanguage } from "../lib/settings";
 import type { AgentStatus } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
 import { QuestionCard } from "./QuestionCard";
-import { keepPlace, returnToPlace } from "../lib/chatPlace";
+import { keepPlace, wayBack } from "../lib/chatPlace";
 import { sendNow } from "../lib/sendNow";
 import { keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
 import { readEarlier, useConversation } from "../lib/useConversation";
@@ -18,6 +18,13 @@ import { readEarlier, useConversation } from "../lib/useConversation";
 const REFRESH_MS = 3000;
 /** How long after opening the changed files may still come in. */
 const OPENING_MS = 5000;
+
+/** Where the chat was opened. Done again while its parts come in, until the reader scrolls. */
+interface Opened {
+  put: () => void;
+  top: number;
+  until: number;
+}
 
 export interface ChatPaneProps {
   lang: UiLanguage;
@@ -70,26 +77,32 @@ export default function ChatPane({
   // Opened during work, it shows what is being written now, as the terminal did.
   const followRef = useRef(working);
   const openedRef = useRef(false);
-  /** Just opened at the last question, and not scrolled since. */
-  const openedAt = useRef<{ top: number; until: number } | null>(null);
+  const lastAnswer = useRef(0);
+  lastAnswer.current = turns[turns.length - 1]?.reply.length ?? 0;
+  /** Just opened, and not scrolled since. */
+  const openedAt = useRef<Opened | null>(null);
   useEffect(() => {
     if (!lastPrompt) return;
     const first = !openedRef.current;
     openedRef.current = true;
     const page = scrollRef.current;
     if (first && page) {
-      if (returnToPlace(sessionId, lastPrompt, page, followRef.current)) {
-        followRef.current = false;
-        return;
-      }
-      if (followRef.current) {
+      const back = wayBack(sessionId, lastPrompt, lastAnswer.current, followRef.current);
+      if (!back && followRef.current) {
         page.scrollTop = page.scrollHeight;
         return;
       }
+      followRef.current = false;
+      const put = () => {
+        if (!back?.(page)) lastRef.current?.scrollIntoView({ block: "start" });
+      };
+      put();
+      openedAt.current = { put, top: page.scrollTop, until: Date.now() + OPENING_MS };
+      return;
     }
     followRef.current = false;
+    openedAt.current = null;
     lastRef.current?.scrollIntoView({ block: "start" });
-    if (first && page) openedAt.current = { top: page.scrollTop, until: Date.now() + OPENING_MS };
   }, [lastPrompt, sessionId]);
 
   // Shown until the CLI has written the question to its record.
@@ -104,9 +117,15 @@ export default function ChatPane({
   const pending = stillPending(sent, turns);
   const starting = pending.some((m) => !m.waiting);
   const pendingRef = useRef<HTMLElement | null>(null);
+  const seenPending = useRef(pending.length);
   useEffect(() => {
-    if (pending.length === 0) return;
-    pendingRef.current?.scrollIntoView({ block: starting ? "start" : "end" });
+    if (pending.length === 0) return void (seenPending.current = 0);
+    // One that still waited when the chat was left does not take the reader away from their place.
+    if (starting || pending.length > seenPending.current) {
+      openedAt.current = null;
+      pendingRef.current?.scrollIntoView({ block: starting ? "start" : "end" });
+    }
+    seenPending.current = pending.length;
     // Commands like /clear never get an answer.
     if (status === "working" || status === "blocked") return;
     const timer = setTimeout(() => setSent([]), 8000);
@@ -135,6 +154,7 @@ export default function ChatPane({
   const move = useCallback((direction: -1 | 1) => {
     const page = scrollRef.current;
     if (!page) return;
+    openedAt.current = null;
     const top = page.getBoundingClientRect().top;
     // The one being read is within a few pixels of the top; go past it.
     const starts = [...page.querySelectorAll("article")].filter((a) => {
@@ -185,7 +205,7 @@ export default function ChatPane({
         )}
         <div ref={scrollRef} onScroll={() => {
             note();
-            if (scrollRef.current) keepPlace(sessionId, lastPrompt, scrollRef.current);
+            if (scrollRef.current) keepPlace(sessionId, lastPrompt, lastAnswer.current, scrollRef.current);
           }} className="reynr-chat flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]">
           <div className="max-w-[720px] mx-auto px-7">
             {replies?.more && (
@@ -346,7 +366,7 @@ function useReadingPlace(
   shown: boolean,
   asking: boolean,
   follow: RefObject<boolean>,
-  opened: RefObject<{ top: number; until: number } | null>
+  opened: RefObject<Opened | null>
 ) {
   const askingRef = useRef(asking);
   askingRef.current = asking;
@@ -396,6 +416,13 @@ function useReadingPlace(
     const watch = new ResizeObserver(() => {
       if (page.clientHeight === 0) return;
       const now = sizeOf(page);
+      if (opened.current && Date.now() < opened.current.until) {
+        opened.current.put();
+        opened.current.top = page.scrollTop;
+        size.current = now;
+        note();
+        return;
+      }
       // A new answer makes the page longer without moving what is being read.
       if (size.current && size.current !== now) {
         const start = [...page.querySelectorAll("article")].pop();
@@ -405,10 +432,7 @@ function useReadingPlace(
           page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
         }
       } else if (follow.current) page.scrollTop = page.scrollHeight;
-      else if (opened.current && Date.now() < opened.current.until) {
-        [...page.querySelectorAll("article")].pop()?.scrollIntoView({ block: "start" });
-        opened.current.top = page.scrollTop;
-      } else if (size.current && anchor.current?.part.isConnected) {
+      else if (size.current && anchor.current?.part.isConnected) {
         const { part, y } = anchor.current;
         const moved = part.getBoundingClientRect().top - page.getBoundingClientRect().top - y;
         if (Math.abs(moved) > 1) page.scrollTop += moved;
