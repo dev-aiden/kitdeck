@@ -472,6 +472,31 @@ await Promise.all([
     ok("a list that it opens is shown in the terminal", await until(() => t.button("Terminal").getAttribute("aria-pressed").then((p) => p === "true"), 4));
   }),
 
+  // A password is not shown, so nobody sees that the keyboard is set to Korean.
+  test("password", { setup: `window.__demo.screens.s3 = "$ sudo true\\r\\nPassword:";` }, async (t) => {
+    const { page, ok } = t;
+    await t.row("s3").click();
+    const note = page.getByRole("status").filter({ hasText: "Korean letters" });
+    const input = page.locator(".xterm-helper-textarea").filter({ visible: true }).first();
+    await page.locator(".xterm-screen").filter({ visible: true }).first().click();
+    await page.waitForTimeout(500);
+    const sizes = (await t.calls("resize_session")).length;
+    await page.keyboard.type("abc");
+    await page.waitForTimeout(300);
+    ok("quiet for Latin letters", (await note.count()) === 0);
+    await input.pressSequentially("ㅁ");
+    ok("tells about Korean ones", await until(async () => (await note.count()) === 1));
+    ok("the terminal keeps its size", (await t.calls("resize_session")).length === sizes);
+    ok("changes nothing that is typed", (await t.calls("write_session")).map((c) => c.data).join("").endsWith("abcㅁ"), await t.calls("write_session"));
+    await t.look?.("password");
+    await page.keyboard.press("Control+u");
+    ok("goes when it is cleared", await until(async () => (await note.count()) === 0));
+    await page.evaluate(() => window.__demo.out("s3", "\r\n$ "));
+    await input.pressSequentially("ㅁ");
+    await page.waitForTimeout(400);
+    ok("only for passwords", (await note.count()) === 0);
+  }),
+
   // An answer pinned long ago is read again from the file, and gone back to, after a restart.
   test("pin", { setup: `window.__demo.tail = 4; window.__demo.metas[2].command = "claude"; window.__demo.metas[2].status.status = "done"; window.__demo.talk = Array.from({ length: 16 }, (_, i) => ({ prompt: "Question " + i, reply: "## Answer " + i + "\\n\\n" + "Some words about it.\\n\\n".repeat(8), at: new Date(1767000000000 + i * 6e5).toISOString(), ended: new Date(1767000060000 + i * 6e5).toISOString(), from: i * 100, tools: 0, steps: [], helpers: [] }));` }, async (t) => {
     const { page, ok } = t;

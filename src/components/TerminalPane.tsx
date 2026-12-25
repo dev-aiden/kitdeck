@@ -11,6 +11,7 @@ import { matchShortcut, showChord } from "../lib/shortcuts";
 import { attachColorNotice } from "../lib/colorNotice";
 import { attachEnterKeys } from "../lib/enterKeys";
 import { attachHangulInput } from "../lib/hangulInput";
+import { attachPasswordHint } from "../lib/passwordHint";
 import { terminalTheme, type PaletteId } from "../lib/themes";
 import { insertText, markEntered, registerTerminal, replyCli } from "../lib/terminalText";
 import { assumeSent, outputMeansWork } from "../lib/workGuess";
@@ -135,6 +136,8 @@ export function TerminalPane({
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  /** Where Korean letters are going into a password, below the cursor. */
+  const [koreanAt, setKoreanAt] = useState<{ y: number } | null>(null);
   const [exitedCode, setExitedCode] = useState<number | null | undefined>(undefined);
 
   useEffect(() => {
@@ -208,6 +211,7 @@ export function TerminalPane({
     const mac = isMacOS();
     const windows = isWindows();
     const hangul = attachHangulInput(term, container);
+    const passwordHint = attachPasswordHint(term, setKoreanAt);
     const isClaude = () => replyCli(runsNowRef.current) === "claude";
     // What it asked the terminal when it started may be too far back to be read again.
     const askedBefore = () => reattached && isClaude();
@@ -515,6 +519,7 @@ export function TerminalPane({
       resizeObserver.disconnect();
       unregister();
       hangul.dispose();
+      passwordHint.dispose();
       enterKeys.dispose();
       colorNotice.dispose();
       colorNoticeRef.current = null;
@@ -714,7 +719,20 @@ export function TerminalPane({
         onMouseDownCapture={(e) => isMenuClick(e) && e.stopPropagation()}
         onContextMenuCapture={openTerminalMenu}
       >
-        <div ref={containerRef} className="flex-1 min-h-0 min-w-0 overflow-hidden" />
+        <div className="relative flex-1 min-h-0 min-w-0 flex flex-col">
+          <div ref={containerRef} className="flex-1 min-h-0 min-w-0 overflow-hidden" />
+          {koreanAt && (
+            <p
+              role="status"
+              className="reynr-popover absolute z-10 left-0 max-w-full px-3 py-2 text-xs text-zinc-200 pointer-events-none"
+              style={koreanAt.y > 0.8 ? { bottom: `calc(${(1 - koreanAt.y) * 100}% + 2.2em)` } : { top: `calc(${koreanAt.y * 100}% + 4px)` }}
+            >
+              {isWindows()
+                ? tr(lang, "한글로 입력되고 있습니다. 지우고 영문으로 바꿔 다시 입력하세요.", "You are typing Korean letters. Erase them, switch to English and type again.")
+                : tr(lang, "한글로 입력되고 있습니다. Ctrl+U로 지우고 영문으로 바꿔 다시 입력하세요.", "You are typing Korean letters. Clear them with Ctrl+U, switch to English and type again.")}
+            </p>
+          )}
+        </div>
       </div>
 
       {exitedCode !== undefined && (
