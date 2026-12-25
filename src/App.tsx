@@ -11,6 +11,7 @@ import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./components
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
 import { HandOffDialog } from "./components/HandOffDialog";
 import { MoveDialog } from "./components/MoveDialog";
+import { moveDraft } from "./components/Composer";
 import { FirstRunGuide } from "./components/FirstRunGuide";
 import { saveJson } from "./lib/storage";
 import { HistoryPanel } from "./components/HistoryPanel";
@@ -1285,7 +1286,9 @@ export default function App() {
       status: "idle",
       statusMessage: null,
     };
-    if (answerViews.has(s.id)) showAnswers(id, true);
+    moveDraft(s.id, id);
+    // The project folder may have to be trusted first.
+    if (answerViews.has(s.id)) openAsChatRef.current(next);
     closeSession(s.id);
     setSessions((prev) => [...prev, next]);
     setActiveProjectId(projectId);
@@ -2052,6 +2055,7 @@ export default function App() {
                       jump={jump?.sessionId === s.id ? jump : null}
                       focusRequest={s.id === activeSessionId && !fileTabs.active && !dialogOpen ? focusTick : null}
                       scale={fontSize / DEFAULT_SETTINGS.fontSize}
+                      fresh={starting.has(s.id) && !s.args?.length}
                       onShowTerminal={() => showAnswers(s.id, false)}
                       onRenew={() => setRenewing(true)}
                       onOpenChange={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}
@@ -2539,6 +2543,7 @@ export default function App() {
           onAddProject={async () => (await pickProject())?.id ?? null}
           onMove={(projectId, conversation) => moveToProject(dialogSession, projectId, conversation)}
           onClose={closeSessionDialog}
+          fresh={starting.has(dialogSession.id) && !dialogSession.args?.length}
         />
       )}
       {dialogSession && sessionDialog?.kind === "remote" && (

@@ -21,10 +21,12 @@ export interface MoveDialogProps {
   /** `conversation` is undefined when it can't be told which one the task shows. */
   onMove: (projectId: string, conversation: string | undefined) => Promise<void>;
   onClose: () => void;
+  /** Just started, and nothing was asked yet: there is no conversation to take along. */
+  fresh: boolean;
 }
 
 /** Take a quick question to a project, with its conversation. */
-export function MoveDialog({ lang, session, projects, into, onAddProject, onMove, onClose }: MoveDialogProps) {
+export function MoveDialog({ lang, session, projects, into, onAddProject, onMove, onClose, fresh }: MoveDialogProps) {
   const [target, setTarget] = useState(into ?? projects[0]?.id ?? null);
   // Undefined while it is being looked for.
   const [conversation, setConversation] = useState<string | null | undefined>(undefined);
@@ -36,12 +38,13 @@ export function MoveDialog({ lang, session, projects, into, onAddProject, onMove
   const name = AGENT_CLIS.find((c) => c.id === cli)?.name;
 
   useEffect(() => {
+    if (fresh) return;
     let cancelled = false;
     void shownConversations([session]).then((found) => !cancelled && setConversation(found.get(session.id) ?? null));
     return () => {
       cancelled = true;
     };
-  }, [session.id]);
+  }, [session.id, fresh]);
 
   const move = async () => {
     if (!target || busy) return;
@@ -57,14 +60,16 @@ export function MoveDialog({ lang, session, projects, into, onAddProject, onMove
   };
 
   /** Never let it look like the usual move when the conversation stays behind. */
-  const lost = cli !== null && conversation === null;
+  const lost = cli !== null && !fresh && conversation === null;
   const what = !cli
     ? tr(
         lang,
         "이 터미널을 닫고 프로젝트 폴더에서 새로 엽니다. 실행 중인 프로그램은 종료됩니다.",
         "Closes this terminal and opens a new one in the project folder. A program running in it ends."
       )
-    : lost
+    : fresh
+      ? tr(lang, `${name}를 프로젝트 폴더에서 다시 엽니다.`, `Opens ${name} again in the project folder.`)
+      : lost
       ? tr(
           lang,
           `지금 대화를 찾지 못해 함께 옮길 수 없습니다. 계속하면 이 작업을 닫고 프로젝트에서 새 대화를 시작합니다.`,
@@ -135,7 +140,7 @@ export function MoveDialog({ lang, session, projects, into, onAddProject, onMove
           </button>
           <button
             type="button"
-            disabled={!target || busy || (cli !== null && conversation === undefined)}
+            disabled={!target || busy || (cli !== null && !fresh && conversation === undefined)}
             onClick={() => void move()}
             className={lost ? "reynr-btn-soft" : "reynr-btn-primary"}
           >

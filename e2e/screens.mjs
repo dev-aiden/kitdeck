@@ -508,6 +508,7 @@ await Promise.all([
     await dialog.locator(".reynr-btn-primary").last().click();
     const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
     ok("opens as a chat", await until(() => box.isVisible()));
+    ok("nothing sends the user to the terminal", (await page.getByRole("button", { name: "Go to the terminal" }).count()) === 0);
     ok("with the cursor in the box", await until(() => box.evaluate((e) => e === document.activeElement)));
     const line = "─".repeat(40);
     await page.evaluate(() => window.__demo.out(window.__sid, "\x1b[2J\x1b[H Trust this folder?\r\n ❯ No, exit\r\n   Yes, I trust this folder"));
@@ -520,6 +521,26 @@ await Promise.all([
     ok("waits for the agent to start", await until(() => page.getByRole("status").filter({ hasText: "is starting" }).isVisible()));
     await page.evaluate(() => { window.__ready = true; });
     ok("and sends it then", await until(async () => (await page.evaluate(() => window.__sent)) === "first words"), await page.evaluate(() => window.__tries));
+  }),
+
+  // Nothing was asked yet, so nothing can be lost.
+  test("quick-fresh", { lang: "ko", setup: `const quick = window.__TAURI_INTERNALS__.invoke; window.__spawned = []; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "read_replies") return null; if (c === "spawn_session") { window.__spawned.push(JSON.stringify(a)); return null; } return quick(c, a, ...r); };` }, async (t) => {
+    const { page, ok } = t;
+    await page.locator("aside").first().getByRole("button", { name: "Claude에게 바로 질문" }).click();
+    const box = page.locator(".reynr-composer textarea").filter({ visible: true });
+    await box.waitFor();
+    await box.fill("먼저 적은 글");
+    const id = await page.evaluate(() => window.__spawned.at(-1).match(/sess-[a-z0-9-]+/)[0]);
+    await t.drag(id, "p2", { drop: false });
+    const row = await t.row("p2").boundingBox();
+    await page.mouse.move(row.x + 60, row.y + 14, { steps: 3 });
+    await page.mouse.up();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    ok("does not warn", (await dialog.getByRole("alert").count()) === 0 && !(await dialog.innerText()).includes("찾지 못해"), await dialog.innerText());
+    await dialog.getByRole("button", { name: "옮기기", exact: true }).click();
+    ok("starts it in the project", await until(() => page.evaluate(() => window.__spawned.length === 2 && window.__spawned[1].includes("docs"))), await page.evaluate(() => window.__spawned));
+    ok("as a chat with what was written", await until(async () => (await box.inputValue()) === "먼저 적은 글"));
   }),
 
   test("table", { setup: `window.__demo.talk = [{ prompt: "List", reply: "| | What | How | Good when |\\n|---|---|---|---|\\n| 18 | Tell the agent about it | " + "Have a file changed and undo it, then press the button below the answer. ".repeat(3) + " | " + "Text with the file name is in the box, and it is shown in the chat as well. ".repeat(3) + " |", at: new Date(1767000000000).toISOString(), ended: new Date(1767000060000).toISOString(), tools: 0, steps: [], helpers: [], from: 0 }];` }, async (t) => {
@@ -630,9 +651,30 @@ await Promise.all([
     await page.waitForTimeout(400);
     const again = await grow(60);
     ok("again once they are back at the end", again.left < 3, again);
+    await page.evaluate(() => window.__demo.status("s3", "blocked"));
+    await page.waitForTimeout(400);
+    const asks = await grow(62);
+    ok("what was asked stays in view beside a question", asks.question >= -3, asks);
+    await page.evaluate(() => window.__demo.status("s3", "working"));
+    await page.waitForTimeout(400);
+    const goesOn = await grow(64);
+    ok("and the steps are followed after it", goesOn.left < 3, goesOn);
     await page.evaluate(() => window.__demo.status("s3", "done"));
-    const end = await grow(60, Array(50).fill("Done").join("\n\n"));
+    const end = await grow(64, Array(50).fill("Done").join("\n\n"));
     ok("to the end of the answer", end.left < 3, end);
+    // Agents in the background go on after it. The last words are waited for 6 seconds.
+    await page.waitForTimeout(6500);
+    const later = await grow(70, Array(60).fill("Done").join("\n\n"));
+    ok("also when more comes after it is done", later.left < 3, later);
+    // The reader opens something: what they pressed stays where it is.
+    const steps = page.locator(".reynr-chat article").last().locator("button[aria-expanded]").first();
+    await steps.evaluate((b) => b.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(700);
+    const y = () => steps.evaluate((b) => Math.round(b.getBoundingClientRect().top));
+    const before = await y();
+    await steps.click();
+    await page.waitForTimeout(500);
+    ok("opening the steps keeps the place", Math.abs((await y()) - before) < 3, [before, await y()]);
   }),
 
   // An agent's helpers are listed under the box to write in, as wide as it, also with open panes.

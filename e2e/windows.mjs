@@ -175,6 +175,8 @@ async function show(id) {
   await until(() => pane(id).isVisible(), 3);
 }
 async function typeIn(id, text) {
+  // New tasks open as a chat, which covers the terminal.
+  if (await pane(id).locator("[data-chat]").isVisible()) await pane(id).getByRole("button", { name: "터미널", exact: true }).click();
   await pane(id).locator(".xterm-screen").click();
   await page.keyboard.type(text, { delay: 8 });
   await sleep(400);

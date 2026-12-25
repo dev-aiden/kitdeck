@@ -45,6 +45,8 @@ export interface ChatPaneProps {
   focusRequest: number | null;
   /** Text size against the normal one. */
   scale: number;
+  /** Just started, and nothing was asked yet. */
+  fresh: boolean;
   onShowTerminal: () => void;
   onRenew: () => void;
   onOpenChange: (path: string, checkpoint: CheckpointCompare) => void;
@@ -68,6 +70,7 @@ export default function ChatPane({
   jump,
   focusRequest,
   scale,
+  fresh,
   onShowTerminal,
   onRenew,
   onOpenChange,
@@ -123,8 +126,9 @@ export default function ChatPane({
       }
       return;
     }
-    // It comes into view, and once the steps and the answer reach the bottom they are followed.
-    followRef.current = true;
+    // It comes into view, and once the steps and the answer reach the bottom they are followed. An
+    // answer that is there already is read from its start.
+    followRef.current = working;
     openedAt.current = null;
     lastRef.current?.scrollIntoView({ block: "start" });
     if (page) autoTop.current = page.scrollTop;
@@ -208,7 +212,7 @@ export default function ChatPane({
   const onScroll = () => {
     const page = scrollRef.current;
     if (!page) return;
-    const byReader = Date.now() - inputAt.current < 500;
+    const byReader = actedAt(inputAt.current);
     const opened = openedAt.current;
     if (opened && Math.abs(page.scrollTop - opened.top) > 2) {
       if (byReader || Date.now() >= opened.until) openedAt.current = null;
@@ -225,7 +229,7 @@ export default function ChatPane({
     keepPlace(sessionId, lastPrompt, lastAnswer.current, page);
   };
 
-  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, working, openedAt, autoTop);
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, working, openedAt, autoTop, inputAt);
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
 
@@ -403,17 +407,19 @@ export default function ChatPane({
         <div className="flex-1 flex items-center justify-center p-8 text-center">
           <div className="max-w-xs space-y-3">
             <p className="text-[13px] text-zinc-300">
-              {replies === undefined
+              {fresh
+                ? tr(lang, "아래에 시킬 일을 쓰면 시작합니다", "Write what to do below to start")
+                : replies === undefined
                 ? tr(lang, "대화를 불러오는 중", "Loading the conversation")
                 : tr(lang, "아직 나눈 대화가 없습니다", "No conversation yet")}
             </p>
-            {replies !== undefined && (
+            {!fresh && replies !== undefined && (
               <>
                 <p className="text-xs leading-relaxed text-zinc-500">
                   {tr(
                     lang,
-                    "아래에 시킬 일을 쓰면 여기에서 대화가 이어집니다. 로그인이나 폴더 확인이 필요하면 터미널을 대신 보여 줍니다.",
-                    "Write what to do below and the conversation continues here. If it needs you to sign in or confirm the folder, the terminal is shown instead."
+                    "아래에 시킬 일을 쓰면 여기에서 대화가 이어집니다.",
+                    "Write what to do below and the conversation continues here."
                   )}
                 </p>
                 <button
@@ -452,6 +458,9 @@ export default function ChatPane({
   );
 }
 
+/** Whether the reader did something that scrolls or opens a part a moment ago. */
+const actedAt = (at: number) => Date.now() - at < 500;
+
 const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`;
 
 /**
@@ -470,10 +479,11 @@ function useReadingPlace(
   follow: RefObject<boolean>,
   working: boolean,
   opened: RefObject<Opened | null>,
-  autoTop: RefObject<number | null>
+  autoTop: RefObject<number | null>,
+  inputAt: RefObject<number>
 ) {
-  // The last words of an answer come a little after the agent says it is done. Later only the reader
-  // changes the page, such as by opening the steps.
+  // While it works, and until the last words came, whatever makes the page longer is followed. Later
+  // too, since agents in the background go on after "done", but not when the reader opens something.
   const until = useRef(0);
   useEffect(() => {
     until.current = working ? Infinity : Math.min(until.current, Date.now() + LAST_WORDS_MS);
@@ -489,7 +499,8 @@ function useReadingPlace(
     if (!page || page.clientHeight === 0) return;
     // The page has just changed size, which moved the end out of view. The place is held first.
     if (size.current && size.current !== sizeOf(page)) return;
-    if (page.scrollTop < lastTop.current - 2) follow.current = false;
+    // The web view also moves up by itself, when the page gets shorter.
+    if (page.scrollTop < lastTop.current - 2 && actedAt(inputAt.current)) follow.current = false;
     lastTop.current = page.scrollTop;
     const top = page.getBoundingClientRect().top;
     const part = [...page.querySelectorAll("article > *, article .reynr-prose > *")].find(
@@ -504,12 +515,12 @@ function useReadingPlace(
     if (page.scrollHeight - page.scrollTop - page.clientHeight < 24) {
       place.current = { end: true };
       // Back at the end, it is followed again.
-      if (Date.now() < until.current) follow.current = true;
+      follow.current = true;
       return;
     }
     if (!part || !box) return;
     place.current = { end: false, part, share: Math.max(0, top - box.top) / box.height, gap: Math.max(0, box.top - top) };
-  }, [ref, follow, opened]);
+  }, [ref, follow, opened, inputAt]);
   const hold = useCallback(() => {
     const page = ref.current;
     const at = place.current;
@@ -524,6 +535,11 @@ function useReadingPlace(
     const page = ref.current;
     if (!page?.firstElementChild) return;
     size.current = "";
+    /** Goes back up to what was asked last, if it is above. */
+    const showAsked = () => {
+      const start = [...page.querySelectorAll("article")].pop();
+      if (start) page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
+    };
     const watch = new ResizeObserver(() => {
       if (page.clientHeight === 0) return;
       const now = sizeOf(page);
@@ -537,13 +553,13 @@ function useReadingPlace(
       }
       // A new answer makes the page longer without moving what is being read.
       if (size.current && size.current !== now) {
-        const start = [...page.querySelectorAll("article")].pop();
         const inView = askingRef.current && place.current?.end;
         hold();
-        if (start && inView) {
-          page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
-        }
-      } else if (follow.current && Date.now() < until.current) page.scrollTop = page.scrollHeight;
+        if (inView) showAsked();
+      } else if (follow.current && (Date.now() < until.current || !actedAt(inputAt.current))) {
+        page.scrollTop = page.scrollHeight;
+        if (askingRef.current) showAsked();
+      }
       else if (size.current && anchor.current?.part.isConnected) {
         const { part, y } = anchor.current;
         const moved = part.getBoundingClientRect().top - page.getBoundingClientRect().top - y;
@@ -556,7 +572,7 @@ function useReadingPlace(
     watch.observe(page);
     watch.observe(page.firstElementChild);
     return () => watch.disconnect();
-  }, [ref, shown, note, hold, follow, opened, autoTop]);
+  }, [ref, shown, note, hold, follow, opened, autoTop, inputAt]);
   return { note, hold };
 }
 

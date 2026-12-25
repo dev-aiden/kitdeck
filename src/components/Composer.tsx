@@ -14,6 +14,13 @@ import { noteSent } from "../lib/undone";
 
 /** Unsent text of each session, kept while the terminal is shown. */
 const drafts = new Map<string, string>();
+
+/** What was written and not sent goes along when a task is opened again under another id. */
+export function moveDraft(from: string, to: string): void {
+  const text = drafts.get(from);
+  drafts.delete(from);
+  if (text) drafts.set(to, text);
+}
 /** Where the cursor was in it. */
 const carets = new Map<string, [start: number, end: number]>();
 
@@ -25,10 +32,10 @@ export function writeMessage(sessionId: string, text: string): void {
   carets.delete(sessionId);
 }
 
-export /** How long a first message waits for its CLI to start. */
+/** How long a first message waits for its CLI to start. */
 const STARTING_MS = 30_000;
 
-interface ComposerProps {
+export interface ComposerProps {
   lang: UiLanguage;
   sessionId: string;
   cli: ReplyCli;
