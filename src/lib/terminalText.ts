@@ -1,4 +1,4 @@
-import type { IMarker, Terminal } from "@xterm/xterm";
+import type { IBufferCell, IMarker, Terminal } from "@xterm/xterm";
 import { AGENT_CLIS, type CliId } from "./clis";
 
 /** Lines from the end of the terminal, enough to recognise the conversation shown in it. */
@@ -42,9 +42,19 @@ export function terminalText(sessionId: string): string {
   return lines.join("\n");
 }
 
+/** Faint text: dim in Claude Code's dark themes, a grey of its own in the light ones. */
+function isFaint(cell: IBufferCell): boolean {
+  if (cell.isDim()) return true;
+  const color = cell.getFgColor();
+  if (cell.isFgPalette()) return color === 8;
+  if (!cell.isFgRGB()) return false;
+  const parts = [color >> 16, (color >> 8) & 255, color & 255];
+  return Math.max(...parts) - Math.min(...parts) <= 8 && parts[0] >= 0x40 && parts[0] <= 0xc0;
+}
+
 /**
  * The next message Claude Code suggests in its empty box, or null. It is drawn faint there, with the
- * cursor on its first letter; text the user typed is never faint.
+ * cursor on its first letter; text the user typed has the usual colour of the terminal.
  */
 export function suggestedMessage(sessionId: string): string | null {
   const buffer = terminals.get(sessionId)?.buffer.active;
@@ -59,7 +69,7 @@ export function suggestedMessage(sessionId: string): string | null {
       for (let x = 2; x < line.length; x++) {
         const cell = line.getCell(x);
         if (!cell?.getChars().trim()) continue;
-        if (!cell.isDim() && !(row === y && x === 2 && cell.isInverse())) return null;
+        if (!isFaint(cell) && !(row === y && x === 2 && cell.isInverse())) return null;
       }
       parts.push(text);
     }

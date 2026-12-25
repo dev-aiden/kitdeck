@@ -38,6 +38,7 @@ jobs:
         run: |
           (mkdir -p e2e/node_modules && cd e2e && npm install --no-save --no-package-lock playwright-core@1.56.0 && npx playwright-core install "$ENGINE")
           node e2e/screens.mjs "$ENGINE"
+          THEME=light PICTURES="$PICTURES/light" node e2e/screens.mjs "$ENGINE"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

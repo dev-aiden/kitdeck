@@ -1,6 +1,6 @@
 // Presses through the built screens (dist) in WebKit, the engine of the macOS app, with a stand-in
 // for the Rust side (fake-app.js). The real app with real CLIs is tested by windows.mjs.
-// node e2e/screens.mjs [webkit|chromium]
+// node e2e/screens.mjs [webkit|chromium]  (THEME=light for the light theme, PICTURES=folder to keep pictures)
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
@@ -64,7 +64,7 @@ async function press(name, options, run) {
     r.fulfill({ json: { tag_name: "v99.0.0", html_url: "https://github.com/reynrhq/reynr/releases/tag/v99.0.0" } })
   );
   const app = fake.slice(fake.indexOf("(({lang})"));
-  await page.addInitScript({ content: `if(window===top){window.__settings=${JSON.stringify(settings)};${app}(${JSON.stringify({ lang })});${setup}}` });
+  await page.addInitScript({ content: `if(window===top){window.__settings=${JSON.stringify({ ...(process.env.THEME && { theme: process.env.THEME }), ...settings })};${app}(${JSON.stringify({ lang })});${setup}}` });
   const t = {
     page,
     ok: (what, passed, detail) => ok(`${name}: ${what}`, passed, detail),
@@ -87,7 +87,10 @@ async function press(name, options, run) {
     await page.goto(url);
     await t.row("p1").waitFor();
     await run(t);
-    if (pictures) await page.screenshot({ path: join(pictures, `${name}.png`) });
+    if (pictures) {
+      await page.waitForTimeout(400); // Dialogs fade in.
+      await page.screenshot({ path: join(pictures, `${name}.png`) });
+    }
     t.ok("nothing sticks out", !(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)));
   } catch (e) {
     t.ok("finished", false, String(e).slice(0, 600));
@@ -175,13 +178,18 @@ await Promise.all([
   ...[
     ["suggestion-en", "en", EN, "\\x1b[7mr\\x1b[27m\\x1b[2mun the tests\\x1b[0m", "run the tests"],
     ["suggestion-ko", "ko", KO, "\\x1b[7m테\\x1b[27m\\x1b[2m스트를 돌려 줘\\x1b[0m", "테스트를 돌려 줘"],
+    // Light themes draw it grey instead of faint.
+    ["suggestion-light", "ko", KO, "\\x1b[7m테\\x1b[27m\\x1b[38;2;95;95;95m스트를 돌려 줘\\x1b[0m", "테스트를 돌려 줘"],
+    ["suggestion-light-ansi", "en", EN, "\\x1b[7mr\\x1b[27m\\x1b[90mun the tests\\x1b[0m", "run the tests"],
+    ["suggestion-light-example", "en", EN, '\\x1b[38;2;95;95;95mTry "fix the build"\\x1b[0m', null],
+    ["suggestion-command", "en", EN, "\\x1b[38;2;76;76;238m/model\\x1b[0m\\x1b[7m \\x1b[27m", null],
     ["suggestion-typed", "en", EN, "run the tests\\x1b[7m \\x1b[27m", null],
     ["suggestion-example", "en", EN, '\\x1b[7mT\\x1b[27m\\x1b[2mry "fix the build"\\x1b[0m', null],
     // Answered, but a command still runs in the background.
     ["suggestion-background", "en", EN, "\\x1b[7mr\\x1b[27m\\x1b[2mun the tests\\x1b[0m", "run the tests", "working"],
     ["suggestion-queued", "en", EN, "\\x1b[7mP\\x1b[27m\\x1b[2mress up to edit queued messages\\x1b[0m", null, "working"],
   ].map(([name, lang, names, drawn, message, status = "done"]) =>
-    test(name, { lang, setup: `window.__demo.metas[2].status.status = "${status}"; window.__demo.screens.s3 += '${"─".repeat(40)}\\r\\n❯ ${drawn}\\r\\n${"─".repeat(40)}\\r\\n  auto mode on\\r\\n';` }, async (t) => {
+    test(name, { lang, settings: name.includes("light") ? { theme: "light" } : {}, setup: `window.__demo.metas[2].status.status = "${status}"; window.__demo.screens.s3 += '${"─".repeat(40)}\\r\\n❯ ${drawn}\\r\\n${"─".repeat(40)}\\r\\n  auto mode on\\r\\n';` }, async (t) => {
       const { page, ok } = t;
       await chat(t, names, status);
       const box = page.getByRole("textbox", { name: names.box }).filter({ visible: true });
