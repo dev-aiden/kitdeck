@@ -1,5 +1,6 @@
 import type { MenuEntry } from "./contextMenu";
 import { tr } from "./i18n";
+import { selectNoText } from "./noSelect";
 import { loadSavedProjects, STORAGE_KEY as PROJECTS_KEY } from "./projects";
 import type { UiLanguage } from "./settings";
 import { saveJson } from "./storage";
@@ -50,7 +51,7 @@ export function startOrderDrag(
     if (!dragging) {
       if (Math.hypot(ev.clientX - clientX, y - clientY) < 6) return;
       dragging = true;
-      document.body.style.userSelect = "none";
+      selectNoText(true);
       // A list longer than the window moves along at its edges.
       timer = setInterval(() => {
         if (!scroller) return;
@@ -75,7 +76,7 @@ export function startOrderDrag(
     window.removeEventListener("keydown", cancel, true);
     clearInterval(timer);
     if (!dragging) return;
-    document.body.style.userSelect = "";
+    selectNoText(false);
     show(undefined);
     // Letting go over the row it started from is not a click on it.
     row.addEventListener("click", swallow, { capture: true, once: true });

@@ -1,3 +1,4 @@
+import { selectNoText } from "./noSelect";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isTauriRuntime, isWindows } from "./tauri";
 import { insertText } from "./terminalText";
@@ -103,7 +104,7 @@ export function startFileDrag(e: React.PointerEvent<HTMLElement>, root: string, 
       ghost.className = "reynr-drag-ghost";
       ghost.textContent = relPath.split("/").pop() ?? relPath;
       document.body.append(ghost);
-      document.body.style.userSelect = "none";
+      selectNoText(true);
     }
     ghost.style.transform = `translate(${ev.clientX + 12}px, ${ev.clientY + 8}px)`;
     show(pane(ev.clientX, ev.clientY));
@@ -115,7 +116,7 @@ export function startFileDrag(e: React.PointerEvent<HTMLElement>, root: string, 
     window.removeEventListener("keydown", cancel, true);
     if (!ghost) return;
     ghost.remove();
-    document.body.style.userSelect = "";
+    selectNoText(false);
     // Letting go over the row it started from is not a click on it.
     row.addEventListener("click", swallow, { capture: true, once: true });
     setTimeout(() => row.removeEventListener("click", swallow, true));

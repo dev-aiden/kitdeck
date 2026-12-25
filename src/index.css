@@ -902,6 +902,13 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
   pointer-events: none;
 }
 
+/* See lib/noSelect.ts. */
+.reynr-dragging,
+.reynr-dragging * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
 .reynr-drag-ghost {
   position: fixed;
   left: 0;

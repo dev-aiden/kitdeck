@@ -1,3 +1,4 @@
+import { selectNoText } from "./noSelect";
 import { useEffect, useState } from "react";
 
 const LEFT_WIDTH_KEY = "reynr.panel.leftWidth.v1";
@@ -49,9 +50,8 @@ export function usePanelWidths(rightOpen: boolean) {
   useEffect(() => {
     if (!resizingSide) return;
     const prevCursor = document.body.style.cursor;
-    const prevSelect = document.body.style.userSelect;
     document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
+    selectNoText(true);
 
     const handleMove = (e: MouseEvent) => {
       const room = window.innerWidth - MIN_CENTER_WIDTH - 24;
@@ -71,7 +71,7 @@ export function usePanelWidths(rightOpen: boolean) {
     window.addEventListener("mouseup", handleUp);
     return () => {
       document.body.style.cursor = prevCursor;
-      document.body.style.userSelect = prevSelect;
+      selectNoText(false);
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
     };

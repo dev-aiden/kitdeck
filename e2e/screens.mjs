@@ -121,6 +121,8 @@ await Promise.all([
       await page.mouse.down();
       await page.mouse.move(from.x + 60, from.y + 24, { steps: 3 });
       await page.mouse.move(from.x + 62, (await t.row(to).boundingBox()).y + down, { steps: 6 });
+      const selected = await page.evaluate(() => String(getSelection()));
+      ok(`no text is selected while dragging ${id}`, selected === "", selected);
       await page.mouse.up();
       await page.waitForTimeout(100);
       return t.ids("p");
@@ -130,8 +132,7 @@ await Promise.all([
     ok("down, onto the name of the one below", (await drop("p2", "p1", 12)) === "p1p2p3p4", await t.ids("p"));
     ok("a tall one down, onto the next name", (await drop("p1", "p2", 12)) === "p2p1p3p4", await t.ids("p"));
     ok("back on itself changes nothing", (await drop("p1", "p1", 60)) === "p2p1p3p4", await t.ids("p"));
-    await t.row("p3").click({ clickCount: 2 });
-    ok("also when its name is selected", (await drop("p3", "p4", 12)) === "p2p1p4p3", await t.ids("p"));
+    ok("another one down", (await drop("p3", "p4", 12)) === "p2p1p4p3", await t.ids("p"));
   }),
 
   ...[["en", EN, 1280], ["ko", KO, 900]].map(([lang, names, width]) =>

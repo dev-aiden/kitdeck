@@ -219,7 +219,7 @@ export function ProjectSidebar({
         onPointerDown={(e) => {
           if (siblings.length > 1 && !(e.target as Element).closest("[data-close]")) startDrag(e, s.id, onPlaceSession);
         }}
-        className={`group relative rounded-lg transition ${drag?.id === s.id ? "opacity-40" : ""} ${
+        className={`group relative select-none rounded-lg transition ${drag?.id === s.id ? "opacity-40" : ""} ${
           s.id === activeSessionId
             ? "bg-raised"
             : s.id === secondarySessionId
@@ -469,7 +469,7 @@ export function ProjectSidebar({
                       onSelectProject(proj.id);
                       if (!isExpanded) toggleExpand(proj.id);
                     }}
-                    className={`group cursor-pointer flex items-center justify-between gap-1.5 pl-2 pr-0 py-1 rounded-lg transition ${
+                    className={`group select-none cursor-pointer flex items-center justify-between gap-1.5 pl-2 pr-0 py-1 rounded-lg transition ${
                       isSelectedProject
                         ? "text-zinc-100"
                         : "text-zinc-300 hover:bg-raised/40"
