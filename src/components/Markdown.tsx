@@ -2,9 +2,10 @@ import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, t
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { classHighlighter, highlightCode } from "@lezer/highlight";
-import { lexer, type Token, type Tokens } from "marked";
+import type { Token, Tokens } from "marked";
 import { LineIcon, type LineIconName } from "./Icons";
 import { tr } from "../lib/i18n";
+import { readMarkdown } from "../lib/markdown";
 import type { UiLanguage } from "../lib/settings";
 import { openExternalUrl } from "../lib/tauri";
 
@@ -230,7 +231,7 @@ function Blocks({ tokens, lang }: { tokens: Token[]; lang: UiLanguage }) {
               <LineIcon name={kind.icon} />
               {tr(lang, kind.ko, kind.en)}
             </p>
-            <Blocks tokens={lexer(quote.text.replace(ALERT_RE, ""))} lang={lang} />
+            <Blocks tokens={readMarkdown(quote.text.replace(ALERT_RE, ""))} lang={lang} />
           </aside>
         );
       }
@@ -281,7 +282,7 @@ export const Markdown = memo(function Markdown({
   return (
     <Files.Provider value={files}>
       <div className="reynr-prose">
-        <Blocks tokens={lexer(text)} lang={lang} />
+        <Blocks tokens={readMarkdown(text)} lang={lang} />
       </div>
     </Files.Provider>
   );

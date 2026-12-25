@@ -161,9 +161,10 @@ export function Composer({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [inFront]);
-  // Only while the agent waits: during its work the same place holds other remarks.
+  // Not left to the status: with a command in the background Claude Code says it works on, although it
+  // has answered and waits for the next message.
   const [suggestion, setSuggestion] = useState<string | null>(null);
-  const suggests = cli === "claude" && inFront && text === "" && (status === "done" || status === "idle");
+  const suggests = cli === "claude" && inFront && text === "" && status !== "blocked";
   useEffect(() => {
     if (!suggests) return setSuggestion(null);
     const look = () => setSuggestion(suggestedMessage(sessionId));

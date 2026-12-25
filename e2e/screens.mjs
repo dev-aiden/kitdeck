@@ -37,7 +37,22 @@ async function until(check, seconds = 5) {
   }
 }
 
+// All at once are too many for the small machines of the CI.
+let free = 6;
+const waiting = [];
 async function test(name, options, run) {
+  if (free > 0) free -= 1;
+  else await new Promise((go) => waiting.push(go));
+  try {
+    await press(name, options, run);
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else free += 1;
+  }
+}
+
+async function press(name, options, run) {
   const { lang = "en", settings = {}, width = 1280, setup = "" } = options;
   const context = await browser.newContext({ viewport: { width, height: 780 }, locale: lang === "ko" ? "ko-KR" : "en-US" });
   const page = await context.newPage();
@@ -81,11 +96,15 @@ async function test(name, options, run) {
   await context.close();
 }
 
-const chat = async (t, names) => {
+const chat = async (t, names, status) => {
   await t.row("s3").click();
   await t.button(names.chat).click();
+  // The card with the changes comes when the work is done.
+  if (status === "working") return;
   await t.button(names.undo).waitFor();
 };
+// Their times stay the same each time they are read, as in a real record.
+const LONG = `[0, 1, 2, 3].map((i) => ({ prompt: "Question " + (i + 1), reply: "Answer " + (i + 1), at: new Date(Date.UTC(2026, 0, 1, 9, i)).toISOString(), ended: null, from: i * 100, tools: 0, steps: [], helpers: [] }))`;
 const EN = { chat: "Chat", undo: "Undo only this", tell: "Tell the agent", box: "Your message" };
 const KO = { chat: "채팅", undo: "이 작업만 되돌리기", tell: "에이전트에게 알리기", box: "지시 입력" };
 
@@ -157,10 +176,13 @@ await Promise.all([
     ["suggestion-ko", "ko", KO, "\\x1b[7m테\\x1b[27m\\x1b[2m스트를 돌려 줘\\x1b[0m", "테스트를 돌려 줘"],
     ["suggestion-typed", "en", EN, "run the tests\\x1b[7m \\x1b[27m", null],
     ["suggestion-example", "en", EN, '\\x1b[7mT\\x1b[27m\\x1b[2mry "fix the build"\\x1b[0m', null],
-  ].map(([name, lang, names, drawn, message]) =>
-    test(name, { lang, setup: `window.__demo.screens.s3 += '${"─".repeat(40)}\\r\\n❯ ${drawn}\\r\\n${"─".repeat(40)}\\r\\n  auto mode on\\r\\n';` }, async (t) => {
+    // Answered, but a command still runs in the background.
+    ["suggestion-background", "en", EN, "\\x1b[7mr\\x1b[27m\\x1b[2mun the tests\\x1b[0m", "run the tests", "working"],
+    ["suggestion-queued", "en", EN, "\\x1b[7mP\\x1b[27m\\x1b[2mress up to edit queued messages\\x1b[0m", null, "working"],
+  ].map(([name, lang, names, drawn, message, status = "done"]) =>
+    test(name, { lang, setup: `window.__demo.metas[2].status.status = "${status}"; window.__demo.screens.s3 += '${"─".repeat(40)}\\r\\n❯ ${drawn}\\r\\n${"─".repeat(40)}\\r\\n  auto mode on\\r\\n';` }, async (t) => {
       const { page, ok } = t;
-      await chat(t, names);
+      await chat(t, names, status);
       const box = page.getByRole("textbox", { name: names.box }).filter({ visible: true });
       const use = page.getByRole("button", { name: lang === "ko" ? "Tab으로 채우기" : "Tab to use" });
       if (!message) {
@@ -177,6 +199,47 @@ await Promise.all([
       ok("nothing was sent", (await t.calls("prompt_session")).length === 0);
       await box.press("Enter");
       ok("Enter sends it", await until(async () => (await t.calls("prompt_session")).length === 1));
+    })
+  ),
+
+  // A long answer still being written, looked at from the terminal and back.
+  ...["working", "done"].map((status) =>
+    test(`chat-opened-${status}`, { setup: `window.__demo.metas[2].status.status = "${status}"; window.__long = (n) => { const base = ${LONG}; base[base.length - 1].reply = Array.from({ length: n }, (_, i) => "Step " + (i + 1) + " is done, and this is what it changed.").join("\\n\\n"); window.__demo.talk = base; }; window.__long(40);` }, async (t) => {
+      const { page, ok } = t;
+      const place = () =>
+        page.evaluate(() => {
+          const chat = document.querySelector(".reynr-chat");
+          let moved = 0;
+          for (let e = chat?.parentElement; e; e = e.parentElement) moved += e.scrollTop;
+          const last = chat && [...chat.querySelectorAll("article")].pop();
+          return chat && { moved, left: Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight), question: Math.round(last.getBoundingClientRect().top - chat.getBoundingClientRect().top) };
+        });
+      const right = async () => {
+        const p = await place();
+        return p && p.moved === 0 && (status === "working" ? p.left < 24 : Math.abs(p.question) < 4);
+      };
+      const where = status === "working" ? "at what is being written" : "at the question";
+      await chat(t, EN, "working");
+      ok(`opens ${where}`, await until(right), await place());
+      await t.button("Terminal").click();
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.__long(60));
+      await t.button("Chat").click();
+      await page.waitForTimeout(1500);
+      ok(`comes back ${where}`, await until(right), await place());
+      if (status !== "working") return;
+      await page.evaluate(() => window.__long(80));
+      await page.getByText("Step 80 is done").waitFor({ state: "attached", timeout: 15000 });
+      ok("stays with it as it grows", await until(right), await place());
+      await page.locator(".reynr-chat").hover();
+      await page.mouse.wheel(0, -600);
+      await page.waitForTimeout(500);
+      const before = await page.evaluate(() => document.querySelector(".reynr-chat").scrollTop);
+      await page.evaluate(() => window.__long(100));
+      await page.getByText("Step 100 is done").waitFor({ state: "attached", timeout: 15000 });
+      await page.waitForTimeout(300);
+      const after = await page.evaluate(() => document.querySelector(".reynr-chat").scrollTop);
+      ok("stays where the reader scrolled up to", Math.abs(after - before) < 4, { before, after });
     })
   ),
 

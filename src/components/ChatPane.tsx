@@ -59,10 +59,24 @@ export default function ChatPane({
 }: ChatPaneProps) {
   const replies = useConversation({ sessionId, cli, cwd, status }, true, REFRESH_MS);
   const turns = replies?.turns ?? [];
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastRef = useRef<HTMLElement | null>(null);
   const lastPrompt = turns.length > 0 ? `${replies?.id}:${turns[turns.length - 1].at}` : null;
+  const working = status === "working" || status === "blocked";
+  // Opened during work, it shows what is being written now, as the terminal did.
+  const followRef = useRef(working);
+  const openedRef = useRef(false);
   useEffect(() => {
-    if (lastPrompt) lastRef.current?.scrollIntoView({ block: "start" });
+    if (!lastPrompt) return;
+    const first = !openedRef.current;
+    openedRef.current = true;
+    if (first && followRef.current) {
+      const page = scrollRef.current;
+      if (page) page.scrollTop = page.scrollHeight;
+      return;
+    }
+    followRef.current = false;
+    lastRef.current?.scrollIntoView({ block: "start" });
   }, [lastPrompt]);
 
   // Shown until the CLI has written the question to its record.
@@ -79,8 +93,7 @@ export default function ChatPane({
     return () => clearTimeout(timer);
   }, [pending.length, starting, status]);
 
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked");
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef);
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
 
@@ -283,18 +296,22 @@ const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`
 /**
  * Keeps the same words in view when text above them changes size or more is put in front: the end
  * if the end was in view, else what is at the top. The agent's question leaves little room, so then
- * the start of what was asked last stays in view rather than the end.
+ * the start of what was asked last stays in view rather than the end. While `follow` is set the end
+ * stays in view as the answer grows, until the reader scrolls up.
  */
-function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, asking: boolean) {
+function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, asking: boolean, follow: RefObject<boolean>) {
   const askingRef = useRef(asking);
   askingRef.current = asking;
   const place = useRef<{ end: true } | { end: false; part: Element; share: number; gap: number } | null>(null);
   const size = useRef("");
+  const lastTop = useRef(0);
   const note = useCallback(() => {
     const page = ref.current;
     if (!page || page.clientHeight === 0) return;
     // The page has just changed size, which moved the end out of view. The place is held first.
     if (size.current && size.current !== sizeOf(page)) return;
+    if (page.scrollTop < lastTop.current - 2) follow.current = false;
+    lastTop.current = page.scrollTop;
     if (page.scrollHeight - page.scrollTop - page.clientHeight < 24) {
       place.current = { end: true };
       return;
@@ -306,7 +323,7 @@ function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, 
     if (!part) return;
     const box = part.getBoundingClientRect();
     place.current = { end: false, part, share: Math.max(0, top - box.top) / box.height, gap: Math.max(0, box.top - top) };
-  }, [ref]);
+  }, [ref, follow]);
   const hold = useCallback(() => {
     const page = ref.current;
     const at = place.current;
@@ -332,14 +349,14 @@ function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, 
         if (start && inView) {
           page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
         }
-      }
+      } else if (follow.current) page.scrollTop = page.scrollHeight;
       size.current = now;
       note();
     });
     watch.observe(page);
     watch.observe(page.firstElementChild);
     return () => watch.disconnect();
-  }, [ref, shown, note, hold]);
+  }, [ref, shown, note, hold, follow]);
   return { note, hold };
 }
 

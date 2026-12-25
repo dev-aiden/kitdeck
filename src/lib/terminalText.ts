@@ -64,8 +64,9 @@ export function suggestedMessage(sessionId: string): string | null {
       parts.push(text);
     }
     const message = parts.join(" ");
-    // One letter could be the cursor on typed text. An example is shown before the first message.
-    return message.length > 1 && !/^Try "/.test(message) ? message : null;
+    // One letter could be the cursor on typed text. Before the first message an example is shown here,
+    // and during work how to edit what waits.
+    return message.length > 1 && !/^(Try "|Press up to )/.test(message) ? message : null;
   }
   return null;
 }

@@ -65,7 +65,7 @@ const H={
  search_project_files:()=>[],search_project_text:()=>[],
  list_sessions:()=>D.metas,list_interrupted_sessions:()=>[],take_interrupted_sessions:()=>[],
  attach_session:a=>({session_id:a.sessionId,data:D.screens[a.sessionId]??'',meta:D.metas.find(m=>m.session_id===a.sessionId)}),
- cli_models:()=>[],daemon_outdated:()=>false,probe_local_port:()=>false,read_replies:a=>a.command?.includes('claude')?{id:'c1',turns:chat}:null,
+ cli_models:()=>[],daemon_outdated:()=>false,probe_local_port:()=>false,read_replies:a=>a.command?.includes('claude')?{id:'c1',turns:D.talk??chat}:null,
  prompt_session:()=>null,can_update:()=>D.canUpdate??false,
  install_update:async a=>{const send=(m,i)=>cbs.get(a.onProgress.id)({index:i,message:m});send({received:50,total:100},0);await new Promise(r=>D.failUpdate=r);throw 'reynr:update-failed: bad signature'},
  git_ignore_file:a=>{D.large=D.large.filter(f=>f.path!==a.filePath);return null},
