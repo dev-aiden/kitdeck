@@ -101,7 +101,17 @@ export default function ChatPane({
       };
       put();
       autoTop.current = page.scrollTop;
-      openedAt.current = { put, top: page.scrollTop, until: Date.now() + OPENING_MS };
+      const opened = { put, top: page.scrollTop, until: Date.now() + OPENING_MS };
+      openedAt.current = opened;
+      // The observer of the page's size waits for the next frame, which can take long to come.
+      for (const ms of [0, 60, 300, 1200]) {
+        setTimeout(() => {
+          if (openedAt.current !== opened || !page.isConnected) return;
+          put();
+          opened.top = page.scrollTop;
+          autoTop.current = page.scrollTop;
+        }, ms);
+      }
       return;
     }
     followRef.current = false;
