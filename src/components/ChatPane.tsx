@@ -16,6 +16,8 @@ import { keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMes
 import { readEarlier, useConversation } from "../lib/useConversation";
 
 const REFRESH_MS = 3000;
+/** How long after opening the changed files may still come in. */
+const OPENING_MS = 5000;
 
 export interface ChatPaneProps {
   lang: UiLanguage;
@@ -68,6 +70,8 @@ export default function ChatPane({
   // Opened during work, it shows what is being written now, as the terminal did.
   const followRef = useRef(working);
   const openedRef = useRef(false);
+  /** Just opened at the last question, and not scrolled since. */
+  const openedAt = useRef<{ top: number; until: number } | null>(null);
   useEffect(() => {
     if (!lastPrompt) return;
     const first = !openedRef.current;
@@ -85,6 +89,7 @@ export default function ChatPane({
     }
     followRef.current = false;
     lastRef.current?.scrollIntoView({ block: "start" });
+    if (first && page) openedAt.current = { top: page.scrollTop, until: Date.now() + OPENING_MS };
   }, [lastPrompt, sessionId]);
 
   // Shown until the CLI has written the question to its record.
@@ -113,7 +118,7 @@ export default function ChatPane({
   const canSendNow = cli === "claude" && status === "working";
   const takeUpNow = () => void sendNow(sessionId, () => statusRef.current === "working").catch(() => {});
 
-  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef);
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, openedAt);
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
 
@@ -181,7 +186,7 @@ export default function ChatPane({
         <div ref={scrollRef} onScroll={() => {
             note();
             if (scrollRef.current) keepPlace(sessionId, lastPrompt, scrollRef.current);
-          }} className="reynr-chat flex-1 min-h-0 overflow-y-auto">
+          }} className="reynr-chat flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]">
           <div className="max-w-[720px] mx-auto px-7">
             {replies?.more && (
               <div className="pt-4 -mb-3 flex flex-col items-center gap-1.5">
@@ -332,11 +337,21 @@ const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`
  * if the end was in view, else what is at the top. The agent's question leaves little room, so then
  * the start of what was asked last stays in view rather than the end. While `follow` is set the end
  * stays in view as the answer grows, until the reader scrolls up.
+ *
+ * The files an answer changed come in after the chat is shown. WebKit does not make up for text that
+ * grows above what is being read, so `anchor` does. Chromium's own way is off, or both would act.
  */
-function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, asking: boolean, follow: RefObject<boolean>) {
+function useReadingPlace(
+  ref: RefObject<HTMLDivElement | null>,
+  shown: boolean,
+  asking: boolean,
+  follow: RefObject<boolean>,
+  opened: RefObject<{ top: number; until: number } | null>
+) {
   const askingRef = useRef(asking);
   askingRef.current = asking;
   const place = useRef<{ end: true } | { end: false; part: Element; share: number; gap: number } | null>(null);
+  const anchor = useRef<{ part: Element; y: number } | null>(null);
   const size = useRef("");
   const lastTop = useRef(0);
   const note = useCallback(() => {
@@ -346,18 +361,24 @@ function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, 
     if (size.current && size.current !== sizeOf(page)) return;
     if (page.scrollTop < lastTop.current - 2) follow.current = false;
     lastTop.current = page.scrollTop;
-    if (page.scrollHeight - page.scrollTop - page.clientHeight < 24) {
-      place.current = { end: true };
-      return;
-    }
     const top = page.getBoundingClientRect().top;
     const part = [...page.querySelectorAll("article > *, article .reynr-prose > *")].find(
       (e) => !e.querySelector(".reynr-prose") && !e.matches(".reynr-prose") && e.getBoundingClientRect().bottom > top
     );
-    if (!part) return;
-    const box = part.getBoundingClientRect();
+    const box = part?.getBoundingClientRect();
+    if (opened.current && Math.abs(page.scrollTop - opened.current.top) > 2) opened.current = null;
+    // The last question if it is in view: a short answer leaves room for earlier ones above it.
+    const last = [...page.querySelectorAll("article")].pop();
+    const lastY = last ? last.getBoundingClientRect().top - top : -1;
+    if (last && lastY >= 0 && lastY < page.clientHeight) anchor.current = { part: last, y: lastY };
+    else anchor.current = part && box ? { part, y: box.top - top } : null;
+    if (page.scrollHeight - page.scrollTop - page.clientHeight < 24) {
+      place.current = { end: true };
+      return;
+    }
+    if (!part || !box) return;
     place.current = { end: false, part, share: Math.max(0, top - box.top) / box.height, gap: Math.max(0, box.top - top) };
-  }, [ref, follow]);
+  }, [ref, follow, opened]);
   const hold = useCallback(() => {
     const page = ref.current;
     const at = place.current;
@@ -384,13 +405,21 @@ function useReadingPlace(ref: RefObject<HTMLDivElement | null>, shown: boolean, 
           page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
         }
       } else if (follow.current) page.scrollTop = page.scrollHeight;
+      else if (opened.current && Date.now() < opened.current.until) {
+        [...page.querySelectorAll("article")].pop()?.scrollIntoView({ block: "start" });
+        opened.current.top = page.scrollTop;
+      } else if (size.current && anchor.current?.part.isConnected) {
+        const { part, y } = anchor.current;
+        const moved = part.getBoundingClientRect().top - page.getBoundingClientRect().top - y;
+        if (Math.abs(moved) > 1) page.scrollTop += moved;
+      }
       size.current = now;
       note();
     });
     watch.observe(page);
     watch.observe(page.firstElementChild);
     return () => watch.disconnect();
-  }, [ref, shown, note, hold, follow]);
+  }, [ref, shown, note, hold, follow, opened]);
   return { note, hold };
 }
 

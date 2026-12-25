@@ -324,6 +324,38 @@ await Promise.all([
     }
   }),
 
+  // The changed files of earlier answers come in later and must not push away what is being read.
+  ...["done", "working"].map((status) =>
+    test(`chat-place-changes-${status}`, { setup: `window.__demo.metas[2].status.status = "${status}"; const m = structuredClone(window.__demo.metas[0]); m.session_id = "d1"; m.project_id = "p2"; m.cwd = "/Users/me/projects/docs"; window.__demo.metas.push(m);
+      const D = window.__demo, now = Date.now(), base = D.turns[0]; D.turns = []; D.talk = [];
+      for (let i = 0; i < 6; i++) { const from = now - (60 - i * 8) * 6e4, to = from + 6e4;
+        D.turns.unshift({ ...structuredClone(base), id: "x" + i, commit: "x" + i, ref_name: "refs/reynr/turns/x" + i, created_at: Math.floor(to / 1000), turn: { ...base.turn, session: "s3", started_ms: from, ended_ms: to } });
+        D.talk.push({ prompt: "Question " + (i + 1) + "\\nsecond line", reply: "Answer " + (i + 1), at: new Date(from).toISOString(), ended: new Date(to).toISOString(), tools: 0, steps: [], helpers: [], from: i * 100 }); }
+      const quick = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, ...a) => { if (/checkpoint/.test(c)) await new Promise((r) => setTimeout(r, 250)); return quick(c, ...a); };` }, async (t) => {
+      const { page, ok } = t;
+      await chat(t, EN, "working");
+      const at = () => page.evaluate(() => {
+        const box = document.querySelector(".reynr-chat");
+        if (!box) return null;
+        const y = box.getBoundingClientRect().top;
+        return { left: Math.round(box.scrollHeight - box.scrollTop - box.clientHeight), y: Math.round([...box.querySelectorAll("article")].pop().getBoundingClientRect().top - y), files: box.querySelectorAll("article section").length };
+      });
+      const settled = async () => { await until(async () => ((await at())?.files ?? 0) >= 5); await page.waitForTimeout(400); return at(); };
+      const first = await settled();
+      ok("the files are listed", first.files >= 5, first);
+      ok("opens at the last question and answer", first.y >= -4 && (first.y < 4 || first.left < 4), first);
+      for (const by of [0, -500]) {
+        if (by) { await page.locator(".reynr-chat").hover(); await page.mouse.wheel(0, by); await page.waitForTimeout(500); }
+        const before = await at();
+        await t.row("d1").click();
+        await page.waitForTimeout(500);
+        await t.row("s3").click();
+        const after = await settled();
+        ok(`comes back to the same place (${by})`, Math.abs(after.y - before.y) < 4, { before, after });
+      }
+    })
+  ),
+
   test("dialog-select", {}, async (t) => {
     const { page, ok } = t;
     const dialog = page.getByRole("dialog");

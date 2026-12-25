@@ -178,6 +178,7 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 보조 에이전트: Claude는 `<대화>/subagents/agent-*.jsonl`, Codex는 부모 id가 적힌 별도 대화, Copilot은 같은 파일의 `agentId`
 - ` ```mermaid ` 블록은 그림으로 그린다(`Diagram.tsx`, 필요할 때만 불러옴). `securityLevel: "strict"`이고 링크는 동작하지 않는다. 못 그리면 글자로 남긴다
 - 채팅 화면은 보이지 않으면 사라진다. 돌아왔을 때 필요한 것은 작업별로 밖에 둔다: 쓰던 글(`drafts`), 보낸 글(`sentMessages.ts`), 읽던 위치(`chatPlace.ts`)
+- 바뀐 파일은 채팅이 그려진 뒤에 들어온다. 위에 내용이 끼어들어도 보던 글이 밀리지 않게 `useReadingPlace`가 붙잡는다. WebKit은 스스로 하지 않으므로 두 플랫폼 모두 브라우저의 자동 보정을 끄고 이것만 쓴다
 - 입력칸의 Enter 조합은 터미널과 같게 둔다. `Ctrl+Enter`와 `바로 보내기`(`sendNow.ts`)는 Claude Code가 일하는 중에만 그 CLI의 키를 누르고, 확인 질문이 있으면 누르지 않는다
 - 채팅은 마지막 지시부터 보여 주되, 일하는 중에 열면 맨 아래에서 시작해 따라간다. 사용자가 위로 올리면 따라가지 않는다(`followRef`)
 - Markdown은 `readMarkdown`(`lib/markdown.ts`)으로만 읽는다. 표준 규칙은 기호 뒤의 `**`에 한글이 붙으면 굵게로 보지 않고, `5~10`의 물결표를 취소선으로 본다
