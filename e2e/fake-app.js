@@ -5,7 +5,7 @@ const again=sessionStorage.getItem('again');sessionStorage.setItem('again','1');
 const ko=lang==='ko', P='/Users/me/projects/shop', now=Date.now();
 const T=ko?{a:'로그인 화면',b:'가격표 다시 쓰기',c:'결제 오류 수정'}:{a:'Sign-in screen',b:'Rewrite pricing',c:'Fix checkout error'};
 if(!again){localStorage.clear();
-localStorage.setItem('reynr.settings.v1',JSON.stringify({palette:'mint',theme:'dark',terminalTheme:'dark',language:lang,fontSize:13,fontFamily:'system',checkUpdates:false,...window.__settings,showActivity:false,showUsage:false}));
+localStorage.setItem('reynr.settings.v1',JSON.stringify({palette:'mint',theme:'dark',terminalTheme:'dark',language:lang,fontSize:13,fontFamily:'system',checkUpdates:false,showActivity:false,showUsage:false,...window.__settings}));
 localStorage.setItem('reynr.projects.v1',JSON.stringify([{id:'p1',name:'shop',path:P},{id:'p2',name:'docs',path:'/Users/me/projects/docs'},{id:'p3',name:'blog',path:'/Users/me/projects/blog'},{id:'p4',name:'api',path:'/Users/me/projects/api'}]));
 localStorage.setItem('reynr.activeProject.v1','p1'); localStorage.setItem('reynr.notifications.v1','false');
 }

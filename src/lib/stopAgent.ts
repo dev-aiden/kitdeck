@@ -3,7 +3,8 @@ import { writeSession } from "./tauri";
 import { terminalText, type ReplyCli } from "./terminalText";
 
 const RULE = /^\s*─{20,}/;
-const plain = (text: string) => text.replace(/\s+/g, "");
+/** Hangul from a dropped file name is in parts, and whole on the screen. */
+const plain = (text: string) => text.normalize("NFC").replace(/\s+/g, "");
 
 /** What is in Claude Code's own message box, the last one between two lines, without its spaces. */
 export function claudeBox(screen: string): string {

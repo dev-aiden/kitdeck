@@ -143,6 +143,39 @@ export default function ChatPane({
   const canSendNow = cli === "claude" && status === "working";
   const takeUpNow = () => void sendNow(sessionId, () => statusRef.current === "working").catch(() => {});
 
+  /** When the reader last did something that scrolls; Infinity while a button of the mouse is down. */
+  const inputAt = useRef(0);
+  useEffect(() => {
+    const now = () => {
+      if (inputAt.current !== Infinity) inputAt.current = Date.now();
+    };
+    const down = () => (inputAt.current = Infinity);
+    const up = () => (inputAt.current = Date.now());
+    const on = { capture: true, passive: true };
+    const events = [["wheel", now], ["touchmove", now], ["keydown", now], ["pointerdown", down], ["pointerup", up], ["pointercancel", up]] as const;
+    events.forEach(([name, act]) => window.addEventListener(name, act, on));
+    return () => events.forEach(([name, act]) => window.removeEventListener(name, act, on));
+  }, []);
+  const onScroll = () => {
+    const page = scrollRef.current;
+    if (!page) return;
+    const byReader = Date.now() - inputAt.current < 500;
+    const opened = openedAt.current;
+    if (opened && Math.abs(page.scrollTop - opened.top) > 2) {
+      if (byReader || Date.now() >= opened.until) openedAt.current = null;
+      else {
+        // The web view moved it, such as when something above was shorter for a moment.
+        opened.put();
+        opened.top = page.scrollTop;
+        autoTop.current = page.scrollTop;
+      }
+    }
+    note();
+    if (autoTop.current !== null && Math.abs(page.scrollTop - autoTop.current) <= 2) return;
+    autoTop.current = null;
+    keepPlace(sessionId, lastPrompt, lastAnswer.current, page);
+  };
+
   const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, openedAt, autoTop);
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
@@ -209,13 +242,7 @@ export default function ChatPane({
             </button>
           </div>
         )}
-        <div ref={scrollRef} onScroll={() => {
-            note();
-            const top = scrollRef.current?.scrollTop ?? 0;
-            if (autoTop.current !== null && Math.abs(top - autoTop.current) <= 2) return;
-            autoTop.current = null;
-            if (scrollRef.current) keepPlace(sessionId, lastPrompt, lastAnswer.current, scrollRef.current);
-          }} className="reynr-chat flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]">
+        <div ref={scrollRef} onScroll={onScroll} className="reynr-chat flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]">
           <div className="max-w-[720px] mx-auto px-7">
             {replies?.more && (
               <div className="pt-4 -mb-3 flex flex-col items-center gap-1.5">
@@ -396,7 +423,6 @@ function useReadingPlace(
       (e) => !e.querySelector(".reynr-prose") && !e.matches(".reynr-prose") && e.getBoundingClientRect().bottom > top
     );
     const box = part?.getBoundingClientRect();
-    if (opened.current && Math.abs(page.scrollTop - opened.current.top) > 2) opened.current = null;
     // The last question if it is in view: a short answer leaves room for earlier ones above it.
     const last = [...page.querySelectorAll("article")].pop();
     const lastY = last ? last.getBoundingClientRect().top - top : -1;

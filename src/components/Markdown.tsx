@@ -68,7 +68,11 @@ function CodeBlock({ code, info, lang }: { code: string; info: string; lang: UiL
         <CopyButton text={code} lang={lang} />
       </figcaption>
       <pre>
-        <code>{colored ?? code}</code>
+        {/* As high as its lines even while the colored text takes the place of the plain one. WebKit
+            would scroll the chat up for that moment. The line height is that of .reynr-code pre. */}
+        <code className="block" style={{ minHeight: `${code.split("\n").length * 1.7}em` }}>
+          {colored ?? code}
+        </code>
       </pre>
     </figure>
   );

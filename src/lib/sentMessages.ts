@@ -17,15 +17,20 @@ export function keepSent(sessionId: string, sent: SentMessage[]): void {
   else kept.delete(sessionId);
 }
 
-const plain = (text: string) => text.replace(/\s+/g, " ").trim();
+/** macOS writes the Hangul of file names in parts (NFD), and the CLIs record it whole. */
+const plain = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim();
 
 export function stillPending(sent: SentMessage[], turns: Pick<ReplyTurn, "prompt" | "at">[]): SentMessage[] {
   const last = turns[turns.length - 1]?.at ?? null;
-  return sent.filter((m) => {
+  const taken = (m: SentMessage) => {
+    const since = turns.slice(turns.findIndex((t) => t.at === m.after) + 1);
+    return since.some((t) => plain(t.prompt).includes(plain(m.text)));
+  };
+  // They are taken up in order, so all before one that was are done, however the CLI wrote them.
+  const done = sent.reduce((n, m, i) => (last !== m.after && m.waiting && taken(m) ? i : n), -1);
+  return sent.filter((m, i) => {
     if (last === m.after) return true;
     // Any new turn is the one of a message that was sent to a free agent.
-    if (!m.waiting) return false;
-    const since = turns.slice(turns.findIndex((t) => t.at === m.after) + 1);
-    return !since.some((t) => plain(t.prompt).includes(plain(m.text)));
+    return m.waiting && i > done;
   });
 }

@@ -41,6 +41,7 @@ async function until(check, seconds = 5) {
 let free = 6;
 const waiting = [];
 async function test(name, options, run) {
+  if (process.env.ONLY && !name.startsWith(process.env.ONLY)) return;
   if (free > 0) free -= 1;
   else await new Promise((go) => waiting.push(go));
   try {
@@ -335,13 +336,13 @@ await Promise.all([
   }),
 
   // The changed files of earlier answers come in later and must not push away what is being read.
-  // Long questions also get a "Show all" line then.
+  // Long questions also get a "Show all" line then, and code its colors.
   ...[["done", 1, 1], ["working", 1, 1], ["long", 14, 30]].map(([name, lines, parts, status = name === "long" ? "done" : name]) =>
     test(`chat-place-changes-${name}`, { setup: `const LINES = ${lines}, PARTS = ${parts}; window.__demo.metas[2].status.status = "${status}"; const m = structuredClone(window.__demo.metas[0]); m.session_id = "d1"; m.project_id = "p2"; m.cwd = "/Users/me/projects/docs"; window.__demo.metas.push(m);
       const D = window.__demo, now = Date.now(), base = D.turns[0]; D.turns = []; D.talk = [];
       for (let i = 0; i < 6; i++) { const from = now - (60 - i * 8) * 6e4, to = from + 6e4;
         D.turns.unshift({ ...structuredClone(base), id: "x" + i, commit: "x" + i, ref_name: "refs/reynr/turns/x" + i, created_at: Math.floor(to / 1000), turn: { ...base.turn, session: "s3", started_ms: from, ended_ms: to } });
-        D.talk.push({ prompt: "Question " + (i + 1) + "\\nanother line".repeat(LINES), reply: Array(PARTS).fill("Answer " + (i + 1)).join("\\n\\n"), at: new Date(from).toISOString(), ended: new Date(to).toISOString(), tools: 0, steps: [], helpers: [], from: i * 100 }); }
+        D.talk.push({ prompt: "Question " + (i + 1) + "\\nanother line".repeat(LINES), reply: Array(PARTS).fill("Answer " + (i + 1)).join("\\n\\n") + (PARTS > 1 ? "\\n\\n~~~ts\\n" + Array(20).fill("const a = 1;").join("\\n") + "\\n~~~" : ""), at: new Date(from).toISOString(), ended: new Date(to).toISOString(), tools: 0, steps: [], helpers: [], from: i * 100 }); }
       const quick = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, ...a) => { if (/checkpoint/.test(c)) await new Promise((r) => setTimeout(r, 250)); return quick(c, ...a); };` }, async (t) => {
       const { page, ok } = t;
       await chat(t, EN, "working");
@@ -378,6 +379,26 @@ await Promise.all([
       }
     })
   ),
+
+  // An agent's helpers are listed under the box to write in, as wide as it, also with open panes.
+  test("chat-helpers", { settings: { showActivity: true }, setup: `window.__demo.metas[2].status.status = "working"; const at = new Date().toISOString(); window.__demo.talk = [{ prompt: "Where is it?", reply: "", at, ended: null, from: 0, tools: 1, steps: [{ kind: "agent", label: "Agent", detail: "Read the help page", failed: false, at, ended: null }], helpers: [{ id: "h1", name: "Read the help page", role: "", model: "", prompt: "", reply: "", at, ended: null, done: false, tools: 2, steps: [{ kind: "web", label: "WebFetch", detail: "example.com/docs", failed: false, at, ended: null }] }] }];` }, async (t) => {
+    const { page, ok } = t;
+    await page.setViewportSize({ width: 1900, height: 780 });
+    await chat(t, EN, "working");
+    const line = page.getByText("1 agent working").filter({ visible: true });
+    await line.waitFor();
+    await page.locator(".reynr-composer").filter({ visible: true }).waitFor();
+    const ends = () => page.evaluate(() => {
+      const [box, row] = [".reynr-composer", ".reynr-activity > div"].map((q) => [...document.querySelectorAll(q)].find((e) => e.offsetParent)?.getBoundingClientRect());
+      return box && row && [row.left - box.left, row.right - box.right].map(Math.round);
+    });
+    ok("as wide as the box", String(await ends()) === "0,0", await ends());
+    await page.locator(".reynr-activity button").filter({ visible: true }).first().click();
+    const list = await page.locator(".reynr-popover").boundingBox();
+    const box = await page.locator(".reynr-composer").filter({ visible: true }).boundingBox();
+    ok("so are its steps", Math.abs(list.x - box.x) < 2 && Math.abs(list.width - box.width) < 3, { list, box });
+    await page.keyboard.press("Escape");
+  }),
 
   test("dialog-select", {}, async (t) => {
     const { page, ok } = t;

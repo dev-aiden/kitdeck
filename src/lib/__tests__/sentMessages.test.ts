@@ -19,3 +19,15 @@ it("does not take an older turn with the same words for it", () => {
 it("lets any new turn replace a message to a free agent", () => {
   expect(stillPending([{ text: "/review", after: "1", waiting: false }], [first, turn("2", "Review the code")])).toEqual([]);
 });
+
+it("knows a dropped file name again, whose Hangul the record writes another way", () => {
+  const text = '"/Users/me/Desktop/스크린샷 1.png" 왜 이래?';
+  const sent = [{ text: text.normalize("NFD"), after: "1", waiting: true }];
+  expect(sent[0].text).not.toBe(text);
+  expect(stillPending(sent, [first, turn("2", text)])).toEqual([]);
+});
+
+it("takes the messages before one that was taken up as taken up too", () => {
+  const sent = ["written another way", "and the tests", "last"].map((text) => ({ text, after: "1", waiting: true }));
+  expect(stillPending(sent, [first, turn("2", "Another way"), turn("3", "and the tests")])).toEqual([sent[2]]);
+});
