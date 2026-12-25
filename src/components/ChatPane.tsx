@@ -5,6 +5,7 @@ import { LineIcon, StatusMark } from "./Icons";
 import { CopyButton, Markdown } from "./Markdown";
 import { TurnChanges } from "./TurnChanges";
 import type { CheckpointCompare } from "../lib/fileTabs";
+import { PinnedAnswer } from "./PinnedAnswer";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import type { AgentStatus } from "../lib/tauri";
@@ -128,6 +129,10 @@ export default function ChatPane({
     if (page) autoTop.current = page.scrollTop;
   }, [lastPrompt, sessionId]);
 
+  // Draft: only while the chat is open.
+  const [pinnedAt, setPinnedAt] = useState<number | null>(null);
+  const pinned = turns.find((t) => t.from === pinnedAt && t.reply) ?? null;
+
   // Shown until the CLI has written the question to its record.
   const [sent, setSentNow] = useState<SentMessage[]>(() => sentTo(sessionId));
   const setSent = useCallback(
@@ -237,6 +242,19 @@ export default function ChatPane({
       tabIndex={-1}
       aria-label={tr(lang, "채팅", "Chat")}
     >
+      {pinned && (
+        <PinnedAnswer
+          lang={lang}
+          text={pinned.reply}
+          places={places}
+          onUnpin={() => setPinnedAt(null)}
+          onGo={() => {
+            openedAt.current = null;
+            followRef.current = false;
+            scrollRef.current?.querySelector(`article[data-from="${pinned.from}"] .reynr-prose`)?.scrollIntoView({ block: "start" });
+          }}
+        />
+      )}
       {turns.length > 0 || pending.length > 0 ? (
         <div className="relative flex-1 min-h-0 flex flex-col">
         {turns.length > 1 && (
@@ -298,8 +316,18 @@ export default function ChatPane({
                   {turn.reply ? (
                     <>
                       <Markdown text={turn.reply} lang={lang} places={places} />
-                      <div className={`mt-1.5 -ml-2 transition-opacity ${last ? "" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100"}`}>
+                      <div className={`mt-1.5 -ml-2 flex transition-opacity ${last || turn.from === pinnedAt ? "" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100"}`}>
                         <CopyButton text={turn.reply} lang={lang} label={tr(lang, "답변 복사", "Copy answer")} />
+                        <button
+                          type="button"
+                          aria-pressed={turn.from === pinnedAt}
+                          onClick={() => setPinnedAt(turn.from === pinnedAt ? null : turn.from)}
+                          className={`reynr-icon-btn ${turn.from === pinnedAt ? "text-zinc-200" : "text-zinc-500"}`}
+                          aria-label={turn.from === pinnedAt ? tr(lang, "고정 풀기", "Unpin") : tr(lang, "위에 고정", "Pin to the top")}
+                          title={turn.from === pinnedAt ? tr(lang, "고정 풀기", "Unpin") : tr(lang, "위에 고정", "Pin to the top")}
+                        >
+                          <LineIcon name="pin" />
+                        </button>
                       </div>
                     </>
                   ) : (

@@ -487,6 +487,9 @@ input[type="checkbox"] {
   opacity: 0.75;
   transition: opacity 0.15s;
 }
+[data-pin-open] ~ * .reynr-chat-jump {
+  visibility: hidden;
+}
 .reynr-chat-jump:is(:hover, :focus-within) {
   opacity: 1;
 }
