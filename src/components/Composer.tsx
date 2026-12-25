@@ -276,7 +276,9 @@ export function Composer({
               breaksRef.current = e.shiftKey || e.altKey;
               // This Enter may only complete a syllable; see onBeforeInput for when it does more.
               const composing = e.nativeEvent.isComposing || e.keyCode === 229;
-              if (e.key === "Tab" && suggestion && !e.shiftKey && !composing) {
+              // Claude Code takes its suggestion with either key.
+              const takes = e.key === "Tab" || (e.key === "ArrowRight" && !e.metaKey && !e.ctrlKey && !e.altKey);
+              if (takes && suggestion && e.currentTarget.value === "" && !e.shiftKey && !composing) {
                 e.preventDefault();
                 return takeSuggestion();
               }

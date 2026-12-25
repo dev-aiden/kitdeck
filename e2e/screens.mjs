@@ -206,6 +206,16 @@ await Promise.all([
       await use.waitFor();
       await box.press("Tab");
       ok("Tab fills it in", (await box.inputValue()) === message, await box.inputValue());
+      await box.fill("");
+      await use.waitFor();
+      await box.press("ArrowRight");
+      ok("the right arrow does too", (await box.inputValue()) === message, await box.inputValue());
+      // Home does not move the caret on macOS.
+      await box.evaluate((e) => e.setSelectionRange(0, 0));
+      await box.press("ArrowRight");
+      await box.press("x");
+      ok("and still moves in a text", (await box.inputValue()) === message.slice(0, 1) + "x" + message.slice(1), await box.inputValue());
+      await box.fill(message);
       ok("nothing was sent", (await t.calls("prompt_session")).length === 0);
       await box.press("Enter");
       ok("Enter sends it", await until(async () => (await t.calls("prompt_session")).length === 1));
