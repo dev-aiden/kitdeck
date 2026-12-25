@@ -13,7 +13,9 @@ import type { ReplyCli } from "../lib/terminalText";
 import { QuestionCard } from "./QuestionCard";
 import { keepPlace, wayBack } from "../lib/chatPlace";
 import { sendNow } from "../lib/sendNow";
+import { useCommandNotes, watchCommand, type CommandNote } from "../lib/commandNotes";
 import { isEmpty } from "../lib/renew";
+import { wentOnWith } from "../lib/turns";
 import { beginsWithin, keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
 import { usePinnedAnswer } from "../lib/pinnedAnswer";
 import { readEarlier, readEarlierUntil, useConversation } from "../lib/useConversation";
@@ -174,6 +176,12 @@ export default function ChatPane({
     [sessionId]
   );
   const pending = stillPending(sent, turns);
+  const notes = useCommandNotes(sessionId);
+  // A command that was dealt with is not waited for.
+  useEffect(() => {
+    const left = sentTo(sessionId).filter((m) => !notes.some((n) => n.command === m.text && n.after === m.after));
+    if (left.length !== sentTo(sessionId).length) setSent(left);
+  }, [notes, sessionId, setSent]);
   const starting = pending.some((m) => !m.waiting);
   const pendingRef = useRef<HTMLElement | null>(null);
   const seenPending = useRef(pending.length);
@@ -356,7 +364,11 @@ export default function ChatPane({
                     </>
                   ) : (
                     !last && (
-                      <p className="text-xs text-zinc-500">{tr(lang, "답변 없이 끝났습니다", "Ended without an answer")}</p>
+                      <p className="text-xs text-zinc-500">
+                        {wentOnWith(turn, turns[i + 1])
+                          ? tr(lang, "아래 지시로 이어졌습니다", "Went on with the message below")
+                          : tr(lang, "답변 없이 끝났습니다", "Ended without an answer")}
+                      </p>
                     )
                   )}
                   <TurnChanges
@@ -371,6 +383,7 @@ export default function ChatPane({
                     onOpen={onOpenChange}
                     onChanged={onChanged}
                   />
+                  <CommandNotes lang={lang} notes={notes.filter((n) => !n.open && n.after === turn.at)} />
                 </article>
               );
             })}
@@ -415,6 +428,7 @@ export default function ChatPane({
                 ? tr(lang, "대화를 불러오는 중", "Loading the conversation")
                 : tr(lang, "아직 나눈 대화가 없습니다", "No conversation yet")}
             </p>
+            <CommandNotes lang={lang} notes={notes.filter((n) => !n.open)} />
             {!isNew && replies !== undefined && (
               <>
                 <p className="text-xs leading-relaxed text-zinc-500">
@@ -450,13 +464,12 @@ export default function ChatPane({
         focusRequest={focusRequest}
         scale={scale}
         first={turns.length === 0}
-        onSent={(text) =>
-          setSent([...pending, { text, after: turns[turns.length - 1]?.at ?? null, waiting: status === "working", at: Date.now() }])
-        }
-        onListOpened={(command) => {
-          setSent(sentTo(sessionId).filter((m) => m.text !== command));
-          onShowTerminal();
+        onSent={(text, before) => {
+          const after = turns[turns.length - 1]?.at ?? null;
+          setSent([...pending, { text, after, waiting: status === "working", at: Date.now() }]);
+          if (text.startsWith("/")) void watchCommand(sessionId, cli, text, after, before);
         }}
+        openList={notes.find((n) => n.open)?.command ?? null}
         onShowTerminal={onShowTerminal}
         onRenew={onRenew}
       />
@@ -559,8 +572,11 @@ function useReadingPlace(
       }
       // A new answer makes the page longer without moving what is being read.
       if (size.current && size.current !== now) {
-        const inView = askingRef.current && place.current?.end;
-        hold();
+        const toEnd = follow.current || place.current?.end;
+        const inView = askingRef.current && toEnd;
+        // A message that was sent goes to the end, wherever was read before.
+        if (toEnd) page.scrollTop = page.scrollHeight;
+        else hold();
         if (inView) showAsked();
       } else if (follow.current && (Date.now() < until.current || !actedAt(inputAt.current))) {
         page.scrollTop = page.scrollHeight;
@@ -580,6 +596,16 @@ function useReadingPlace(
     return () => watch.disconnect();
   }, [ref, shown, note, hold, follow, opened, autoTop, inputAt]);
   return { note, hold };
+}
+
+/** What became of commands without an answer, such as "/model · Set model to Opus". */
+function CommandNotes({ lang, notes }: { lang: UiLanguage; notes: CommandNote[] }) {
+  return notes.map((n, i) => (
+    <p key={i} className="mt-4 text-xs leading-relaxed text-zinc-500 break-words">
+      <code className="mr-2 text-zinc-300">{n.command}</code>
+      {n.result ?? tr(lang, "목록을 닫았습니다", "The list was closed")}
+    </p>
+  ));
 }
 
 /** What the user asked, on their side of the chat. */

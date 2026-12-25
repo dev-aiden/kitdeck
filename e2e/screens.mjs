@@ -445,7 +445,7 @@ await Promise.all([
     const draw = () => { const q = text.slice(1), list = text.startsWith("/") ? all.filter((c) => c.startsWith(q)) : []; at = Math.min(at, Math.max(0, list.length - 1)); const from = Math.max(0, Math.min(at - 4, list.length - 8)); const left = list.length - from - 8;
       return "\\x1b[2J\\x1b[H\\r\\n" + line + "\\r\\n❯ " + (text || "\\x1b[2mTry it\\x1b[0m") + "\\r\\n" + line + "\\r\\n" + list.slice(from, from + 8).map((c, i) => (from + i === at ? "  ❯ /" : "    /") + c.padEnd(20) + "About " + c).join("\\r\\n") + (left > 0 ? "\\r\\n    ↓ " + left + " more" : ""); };
     window.__demo.screens.s3 = draw(); window.__typed = () => text; window.__keys = "";
-    const quick = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "write_session" && a.sessionId === "s3") { window.__keys += a.data; for (const k of a.data.match(/\\x1b[[O]./g) ? a.data.match(/\\x1b[[O]./g) : a.data) { if (k.length > 1) at += /B/.test(k) ? 1 : 0; else { text = k === "\\x7f" ? text.slice(0, -1) : text + k; at = 0; } } setTimeout(() => window.__demo.out("s3", draw()), 20); return null; } return quick(c, a, ...r); };` }, async (t) => {
+    const quick = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "write_session" && a.sessionId === "s3") { window.__keys += a.data; if (a.data === "\\x1b") return null; for (const k of a.data.match(/\\x1b[[O]./g) ? a.data.match(/\\x1b[[O]./g) : a.data) { if (k.length > 1) at += /B/.test(k) ? 1 : 0; else { text = k === "\\x7f" ? text.slice(0, -1) : text + k; at = 0; } } setTimeout(() => window.__demo.out("s3", draw()), 20); return null; } return quick(c, a, ...r); };` }, async (t) => {
     const { page, ok } = t;
     await chat(t, EN);
     const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
@@ -471,12 +471,25 @@ await Promise.all([
     ok("written in full it is sent", await until(async () => (await t.calls("prompt_session")).at(-1)?.text === "/model"), await t.calls("prompt_session"));
     await page.waitForTimeout(200);
     await page.evaluate(() => window.__demo.out("s3", "\x1b[2J\x1b[H Select a model\r\n 1. One\r\n\r\n Enter to confirm · Esc to cancel"));
-    ok("a list that it opens is shown in the terminal", await until(() => t.button("Terminal").getAttribute("aria-pressed").then((p) => p === "true"), 4));
-    await page.evaluate(() => window.__demo.out("s3", "\x1b[2J\x1b[H" + "─".repeat(40) + "\r\n❯ \r\n" + "─".repeat(40)));
+    const open = page.getByRole("status").filter({ hasText: "The list of /model is open in the terminal" });
+    ok("tells about the list that it opened", await until(() => open.isVisible(), 4));
+    ok("and stays in the chat", (await t.button("Chat").getAttribute("aria-pressed")) === "true" && (await box.isVisible()));
+    await t.look?.("slash-list-open");
+    await box.fill("hello");
+    await box.press("Enter");
+    await page.waitForTimeout(300);
+    ok("sends nothing into the list", (await t.calls("prompt_session")).at(-1)?.text === "/model" && (await box.inputValue()) === "hello", await t.calls("prompt_session"));
+    await page.evaluate(() => (window.__keys = ""));
+    await open.getByRole("button", { name: "Close the list" }).click();
+    ok("can leave the list", await until(() => page.evaluate(() => window.__keys === "\x1b")), await page.evaluate(() => window.__keys));
+    await open.getByRole("button", { name: "Open the terminal" }).click();
+    ok("goes to the terminal when asked to", (await t.button("Terminal").getAttribute("aria-pressed")) === "true");
+    await page.evaluate(() => window.__demo.out("s3", "\x1b[2J\x1b[H❯ /model\r\n  ⎿  Set model to One and saved as your\r\n     default\r\n\r\n" + "─".repeat(40) + "\r\n❯ \r\n" + "─".repeat(40)));
     await t.button("Chat").click();
     await box.waitFor();
-    await page.waitForTimeout(150);
-    ok("and nothing is waited for after it", (await page.locator(".reynr-chat").getByText("/model", { exact: true }).count()) === 0);
+    ok("says what became of it", await until(() => page.locator(".reynr-chat").getByText("Set model to One and saved as your default").isVisible(), 4), await page.locator(".reynr-chat").innerText());
+    ok("and nothing is waited for after it", (await open.count()) === 0 && (await page.locator(".reynr-chat .animate-spin").count()) === 0);
+    await t.look?.("slash-list-done");
   }),
 
   // Claude Code lists the commands above its box when it has the whole screen. While it works only the slash is typed.
@@ -559,6 +572,54 @@ await Promise.all([
     await cell.waitFor();
     const lines = await cell.evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length; });
     t.ok("a number stays on one line", lines === 1, lines);
+  }),
+
+  // Pasted lines make the box higher, and sending them makes it low again.
+  test("chat-paste-end", { setup: `const at = new Date().toISOString(); window.__demo.talk = [{ prompt: "Sort them", reply: Array(60).fill("Text").join("\n\n"), at, ended: at, tools: 0, steps: [], helpers: [], from: 0 }]; window.__demo.metas[2].status.status = "working";`.replaceAll("\n", "\\n") }, async (t) => {
+    const { page, ok } = t;
+    await t.row("s3").click();
+    await t.button("Chat").click();
+    const box = page.locator(".reynr-composer textarea").filter({ visible: true }).first();
+    await box.waitFor();
+    await page.waitForTimeout(1500);
+    await page.locator(".reynr-chat").hover();
+    await page.mouse.wheel(0, -600);
+    await page.waitForTimeout(700);
+    const left = () => page.evaluate(() => { const b = document.querySelector(".reynr-chat"); return b.scrollHeight - b.scrollTop - b.clientHeight; });
+    ok("was read further up", (await left()) > 300, await left());
+    await box.fill(Array.from({ length: 12 }, (_, i) => "line " + i).join("\n"));
+    await page.waitForTimeout(200);
+    await box.press("Enter");
+    await page.waitForTimeout(900);
+    ok("goes to the end when it is sent", (await left()) < 3, await left());
+  }),
+
+  // Sent while it worked, the next message takes over at once. Stopped with Esc, it ends earlier.
+  test("went-on", { setup: `const T = (s) => new Date(1767000000000 + s * 1000).toISOString(); const turn = (prompt, at, ended, reply, from) => ({ prompt, reply, at: T(at), ended: T(ended), tools: 1, steps: [], helpers: [], from });
+    window.__demo.talk = [turn("Stopped one", 0, 10, "", 0), turn("Left one", 60, 90, "", 100), turn("Next one", 90.03, 99, "Fine", 200)];` }, async (t) => {
+    await t.row("s3").click();
+    await t.button("Chat").click();
+    const turn = (text) => t.page.locator(".reynr-chat article").filter({ hasText: text });
+    await turn("Next one").waitFor();
+    const [stopped, left] = [await turn("Stopped one").innerText(), await turn("Left one").innerText()];
+    t.ok("one left for the next message says so", left.includes("Went on with the message below") && !left.includes("without an answer"), left);
+    t.ok("one that was stopped still says that", stopped.includes("Ended without an answer"), stopped);
+    t.ok("an answered one says neither", !/Went on|without/.test(await turn("Next one").innerText()));
+  }),
+
+  // Markdown has no way to break a line in a table, so models write <br>.
+  test("answer-tags", { setup: `window.__demo.talk = [{ prompt: "List", reply: "| | How |\\n|---|---|\\n| 1 | First \`/mo\`<br>Then \`Enter\`<br/>Last |\\n\\nPress <kbd>Esc</kbd>, H<sub>2</sub>O, <b>bold</b>, \`<br>\` in code, <img src=\\"https://example.com/x.png\\">\\n\\n<details>\\n<summary>More</summary>\\n\\nInside\\n\\n</details>", at: new Date(1767000000000).toISOString(), ended: new Date(1767000060000).toISOString(), tools: 0, steps: [], helpers: [], from: 0 }];` }, async (t) => {
+    await t.row("s3").click();
+    await t.button("Chat").click();
+    const prose = t.page.locator(".reynr-prose").filter({ visible: true }).first();
+    const cell = prose.locator("td").nth(1);
+    await cell.waitFor();
+    const text = await prose.innerText();
+    t.ok("a table cell has three lines", (await cell.innerText()).split("\n").length === 3 && (await cell.locator("br").count()) === 2, await cell.innerText());
+    t.ok("simple tags are drawn", (await prose.locator("kbd").count()) === 1 && (await prose.locator("sub").count()) === 1 && !/<\/?(kbd|sub|b|details|summary)>/.test(text), text);
+    t.ok("code keeps its tag", (await prose.locator("p code").first().innerText()) === "<br>");
+    t.ok("a picture stays as text", text.includes('<img src="https://example.com/x.png">') && (await prose.locator("img").count()) === 0, text);
+    await t.look?.("answer-tags");
   }),
 
   // A password is not shown, so nobody sees that the keyboard is set to Korean.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Token } from "marked";
-import { readMarkdown } from "../markdown";
+import { readMarkdown, withLooks, withoutGroups, type Drawn } from "../markdown";
 
 /** The text with <b> and <s> where it is bold or struck out. */
 function drawn(text: string): string {
@@ -32,5 +32,35 @@ describe("Markdown in Korean answers", () => {
     expect(drawn("5~10분, 20~30분")).toBe("5~10분, 20~30분");
     expect(drawn("**약 1,000~2,000원(월)**이고 ~3,000원~까지")).toBe("<b>약 1,000~2,000원(월)</b>이고 ~3,000원~까지");
     expect(drawn("~~지난 값~~ 새 값")).toBe("<s>지난 값</s> 새 값");
+  });
+});
+
+describe("HTML in answers", () => {
+  const show = (tokens: Drawn[]): string =>
+    withLooks(tokens as Token[])
+      .map((t) =>
+        t.type === "br" ? "|" : t.type === "look" ? `[${(t as { look: string }).look}:${show((t as { tokens: Token[] }).tokens)}]`
+          : "tokens" in t && t.tokens ? show(t.tokens) : t.raw
+      )
+      .join("");
+  const line = (text: string) => show(readMarkdown(text));
+  it("breaks lines in a table", () => {
+    const table = readMarkdown("| a |\n|---|\n| 1 `x`<br>2<br/>3<BR />4 |")[0] as unknown as { rows: { tokens: Token[] }[][] };
+    expect(show(table.rows[0][0].tokens)).toBe("1 `x`|2|3|4");
+  });
+  it("draws tags that only change the look of text", () => {
+    expect(line("Press <kbd>Ctrl</kbd>+<kbd>C</kbd>, H<sub>2</sub>O, <b>a <i>b</i> c</b>")).toBe(
+      "Press [kbd:Ctrl]+[kbd:C], H[sub:2]O, [strong:a [em:b] c]"
+    );
+  });
+  it("leaves every other tag, and one without its end, as text", () => {
+    for (const text of ["a <b> tag", "x </b> y", 'a <img src="https://x.y/z.png"> b', "a <script>go()</script> b", "`<br>` stays", "a <constructor>b</constructor>"])
+      expect(line(text)).toBe(text);
+  });
+  it("opens groups", () => {
+    const read = (html: string) => withoutGroups(html)?.map((t) => show([t])).join("").replace(/\n+/g, "/");
+    expect(read("<details>\n<summary>More</summary>\n")).toBe("[strong:More]");
+    expect(read("<br>\n")).toBe("");
+    expect(withoutGroups("<iframe src='x'></iframe>")).toBeNull();
   });
 });

@@ -8,7 +8,8 @@ import { backendMessage } from "../lib/backend";
 import { stopAgent } from "../lib/stopAgent";
 import { isMacOS, oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
 import { useSlashMenu } from "../lib/useSlashMenu";
-import { listIsOpen, suggestedMessage, terminalText, type ReplyCli } from "../lib/terminalText";
+import { screenLines, suggestedMessage, type ReplyCli } from "../lib/terminalText";
+import { closeList } from "../lib/commandNotes";
 import { SlashList } from "./SlashList";
 import { noteSent } from "../lib/undone";
 
@@ -48,9 +49,10 @@ export interface ComposerProps {
   scale: number;
   /** Nothing was said yet, so the CLI may still be starting. */
   first: boolean;
-  onSent: (text: string) => void;
-  /** A command opened a list, which is used in the terminal. It gets no answer. */
-  onListOpened: (command: string) => void;
+  /** `before` is what the terminal showed before it was sent. */
+  onSent: (text: string, before: string[]) => void;
+  /** The command whose list is open in the terminal. */
+  openList: string | null;
   /** It was stopped before it began to answer, and the message is in the box again. */
   onTakenBack: () => void;
   /** Has a waiting message taken up at once. Null when the CLI can't or does not work. */
@@ -70,7 +72,7 @@ export function Composer({
   scale,
   first,
   onSent,
-  onListOpened,
+  openList,
   onTakenBack,
   onSendNow,
   onShowTerminal,
@@ -147,18 +149,6 @@ export function Composer({
     change(`/${name} `);
     boxRef.current?.focus();
   };
-  // Some commands open a list or a page, such as /model. Those are used in the terminal.
-  const shownRef = useRef(false);
-  shownRef.current = focusRequest !== null;
-  const followList = async (command: string) => {
-    for (let i = 0; i < 20; i++) {
-      await new Promise((r) => setTimeout(r, 150));
-      if (!shownRef.current) return;
-      if (listIsOpen(terminalText(sessionId))) return onListOpened(command);
-    }
-  };
-  useEffect(() => () => void (shownRef.current = false), []);
-
   // Enter would answer the question. While it works, the CLI keeps the text for its next step.
   const busy = status === "blocked";
   const canSend = text.trim() !== "" && !busy && !sending;
@@ -191,9 +181,9 @@ export function Composer({
     setSending(true);
     try {
       await takeBack();
+      const before = screenLines(sessionId);
       await untilReady(() => promptSession(sessionId, question, lang, { afterDraft, cli }));
-      if (question.startsWith("/")) void followList(question.trim());
-      onSent(question.trim());
+      onSent(question.trim(), before);
       noteSent(sessionId, question);
       change("");
       if (now) onSendNow?.();
@@ -293,6 +283,21 @@ export function Composer({
   return (
     <div className="shrink-0 px-7 pt-2 pb-1">
       <div className="max-w-[720px] mx-auto">
+        {openList && (
+          <div role="status" className="mb-2 px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-zinc-800 text-[13px] text-zinc-200">
+            <span className="min-w-0 flex-1">
+              {tr(lang, `터미널에 ${openList} 목록이 열렸습니다. 터미널에서 골라 주세요.`, `The list of ${openList} is open in the terminal. Choose there.`)}
+            </span>
+            <span className="flex gap-1.5">
+              <button type="button" onClick={() => closeList(sessionId)} className="reynr-btn reynr-btn-small">
+                {tr(lang, "목록 닫기", "Close the list")}
+              </button>
+              <button type="button" onClick={onShowTerminal} className="reynr-btn-primary reynr-btn-small">
+                {tr(lang, "터미널 열기", "Open the terminal")}
+              </button>
+            </span>
+          </div>
+        )}
         {hint && (
           <p role="status" className={`mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs ${error ? "text-amber-300" : "text-zinc-400"}`}>
             <span className="min-w-0">{hint}</span>

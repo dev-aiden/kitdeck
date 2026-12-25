@@ -10,7 +10,8 @@ export function firstLine(text: string): string {
   return line
     .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+[.)])\s+/, "")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\*\*|__|`/g, "")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/\*\*|__|`|<\/?(?:b|strong|i|em|u|kbd|sub|sup|mark|small|details|summary)>/gi, "")
     .trim();
 }
 

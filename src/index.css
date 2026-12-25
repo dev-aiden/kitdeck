@@ -678,6 +678,7 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
   text-decoration-color: currentColor;
 }
 
+.reynr-prose kbd,
 .reynr-prose :not(pre) > code {
   padding: 0.15em 0.4em;
   border-radius: 5px;

@@ -5,7 +5,7 @@ import { classHighlighter, highlightCode } from "@lezer/highlight";
 import type { Token, Tokens } from "marked";
 import { LineIcon, type LineIconName } from "./Icons";
 import { tr } from "../lib/i18n";
-import { readMarkdown } from "../lib/markdown";
+import { readMarkdown, withLooks, withoutGroups } from "../lib/markdown";
 import type { UiLanguage } from "../lib/settings";
 import { lookUp, namedIn, openPlaceMenu, placeMenu, readPlace, urlMenu, type OpenFile } from "../lib/places";
 import type { FoundPlace } from "../lib/tauri";
@@ -223,7 +223,7 @@ const ALERTS: Record<string, { ko: string; en: string; tone: string; icon: LineI
 };
 
 function inline(tokens: Token[] | undefined, lead = false): ReactNode[] {
-  return (tokens ?? []).map((token, i) => {
+  return withLooks(tokens ?? []).map((token, i) => {
     switch (token.type) {
       case "strong": {
         // "**결론:** …" opens a paragraph like a small title.
@@ -242,6 +242,10 @@ function inline(tokens: Token[] | undefined, lead = false): ReactNode[] {
         return <InlineCode key={i} text={token.text} />;
       case "br":
         return <br key={i} />;
+      case "look": {
+        const Tag = token.look;
+        return <Tag key={i}>{inline(token.tokens)}</Tag>;
+      }
       case "image":
       case "link": {
         const href = String(token.href ?? "");
@@ -260,7 +264,7 @@ function inline(tokens: Token[] | undefined, lead = false): ReactNode[] {
       case "escape":
         return token.text;
       default:
-        // HTML is shown as written, never run.
+        // Other HTML is shown as written, never run.
         return token.raw;
     }
   });
@@ -344,6 +348,10 @@ function Blocks({ tokens, lang }: { tokens: Token[]; lang: UiLanguage }) {
       case "text":
         // The line of a list item without blank lines around it.
         return <span key={i}>{inline((token as Tokens.Text).tokens ?? [token], true)}</span>;
+      case "html": {
+        const inside = withoutGroups(token.raw);
+        return inside ? <Blocks key={i} tokens={inside} lang={lang} /> : <p key={i}>{token.raw.trim()}</p>;
+      }
       default:
         return <p key={i}>{token.raw.trim()}</p>;
     }
