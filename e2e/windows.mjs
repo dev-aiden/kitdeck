@@ -603,7 +603,9 @@ async function main() {
     await box.press("Tab");
     ok("Tab fills it in", (await box.inputValue()) === SUGGESTED, await box.inputValue());
     await box.press("Enter");
-    ok("and it is sent once", await until(() => pane(claude).getByText(`ANSWER<${SUGGESTED}>`).last().isVisible(), 15), await pane(claude).innerText());
+    // The stand-in model repeats what came before the message too.
+    ok("and it is answered", await until(() => pane(claude).getByText(new RegExp(`ANSWER<.*${SUGGESTED}>`)).last().isVisible(), 15), await pane(claude).innerText());
+    ok("it was sent once", (await pane(claude).locator("article").getByText(SUGGESTED, { exact: true }).count()) === 1, await pane(claude).innerText());
     await until(async () => /idle|done/.test(await status(claude)), 15);
     await box.fill('RUN:node -e "setTimeout(Object,12000)";; busy');
     await box.press("Enter");
