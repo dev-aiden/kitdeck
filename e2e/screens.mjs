@@ -113,6 +113,27 @@ await Promise.all([
     ok("kept after a restart", await until(async () => (await t.ids("p")) === "p1p4p2p3" && (await t.ids("s")) === "s3s2s1"), [await t.ids("p"), await t.ids("s")]);
   }),
 
+  test("order-tall", {}, async (t) => {
+    const { page, ok } = t;
+    const drop = async (id, to, down) => {
+      const from = await t.row(id).boundingBox();
+      await page.mouse.move(from.x + 60, from.y + 12);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 60, from.y + 24, { steps: 3 });
+      await page.mouse.move(from.x + 62, (await t.row(to).boundingBox()).y + down, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(100);
+      return t.ids("p");
+    };
+    // p1 has its tasks open, so it is several times as tall as its name.
+    ok("up, onto the last task of the one above", (await drop("p2", "p1", 130)) === "p2p1p3p4", await t.ids("p"));
+    ok("down, onto the name of the one below", (await drop("p2", "p1", 12)) === "p1p2p3p4", await t.ids("p"));
+    ok("a tall one down, onto the next name", (await drop("p1", "p2", 12)) === "p2p1p3p4", await t.ids("p"));
+    ok("back on itself changes nothing", (await drop("p1", "p1", 60)) === "p2p1p3p4", await t.ids("p"));
+    await t.row("p3").click({ clickCount: 2 });
+    ok("also when its name is selected", (await drop("p3", "p4", 12)) === "p2p1p4p3", await t.ids("p"));
+  }),
+
   ...[["en", EN, 1280], ["ko", KO, 900]].map(([lang, names, width]) =>
     test(`tell-${lang}`, { lang, width }, async (t) => {
       const { page, ok } = t;

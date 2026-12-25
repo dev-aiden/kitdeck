@@ -36,12 +36,13 @@ export function startOrderDrag(
   let y = clientY;
   let timer: ReturnType<typeof setInterval> | undefined;
   const scroller = list.closest<HTMLElement>(".overflow-y-auto");
+  // The one under the pointer makes room: it moves down when dragged up onto, up when dragged down
+  // onto. Anywhere on it counts, because a project with its tasks open is much taller than its name.
   const find = () => {
-    const next = ([...list.children] as HTMLElement[]).find((p) => {
-      const box = p.getBoundingClientRect();
-      return y < box.top + box.height / 2;
-    });
-    before = next?.dataset.order ?? null;
+    const rows = [...list.children] as HTMLElement[];
+    const from = rows.findIndex((r) => r.dataset.order === id);
+    const over = Math.max(0, rows.filter((r) => r.getBoundingClientRect().top <= y).length - 1);
+    before = over === from ? id : (rows[over < from ? over : over + 1]?.dataset.order ?? null);
     show(before);
   };
   const move = (ev: PointerEvent) => {
@@ -67,6 +68,7 @@ export function startOrderDrag(
     ev.stopPropagation();
   };
   const end = (ev: Event) => {
+    row.removeEventListener("dragstart", swallow);
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
     window.removeEventListener("pointercancel", end);
@@ -85,6 +87,8 @@ export function startOrderDrag(
     swallow(ev);
     end(ev);
   };
+  // Selected text would be dragged by the web view instead, which ends the pointer events.
+  row.addEventListener("dragstart", swallow);
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
   window.addEventListener("pointercancel", end);
