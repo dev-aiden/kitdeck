@@ -225,9 +225,9 @@ await Promise.all([
         });
       const right = async () => {
         const p = await place();
-        return p && p.moved === 0 && (status === "working" ? p.left < 24 : Math.abs(p.question) < 4);
+        return p && p.moved === 0 && p.left < (status === "working" ? 24 : 2);
       };
-      const where = status === "working" ? "at what is being written" : "at the question";
+      const where = status === "working" ? "at what is being written" : "at the end";
       await chat(t, EN, "working");
       ok(`opens ${where}`, await until(right), await place());
       await t.button("Terminal").click();
@@ -236,7 +236,17 @@ await Promise.all([
       await t.button("Chat").click();
       await page.waitForTimeout(1500);
       ok(`comes back ${where}`, await until(right), await place());
-      if (status !== "working") return;
+      if (status !== "working") {
+        // A new question goes to the top. Left without scrolling, that is not a place of the reader's own.
+        await page.evaluate(() => { const D = window.__demo; const l = D.talk[D.talk.length - 1]; D.talk = [...D.talk, { ...l, prompt: "One more", from: l.from + 100, at: new Date(Date.parse(l.at) + 6e4).toISOString() }]; });
+        ok("a new question goes to the top", await until(async () => Math.abs((await place())?.question ?? 99) < 4), await place());
+        await t.row("s1").click();
+        await page.waitForTimeout(500);
+        await t.row("s3").click();
+        await page.waitForTimeout(1500);
+        ok("then opens at the end", await until(right), await place());
+        return;
+      }
       await page.evaluate(() => window.__long(80));
       await page.getByText("Step 80 is done").waitFor({ state: "attached", timeout: 15000 });
       ok("stays with it as it grows", await until(right), await place());
@@ -344,7 +354,7 @@ await Promise.all([
       const settled = async () => { await until(async () => ((await at())?.files ?? 0) >= 5); await page.waitForTimeout(400); return at(); };
       const first = await settled();
       ok("the files are listed", first.files >= 5, first);
-      ok("opens at the last question and answer", first.y >= -4 && (first.y < 4 || first.left < 4), first);
+      ok("opens at the end", first.left < 2, first);
       for (const by of [0, 9000, -500]) {
         if (by) { await page.locator(".reynr-chat").hover(); await page.mouse.wheel(0, by); await page.waitForTimeout(500); }
         const before = await at();
@@ -364,7 +374,7 @@ await Promise.all([
           ok("what is sent then comes into view", seen.sent === 1 && seen.top >= -4 && seen.top < seen.view - 20, seen);
           await page.waitForTimeout(8500);
         }
-        ok(`comes back to the same place (${by})`, Math.abs(after.y - before.y) < 4 && (by !== 9000 || after.left < 2), { before, after });
+        ok(`comes back to the same place (${by})`, Math.abs(after.y - before.y) < 4 && (by === -500 || after.left < 2), { before, after });
       }
     })
   ),

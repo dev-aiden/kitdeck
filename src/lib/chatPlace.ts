@@ -18,8 +18,7 @@ export function keepPlace(sessionId: string, prompt: string | null, answer: numb
   if (!prompt || page.clientHeight === 0) return;
   const turns = [...page.querySelectorAll<HTMLElement>("article[data-from]")];
   const last = turns[turns.length - 1];
-  // At the last question, where a chat opens anyway.
-  if (!last || Math.abs(distance(last, page)) < 4) return void places.delete(sessionId);
+  if (!last) return;
   const top = turns.filter((t) => distance(t, page) <= 0).pop() ?? turns[0];
   places.set(sessionId, {
     prompt,

@@ -81,6 +81,8 @@ export default function ChatPane({
   lastAnswer.current = turns[turns.length - 1]?.reply.length ?? 0;
   /** Just opened, and not scrolled since. */
   const openedAt = useRef<Opened | null>(null);
+  /** Where the app scrolled to, until the reader scrolls. Only a place of their own is gone back to. */
+  const autoTop = useRef<number | null>(null);
   useEffect(() => {
     if (!lastPrompt) return;
     const first = !openedRef.current;
@@ -90,19 +92,22 @@ export default function ChatPane({
       const back = wayBack(sessionId, lastPrompt, lastAnswer.current, followRef.current);
       if (!back && followRef.current) {
         page.scrollTop = page.scrollHeight;
+        autoTop.current = page.scrollTop;
         return;
       }
       followRef.current = false;
       const put = () => {
-        if (!back?.(page)) lastRef.current?.scrollIntoView({ block: "start" });
+        if (!back?.(page)) page.scrollTop = page.scrollHeight;
       };
       put();
+      autoTop.current = page.scrollTop;
       openedAt.current = { put, top: page.scrollTop, until: Date.now() + OPENING_MS };
       return;
     }
     followRef.current = false;
     openedAt.current = null;
     lastRef.current?.scrollIntoView({ block: "start" });
+    if (page) autoTop.current = page.scrollTop;
   }, [lastPrompt, sessionId]);
 
   // Shown until the CLI has written the question to its record.
@@ -124,6 +129,7 @@ export default function ChatPane({
     if (starting || pending.length > seenPending.current) {
       openedAt.current = null;
       pendingRef.current?.scrollIntoView({ block: starting ? "start" : "end" });
+      autoTop.current = scrollRef.current?.scrollTop ?? null;
     }
     seenPending.current = pending.length;
     // Commands like /clear never get an answer.
@@ -137,7 +143,7 @@ export default function ChatPane({
   const canSendNow = cli === "claude" && status === "working";
   const takeUpNow = () => void sendNow(sessionId, () => statusRef.current === "working").catch(() => {});
 
-  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, openedAt);
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, openedAt, autoTop);
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
 
@@ -205,6 +211,9 @@ export default function ChatPane({
         )}
         <div ref={scrollRef} onScroll={() => {
             note();
+            const top = scrollRef.current?.scrollTop ?? 0;
+            if (autoTop.current !== null && Math.abs(top - autoTop.current) <= 2) return;
+            autoTop.current = null;
             if (scrollRef.current) keepPlace(sessionId, lastPrompt, lastAnswer.current, scrollRef.current);
           }} className="reynr-chat flex-1 min-h-0 overflow-y-auto [overflow-anchor:none]">
           <div className="max-w-[720px] mx-auto px-7">
@@ -366,7 +375,8 @@ function useReadingPlace(
   shown: boolean,
   asking: boolean,
   follow: RefObject<boolean>,
-  opened: RefObject<Opened | null>
+  opened: RefObject<Opened | null>,
+  autoTop: RefObject<number | null>
 ) {
   const askingRef = useRef(asking);
   askingRef.current = asking;
@@ -419,6 +429,7 @@ function useReadingPlace(
       if (opened.current && Date.now() < opened.current.until) {
         opened.current.put();
         opened.current.top = page.scrollTop;
+        if (autoTop.current !== null) autoTop.current = page.scrollTop;
         size.current = now;
         note();
         return;
@@ -437,13 +448,14 @@ function useReadingPlace(
         const moved = part.getBoundingClientRect().top - page.getBoundingClientRect().top - y;
         if (Math.abs(moved) > 1) page.scrollTop += moved;
       }
+      if (autoTop.current !== null) autoTop.current = page.scrollTop;
       size.current = now;
       note();
     });
     watch.observe(page);
     watch.observe(page.firstElementChild);
     return () => watch.disconnect();
-  }, [ref, shown, note, hold, follow, opened]);
+  }, [ref, shown, note, hold, follow, opened, autoTop]);
   return { note, hold };
 }
 
