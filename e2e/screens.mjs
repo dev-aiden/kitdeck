@@ -1,0 +1,231 @@
+// Presses through the built screens (dist) in WebKit, the engine of the macOS app, with a stand-in
+// for the Rust side (fake-app.js). The real app with real CLIs is tested by windows.mjs.
+// node e2e/screens.mjs [webkit|chromium]
+import { createServer } from "node:http";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { extname, join, resolve, sep } from "node:path";
+import * as playwright from "playwright-core";
+
+const engine = process.argv[2] ?? "webkit";
+const here = import.meta.dirname;
+const root = process.env.DIST ? resolve(process.env.DIST) : join(here, "../dist");
+const pictures = process.env.PICTURES;
+if (pictures) mkdirSync(pictures, { recursive: true });
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
+const server = createServer((req, res) => {
+  let file = join(root, decodeURIComponent(req.url.split("?")[0]));
+  if (!file.startsWith(root + sep) || !existsSync(file) || statSync(file).isDirectory()) file = join(root, "index.html");
+  res.setHeader("content-type", types[extname(file)] ?? "application/octet-stream");
+  res.end(readFileSync(file));
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const url = `http://127.0.0.1:${server.address().port}`;
+const browser = await playwright[engine].launch();
+const fake = readFileSync(join(here, "fake-app.js"), "utf8").trim();
+
+let failed = 0;
+function ok(what, passed, detail = "") {
+  if (!passed) failed += 1;
+  console.log(`${passed ? "ok  " : "FAIL"} ${what}${passed ? "" : ` ${JSON.stringify(detail)}`}`);
+}
+async function until(check, seconds = 5) {
+  const end = Date.now() + seconds * 1000;
+  for (;;) {
+    if (await check()) return true;
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 60));
+  }
+}
+
+async function test(name, options, run) {
+  const { lang = "en", settings = {}, width = 1280, setup = "" } = options;
+  const context = await browser.newContext({ viewport: { width, height: 780 }, locale: lang === "ko" ? "ko-KR" : "en-US" });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await page.route("https://api.github.com/**", (r) =>
+    r.fulfill({ json: { tag_name: "v99.0.0", html_url: "https://github.com/reynrhq/reynr/releases/tag/v99.0.0" } })
+  );
+  const app = fake.slice(fake.indexOf("(({lang})"));
+  await page.addInitScript({ content: `if(window===top){window.__settings=${JSON.stringify(settings)};${app}(${JSON.stringify({ lang })});${setup}}` });
+  const t = {
+    page,
+    ok: (what, passed, detail) => ok(`${name}: ${what}`, passed, detail),
+    button: (text) => page.getByRole("button", { name: text, exact: true }).filter({ visible: true }).first(),
+    ids: (prefix) => page.evaluate((p) => [...document.querySelectorAll(`aside [data-order^=${p}]`)].map((e) => e.dataset.order).join(""), prefix),
+    calls: (command) => page.evaluate((c) => window.__demo.calls.filter(([n]) => n === c).map(([, a]) => a), command),
+    row: (id) => page.locator(`aside [data-order="${id}"]`).first(),
+    async drag(id, to, { drop = true } = {}) {
+      const from = await t.row(id).boundingBox();
+      await page.mouse.move(from.x + 60, from.y + 12);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 60, from.y + 22, { steps: 3 });
+      // Measured now, because the list above may have changed while dragging.
+      const box = await t.row(to).boundingBox();
+      await page.mouse.move(from.x + 62, box.y + 2, { steps: 4 });
+      if (drop) await page.mouse.up();
+    },
+  };
+  try {
+    await page.goto(url);
+    await t.row("p1").waitFor();
+    await run(t);
+    if (pictures) await page.screenshot({ path: join(pictures, `${name}.png`) });
+    t.ok("nothing sticks out", !(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)));
+  } catch (e) {
+    t.ok("finished", false, String(e).slice(0, 600));
+    if (pictures) await page.screenshot({ path: join(pictures, `${name}-failed.png`) }).catch(() => {});
+  }
+  t.ok("no errors in the page", errors.length === 0, errors.slice(0, 3));
+  await context.close();
+}
+
+const chat = async (t, names) => {
+  await t.row("s3").click();
+  await t.button(names.chat).click();
+  await t.button(names.undo).waitFor();
+};
+const EN = { chat: "Chat", undo: "Undo only this", tell: "Tell the agent", box: "Your message" };
+const KO = { chat: "채팅", undo: "이 작업만 되돌리기", tell: "에이전트에게 알리기", box: "지시 입력" };
+
+await Promise.all([
+  test("order", {}, async (t) => {
+    const { page, ok } = t;
+    await t.drag("p4", "p2");
+    ok("a project is dragged", await until(async () => (await t.ids("p")) === "p1p4p2p3"), await t.ids("p"));
+    await t.drag("p3", "p1", { drop: false });
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    ok("Escape leaves it", (await t.ids("p")) === "p1p4p2p3", await t.ids("p"));
+    const active = () => page.evaluate(() => document.querySelector("aside [aria-current]")?.closest("[data-order]")?.dataset.order);
+    const before = await active();
+    await t.drag("s3", "s1");
+    ok("a task is dragged", await until(async () => (await t.ids("s")) === "s3s1s2"), await t.ids("s"));
+    ok("dragging does not open it", (await active()) === before, await active());
+    await t.row("s2").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Move up" }).click();
+    ok("a task moves from the menu", (await t.ids("s")) === "s3s2s1", await t.ids("s"));
+    await t.row("s1").click();
+    ok("a click still opens it", (await active()) === "s1", await active());
+    await page.reload();
+    await t.row("p1").waitFor();
+    ok("kept after a restart", await until(async () => (await t.ids("p")) === "p1p4p2p3" && (await t.ids("s")) === "s3s2s1"), [await t.ids("p"), await t.ids("s")]);
+  }),
+
+  ...[["en", EN, 1280], ["ko", KO, 900]].map(([lang, names, width]) =>
+    test(`tell-${lang}`, { lang, width }, async (t) => {
+      const { page, ok } = t;
+      await chat(t, names);
+      const box = page.getByRole("textbox", { name: names.box }).filter({ visible: true });
+      await box.fill("draft");
+      await t.button(names.undo).click();
+      await t.button(names.tell).click();
+      ok("the message names the files", await until(async () => /^draft .*checkout\.ts, src\/lib\/checkout\.test\.ts/.test(await box.inputValue())), await box.inputValue());
+      ok("nothing was sent", (await t.calls("prompt_session")).length === 0);
+      await box.press("Enter");
+      ok("sent once", await until(async () => (await t.calls("prompt_session")).length === 1));
+      ok("the note goes away once told", await until(async () => !(await t.button(names.tell).isVisible())));
+    })
+  ),
+
+  test("tell-history", {}, async (t) => {
+    const { page, ok } = t;
+    await t.row("s1").click();
+    await t.button("History").click();
+    await page.getByText("checkout.ts").filter({ visible: true }).first().click();
+    await t.button("Undo only this task").click();
+    await t.button("Tell the agent").click();
+    const box = page.getByRole("textbox", { name: "Your message" }).filter({ visible: true });
+    ok("opens the agent that did it, with the message", await until(async () => (await box.count()) === 1 && /checkout\.test\.ts/.test(await box.inputValue())));
+    ok("as the task in front", (await page.evaluate(() => document.querySelector("aside [aria-current]")?.closest("[data-order]")?.dataset.order)) === "s3");
+  }),
+
+  test("large", { setup: "__demo.large=[{path:'data/dump.bin',bytes:104857600,untracked:true},{path:'design.psd',bytes:31457280,untracked:false}]" }, async (t) => {
+    const { page, ok } = t;
+    await t.button(/^Changes/).click();
+    const note = page.getByRole("region", { name: "Large files" });
+    await note.waitFor();
+    ok("shows names and sizes", /dump\.bin\s*100MB[\s\S]*design\.psd\s*30MB/.test(await note.innerText()), await note.innerText());
+    ok("only new files can be left out", (await note.getByRole("button", { name: "Add to .gitignore" }).count()) === 1);
+    if (pictures) await page.screenshot({ path: join(pictures, "large-files.png") });
+    await note.getByRole("button", { name: "Add to .gitignore" }).click();
+    ok("asks for that file", await until(async () => (await t.calls("git_ignore_file"))[0]?.filePath === "data/dump.bin"));
+    ok("it leaves the list", await until(async () => !(await note.innerText()).includes("dump.bin")));
+    await note.getByRole("button", { name: "Leave as is" }).click();
+    ok("can be left as is", await until(async () => (await note.count()) === 0));
+  }),
+
+  test("update", { settings: { checkUpdates: true }, setup: "__demo.canUpdate=true" }, async (t) => {
+    const { page, ok } = t;
+    await t.button("Update v99.0.0").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    ok("nothing starts by itself", (await t.calls("install_update")).length === 0);
+    if (pictures) await page.screenshot({ path: join(pictures, "update-dialog.png") });
+    await dialog.getByRole("button", { name: "Update now" }).click();
+    ok("shows how far it is", await until(async () => /50%/.test(await dialog.innerText())), await dialog.innerText());
+    await page.keyboard.press("Escape");
+    ok("stays open while it downloads", await dialog.isVisible());
+    await page.evaluate(() => window.__demo.failUpdate());
+    ok("says when it failed", await until(async () => /Could not update: bad signature/.test(await dialog.innerText())), await dialog.innerText());
+    ok("offers the download page", await dialog.getByRole("button", { name: "Download on GitHub" }).isVisible());
+  }),
+
+  test("update-by-hand", { settings: { checkUpdates: true } }, async (t) => {
+    await t.button("Update v99.0.0").click();
+    t.ok("opens the page when it cannot replace itself", await until(async () => /v99\.0\.0/.test((await t.calls("plugin:opener|open_url"))[0]?.url ?? "")));
+  }),
+
+  test("report", {}, async (t) => {
+    const { page, ok } = t;
+    await page.evaluate(() => {
+      window.__demo.calls.length = 0;
+      window.dispatchEvent(new ErrorEvent("error", { message: "boom in /Users/me/projects/secret" }));
+    });
+    await t.button("Settings").click();
+    await t.button("General").click();
+    await t.button("Show").click();
+    const text = page.getByRole("textbox", { name: "What to send" });
+    ok("says what is needed", await until(async () => /macOS 27\.2[\s\S]*Claude Code[\s\S]*boom in \/Users\/…/.test(await text.inputValue())), await text.inputValue());
+    ok("without names of folders", !(await text.inputValue()).includes("secret"));
+    await page.getByRole("button", { name: "Write an issue" }).click();
+    const opened = async () => (await t.calls("plugin:opener|open_url"))[0]?.url ?? "";
+    ok("the page gets the version only", await until(async () => /new\?template=bug\.yml&version=v[\d.]+$/.test(await opened())), await opened());
+  }),
+
+  ...["en", "ko"].map((lang) =>
+    test(`windows-${lang}`, { lang, width: 900 }, async (t) => {
+      const { page, ok } = t;
+      await t.button(lang === "ko" ? "설정" : "Settings").click();
+      const dialog = page.getByRole("dialog");
+      const pages = dialog.locator("nav button");
+      for (let i = 0; i < (await pages.count()); i++) {
+        await pages.nth(i).click();
+        const fits = await dialog.evaluate((d) => [...d.querySelectorAll("button, input, select")].every((e) => e.getBoundingClientRect().right <= d.getBoundingClientRect().right + 1));
+        ok(`settings page ${i + 1} fits`, fits);
+      }
+      await page.keyboard.press("Escape");
+      ok("Escape closes it", await until(async () => (await dialog.count()) === 0));
+      await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+      ok("the command list opens", await until(async () => (await page.getByRole("dialog").count()) === 1));
+      await page.keyboard.type(lang === "ko" ? "문제 알리기" : "Report a problem");
+      await page.keyboard.press("Enter");
+      ok("a command runs from it", await until(() => page.getByRole("dialog", { name: lang === "ko" ? "문제 알리기" : "Report a problem" }).isVisible()));
+      await page.keyboard.press("Escape");
+      await page.keyboard.type("x");
+      const width = async () => (await page.locator("aside").first().boundingBox()).width;
+      const was = await width();
+      await page.mouse.move(was + 9, 400);
+      await page.mouse.down();
+      await page.mouse.move(was - 31, 400, { steps: 4 });
+      await page.mouse.up();
+      ok("the side panel can be dragged", await until(async () => (await width()) < was - 20), [was, await width()]);
+    })
+  ),
+]);
+
+await browser.close();
+server.close();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

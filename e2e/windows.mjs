@@ -592,6 +592,12 @@ async function main() {
     await card.getByRole("button", { name: "이 작업만 되돌리기" }).click();
     ok("undone from the chat", await until(() => !read("b.txt").includes("from-chat"), 10));
     ok("can be applied again", await until(() => card.getByRole("button", { name: "다시 적용" }).isVisible(), 5));
+    await card.getByRole("button", { name: "에이전트에게 알리기" }).click();
+    ok("a message about the undo is written", await until(async () => (await box.inputValue()).includes("b.txt"), 5), await box.inputValue());
+    await box.press("Enter");
+    ok("the agent is told", await until(() => models().includes("이 파일의 변경을 되돌렸습니다: b.txt"), 12), await pane(claude).innerText());
+    ok("and the note goes away", await until(async () => (await card.getByRole("button", { name: "에이전트에게 알리기" }).count()) === 0, 5));
+    await until(async () => /idle|done/.test(await status(claude)), 15);
     await box.fill('RUN:node -e "setTimeout(Object,12000)";; busy');
     await box.press("Enter");
     ok("starts to work", await until(async () => (await status(claude)) === "working", 12));
@@ -614,6 +620,13 @@ async function main() {
       ok(`${how} stops the work from the chat`, await until(async () => /idle|done/.test(await status(claude)), 8), [await status(claude), await screen(claude)]);
       await sleep(1600);
       await box.fill("");
+    }
+    // Their conversation files have no published format, so a new version of a CLI can break this.
+    for (const [name, id] of [["codex", codex], ["copilot", copilot]]) {
+      await show(id);
+      await pane(id).getByRole("button", { name: "채팅", exact: true }).click();
+      ok(`${name} conversation is read`, await until(() => pane(id).getByText(/ANSWER</).first().isVisible(), 12), await pane(id).innerText());
+      await pane(id).getByRole("button", { name: "터미널", exact: true }).click();
     }
     await show(omp);
     await pane(omp).getByRole("button", { name: "채팅", exact: true }).click();
