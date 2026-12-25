@@ -252,6 +252,33 @@ await Promise.all([
     })
   ),
 
+  test("dialog-select", {}, async (t) => {
+    const { page, ok } = t;
+    const dialog = page.getByRole("dialog");
+    await t.button("Settings").click();
+    const title = await dialog.getByRole("heading").first().boundingBox();
+    // Selecting text often ends outside the dialog.
+    const select = async (box) => {
+      await page.mouse.move(box.x + 20, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(6, box.y + box.height / 2, { steps: 5 });
+      await page.mouse.up();
+      await page.waitForTimeout(200);
+    };
+    await select(title);
+    ok("settings stay open", (await dialog.count()) === 1);
+    if ((await dialog.count()) === 0) await t.button("Settings").click();
+    await t.button("General").click();
+    await t.button("Show").click();
+    const text = page.getByRole("textbox", { name: "What to send" });
+    await page.waitForTimeout(300);
+    await select(await text.boundingBox());
+    ok("the report stays open", (await text.count()) === 1);
+    if ((await text.count()) === 0) return;
+    await page.mouse.click(6, 300);
+    ok("a click outside still closes it", await until(async () => (await text.count()) === 0));
+  }),
+
   test("graphics-lost", {
     setup: `window.__gl = []; const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, ...rest) { const c = get.call(this, type, ...rest); if (/webgl/.test(type) && c) window.__gl.push(c); return c; };`,
   }, async (t) => {
