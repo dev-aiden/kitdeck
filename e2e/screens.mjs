@@ -58,7 +58,8 @@ async function press(name, options, run) {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  // The CI's Macs drop graphics connections by themselves. The test graphics-lost covers what follows.
+  page.on("console", (m) => m.type() === "error" && m.text() !== "WebGL: context lost." && errors.push(m.text()));
   await page.route("https://api.github.com/**", (r) =>
     r.fulfill({ json: { tag_name: "v99.0.0", html_url: "https://github.com/reynrhq/reynr/releases/tag/v99.0.0" } })
   );
@@ -242,6 +243,18 @@ await Promise.all([
       ok("stays where the reader scrolled up to", Math.abs(after - before) < 4, { before, after });
     })
   ),
+
+  test("graphics-lost", {
+    setup: `window.__gl = []; const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, ...rest) { const c = get.call(this, type, ...rest); if (/webgl/.test(type) && c) window.__gl.push(c); return c; };`,
+  }, async (t) => {
+    const { page, ok } = t;
+    await t.row("s1").click();
+    await page.waitForTimeout(800);
+    await page.evaluate(() => window.__gl.forEach((c) => c.getExtension("WEBGL_lose_context")?.loseContext()));
+    // Without WebGL the terminal writes its rows as elements.
+    const rows = page.locator(".xterm-rows").filter({ visible: true, hasText: "Built the sign-in screen." });
+    ok("the terminal still shows its text", await until(async () => (await rows.count()) === 1, 10), await rows.count());
+  }),
 
   test("tell-history", {}, async (t) => {
     const { page, ok } = t;
