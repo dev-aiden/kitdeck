@@ -7,7 +7,7 @@ import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
 import { stopAgent } from "../lib/stopAgent";
 import { oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
-import type { ReplyCli } from "../lib/terminalText";
+import { suggestedMessage, type ReplyCli } from "../lib/terminalText";
 import { noteSent } from "../lib/undone";
 
 /** Unsent text of each session, kept while the terminal is shown. */
@@ -161,6 +161,22 @@ export function Composer({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [inFront]);
+  // Only while the agent waits: during its work the same place holds other remarks.
+  const [suggestion, setSuggestion] = useState<string | null>(null);
+  const suggests = cli === "claude" && inFront && text === "" && (status === "done" || status === "idle");
+  useEffect(() => {
+    if (!suggests) return setSuggestion(null);
+    const look = () => setSuggestion(suggestedMessage(sessionId));
+    look();
+    const timer = setInterval(look, 700);
+    return () => clearInterval(timer);
+  }, [suggests, sessionId]);
+  const takeSuggestion = () => {
+    if (!suggestion) return;
+    change(suggestion);
+    boxRef.current?.focus();
+  };
+
   const canStop = status === "working" && text.trim() === "" && !sending;
 
   // With a Korean input method WebKit can report Enter as a key of the input method (229), which
@@ -218,15 +234,29 @@ export function Composer({
               shiftRef.current = e.shiftKey;
               // This Enter may only complete a syllable; see onBeforeInput for when it does more.
               const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+              if (e.key === "Tab" && suggestion && !e.shiftKey && !composing) {
+                e.preventDefault();
+                return takeSuggestion();
+              }
               if (e.key !== "Enter" || e.shiftKey || composing) return;
               e.preventDefault();
               void send();
             }}
             aria-label={tr(lang, "지시 입력", "Your message")}
-            placeholder={tr(lang, "시킬 일이나 질문을 쓰세요", "Write a task or a question")}
+            placeholder={suggestion ?? tr(lang, "시킬 일이나 질문을 쓰세요", "Write a task or a question")}
             title={tr(lang, "Enter로 보내기, Shift+Enter로 줄바꿈", "Enter to send, Shift+Enter for a new line")}
             className="flex-1 min-w-0 max-h-48 py-1 resize-none bg-transparent reynr-chat-text leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
+          {suggestion && (
+            <button
+              type="button"
+              onClick={takeSuggestion}
+              title={tr(lang, "Claude가 제안한 다음 말입니다. 누르면 입력칸에 채웁니다", "Claude's suggestion for your next message. Press to fill it in")}
+              className="reynr-btn-soft reynr-btn-small shrink-0 self-center"
+            >
+              {tr(lang, "Tab으로 채우기", "Tab to use")}
+            </button>
+          )}
           <button
             type="button"
             disabled={!canSend && !canStop}

@@ -42,6 +42,34 @@ export function terminalText(sessionId: string): string {
   return lines.join("\n");
 }
 
+/**
+ * The next message Claude Code suggests in its empty box, or null. It is drawn faint there, with the
+ * cursor on its first letter; text the user typed is never faint.
+ */
+export function suggestedMessage(sessionId: string): string | null {
+  const buffer = terminals.get(sessionId)?.buffer.active;
+  if (!buffer) return null;
+  for (let y = buffer.length - 1; y >= Math.max(0, buffer.length - LINES); y--) {
+    if (!/^❯\s/.test(buffer.getLine(y)?.translateToString(true) ?? "")) continue;
+    const parts: string[] = [];
+    for (let row = y; row < buffer.length; row++) {
+      const line = buffer.getLine(row);
+      const text = line?.translateToString(true).slice(2).trim() ?? "";
+      if (!line || !text || FRAME.test(text)) break;
+      for (let x = 2; x < line.length; x++) {
+        const cell = line.getCell(x);
+        if (!cell?.getChars().trim()) continue;
+        if (!cell.isDim() && !(row === y && x === 2 && cell.isInverse())) return null;
+      }
+      parts.push(text);
+    }
+    const message = parts.join(" ");
+    // One letter could be the cursor on typed text. An example is shown before the first message.
+    return message.length > 1 && !/^Try "/.test(message) ? message : null;
+  }
+  return null;
+}
+
 const FRAME = /^[─╌━╭╮╰╯├┤│┃▄▀\s]*$/;
 const WAY_OUT = /(\besc|⎋)\s+(to\s+)?(close|cancel|back|go back|exit|deny)\b/i;
 

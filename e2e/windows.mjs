@@ -8,7 +8,7 @@ import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { startFakeModels } from "./fake-models.mjs";
+import { startFakeModels, SUGGESTED } from "./fake-models.mjs";
 
 const [installer, older] = process.argv.slice(2);
 const HOME = homedir();
@@ -216,6 +216,7 @@ function prepare() {
   Object.assign(process.env, {
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${MODELS}`,
     ANTHROPIC_API_KEY: key,
+    CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true",
     DISABLE_AUTOUPDATER: "1",
     COPILOT_OFFLINE: "true",
     COPILOT_PROVIDER_TYPE: "anthropic",
@@ -597,6 +598,12 @@ async function main() {
     await box.press("Enter");
     ok("the agent is told", await until(() => models().includes("이 파일의 변경을 되돌렸습니다: b.txt"), 12), await pane(claude).innerText());
     ok("and the note goes away", await until(async () => (await card.getByRole("button", { name: "에이전트에게 알리기" }).count()) === 0, 5));
+    await until(async () => /idle|done/.test(await status(claude)), 15);
+    ok("Claude's suggestion is shown", await until(async () => (await box.getAttribute("placeholder")) === SUGGESTED, 20), [await box.getAttribute("placeholder"), await screen(claude)]);
+    await box.press("Tab");
+    ok("Tab fills it in", (await box.inputValue()) === SUGGESTED, await box.inputValue());
+    await box.press("Enter");
+    ok("and it is sent once", await until(() => pane(claude).getByText(`ANSWER<${SUGGESTED}>`).last().isVisible(), 15), await pane(claude).innerText());
     await until(async () => /idle|done/.test(await status(claude)), 15);
     await box.fill('RUN:node -e "setTimeout(Object,12000)";; busy');
     await box.press("Enter");

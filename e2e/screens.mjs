@@ -129,6 +129,35 @@ await Promise.all([
     })
   ),
 
+  // Drawn as Claude Code 2.1.358 does: the cursor on the first letter, the rest faint.
+  ...[
+    ["suggestion-en", "en", EN, "\\x1b[7mr\\x1b[27m\\x1b[2mun the tests\\x1b[0m", "run the tests"],
+    ["suggestion-ko", "ko", KO, "\\x1b[7m테\\x1b[27m\\x1b[2m스트를 돌려 줘\\x1b[0m", "테스트를 돌려 줘"],
+    ["suggestion-typed", "en", EN, "run the tests\\x1b[7m \\x1b[27m", null],
+    ["suggestion-example", "en", EN, '\\x1b[7mT\\x1b[27m\\x1b[2mry "fix the build"\\x1b[0m', null],
+  ].map(([name, lang, names, drawn, message]) =>
+    test(name, { lang, setup: `window.__demo.screens.s3 += '${"─".repeat(40)}\\r\\n❯ ${drawn}\\r\\n${"─".repeat(40)}\\r\\n  auto mode on\\r\\n';` }, async (t) => {
+      const { page, ok } = t;
+      await chat(t, names);
+      const box = page.getByRole("textbox", { name: names.box }).filter({ visible: true });
+      const use = page.getByRole("button", { name: lang === "ko" ? "Tab으로 채우기" : "Tab to use" });
+      if (!message) {
+        await page.waitForTimeout(1500);
+        return ok("is not taken for a suggestion", (await use.count()) === 0, await box.getAttribute("placeholder"));
+      }
+      ok("shown", await until(async () => (await box.getAttribute("placeholder")) === message), await box.getAttribute("placeholder"));
+      await box.fill("a");
+      ok("gone while writing", await until(async () => (await use.count()) === 0));
+      await box.fill("");
+      await use.waitFor();
+      await box.press("Tab");
+      ok("Tab fills it in", (await box.inputValue()) === message, await box.inputValue());
+      ok("nothing was sent", (await t.calls("prompt_session")).length === 0);
+      await box.press("Enter");
+      ok("Enter sends it", await until(async () => (await t.calls("prompt_session")).length === 1));
+    })
+  ),
+
   test("tell-history", {}, async (t) => {
     const { page, ok } = t;
     await t.row("s1").click();
