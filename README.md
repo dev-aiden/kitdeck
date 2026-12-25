@@ -26,7 +26,7 @@ Run Claude Code, Codex, Copilot and omp side by side, in their real terminals or
 - **Commit and open a PR.** Commit only the files you reviewed. PRs use the `gh` CLI you are already signed in to.
 
 **Run**
-- **Terminal or chat, same task.** Read the work as a chat, with the changed files and an undo button under each answer. The real terminal keeps running behind it, one click away.
+- **Terminal or chat, same task.** Read the work as a chat, with the changed files and an undo button under each answer, and answer permission questions there. The real terminal keeps running behind it, one click away.
 - **Several projects and agents in one window.** Tasks waiting for you come first, with notifications.
 - **Split right or down.** Watch two tasks at once and drag the line between them to resize. Right-click almost anything for more.
 - **Work goes on when you close the window.** After a reboot, reopen interrupted tasks in the same folders.

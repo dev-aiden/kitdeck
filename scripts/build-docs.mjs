@@ -157,7 +157,10 @@ const GROUPS = [
         p("작업 위의 <b>채팅</b>을 누르면 지시와 답변이 대화로 이어집니다. 다시 <b>터미널</b>을 누르면 원래 화면입니다. 둘은 같은 작업이고, 작업마다 마지막에 고른 화면으로 열립니다.", "Press <b>Chat</b> above a task to follow it as a conversation, and <b>Terminal</b> to go back. Both are the same task, and each task opens the way you left it.") +
         ul(["답변 아래에 그 작업이 바꾼 파일이 나옵니다. 누르면 바뀐 곳이 바로 펼쳐집니다.", "The files a task changed are listed under its answer. Press one to see the changes in place."],
           ["<b>이 작업만 되돌리기</b>를 누르면 그 작업의 변경만 빠집니다. <b>다시 적용</b>으로 되살립니다.", "<b>Undo only this</b> takes back just that task. <b>Apply again</b> brings it back."],
-          ["AI가 확인을 물으면 채팅에 알림이 나옵니다. <b>터미널에서 답하기</b>를 눌러 답하세요.", "When the agent asks for permission, the chat tells you. Press <b>Reply in the terminal</b> to answer."]) +
+          ["AI가 확인을 물으면 명령과 선택지가 입력칸 위에 나옵니다. 거기서 바로 고르세요. Reynr가 읽지 못하는 질문은 <b>터미널에서 답하기</b>를 눌러 답합니다.", "When the agent asks for permission, the command and the choices appear above the message box. Choose there. For a question Reynr can't read, press <b>Reply in the terminal</b>."],
+          ["AI가 일하는 중에도 보낼 수 있습니다. 지금 단계를 마치면 읽습니다.", "You can send while the agent works. It reads your message after its current step."],
+          ["멈추려면 <kbd>Esc</kbd>나 중단 버튼을 누릅니다. 중단 버튼은 입력칸이 비어 있을 때 보내기 버튼 자리에 나옵니다.", "To stop the agent, press <kbd>Esc</kbd> or the stop button, which takes the place of the send button while the box is empty."],
+          ["긴 대화는 최근 부분부터 열립니다. 맨 위의 <b>이전 대화 더 보기</b>로 앞부분을 불러옵니다.", "A long conversation opens at its latest part. <b>Show earlier messages</b> at the top brings back the rest."]) +
         p("답변은 AI가 한 덩어리를 다 쓸 때마다 나타납니다. 한 글자씩 보려면 터미널을 보세요.", "Answers appear a block at a time. To watch every word, use the terminal.") +
         p("Claude Code가 다음에 할 말을 제안하면 빈 입력칸에 흐리게 보입니다. <kbd>Tab</kbd>을 누르면 채워지고, <kbd>Enter</kbd>로 보냅니다.", "When Claude Code suggests your next message, it shows faintly in the empty box. Press <kbd>Tab</kbd> to fill it in and <kbd>Enter</kbd> to send it.") +
         p("셸에서 <code>claude</code>처럼 직접 켠 AI도 채팅으로 볼 수 있습니다. 끝내면 다시 셸이 됩니다.", "An agent you start yourself in a shell, such as <code>claude</code>, has a chat too. When you quit it, the task is a shell again.") +
@@ -214,7 +217,11 @@ const GROUPS = [
         p("Claude Code와 Copilot 작업은 터미널 위의 <b>다른 기기에서 이어 하기</b>로 휴대폰에서도 볼 수 있습니다. 각 회사의 원격 기능을 켜는 것이라 대화가 Anthropic이나 GitHub 서버를 거칩니다. 컴퓨터는 켜져 있어야 합니다.", "Claude Code and Copilot tasks can be opened on your phone with <b>Continue on another device</b> above the terminal. It turns on each company's own remote feature, so the conversation goes through Anthropic or GitHub. Your computer has to stay on.") },
     { slug: "shortcuts", ko: "단축키", en: "Shortcuts",
       dko: "외우지 않아도 되지만, 알면 빠릅니다.", den: "You never need them, but they are quicker.",
-      body: () => p("<b>설정</b> → <b>단축키</b>에서 원하는 키로 바꿀 수 있습니다.", "Change most of them in <b>Settings</b> → <b>Keyboard shortcuts</b>.") + shortcutTables() },
+      body: () => p("<b>설정</b> → <b>단축키</b>에서 원하는 키로 바꿀 수 있습니다.", "Change most of them in <b>Settings</b> → <b>Keyboard shortcuts</b>.") + shortcutTables() +
+        h("claude", "Claude Code의 터미널에서", "In the terminal of Claude Code") +
+        p("<kbd>Ctrl</kbd>+<kbd>Enter</kbd>는 대기 중인 글을 바로 보내고, <kbd>Shift</kbd>+<kbd>Enter</kbd>는 줄을 바꿉니다.", "<kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends a queued message right away, and <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.") +
+        h("zoom", "화면을 크게 보기", "Make everything larger") +
+        p("<b>설정</b> → <b>화면</b> → <b>화면 배율</b>에서 창 전체를 90%에서 125%까지 바꿉니다. 터미널과 채팅의 글자만 바꾸려면 <b>글자 크기</b>를 쓰세요.", "<b>Settings</b> → <b>Appearance</b> → <b>Zoom</b> scales the whole window from 90% to 125%. For the text of the terminal and chat only, use <b>Text size</b>.") },
     { slug: "privacy", ko: "데이터와 보안", en: "Data and privacy",
       dko: "무엇이 어디에 저장되고, 무엇이 밖으로 나가는지 설명합니다.", den: "What is stored where, and what leaves your computer.",
       body: () =>
