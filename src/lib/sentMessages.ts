@@ -9,6 +9,14 @@ export interface SentMessage {
   waiting: boolean;
 }
 
+/** Kept while the chat is not on the screen, such as when the user looks at the terminal. */
+const kept = new Map<string, SentMessage[]>();
+export const sentTo = (sessionId: string): SentMessage[] => kept.get(sessionId) ?? [];
+export function keepSent(sessionId: string, sent: SentMessage[]): void {
+  if (sent.length > 0) kept.set(sessionId, sent);
+  else kept.delete(sessionId);
+}
+
 const plain = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export function stillPending(sent: SentMessage[], turns: Pick<ReplyTurn, "prompt" | "at">[]): SentMessage[] {

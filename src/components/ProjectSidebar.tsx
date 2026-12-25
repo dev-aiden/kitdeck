@@ -53,7 +53,7 @@ export interface ProjectSidebarProps {
   onCloseSession: (sessionId: string) => void;
   onSplitSession: (session: TerminalSession, side: SplitSide) => void;
   onRenameSession: (sessionId: string, name: string) => void;
-  onMoveSession: (sessionId: string) => void;
+  onMoveSession: (sessionId: string, projectId?: string) => void;
   onOpenNewSession: (projectId: string) => void;
   onLaunchQuickChat: (title: string, command?: string) => void;
   /** Where Quick Chat starts; null is the home folder. */
@@ -115,8 +115,14 @@ export function ProjectSidebar({
     if (!top && !(drag.before === null && items[items.length - 1].id === id)) return null;
     return <span aria-hidden className={`absolute z-10 left-1 right-1 h-0.5 rounded-full bg-emerald-400 pointer-events-none ${top ? "-top-0.5" : "-bottom-0.5"}`} />;
   };
-  const startDrag = (e: React.PointerEvent<HTMLElement>, id: string, place: (id: string, before: string | null) => void) =>
-    startOrderDrag(e, id, (before) => setDrag(before === undefined ? null : { id, before }), (before) => place(id, before));
+  /** The project a quick question is being held over, and whether it can go there now. */
+  const [into, setInto] = useState<{ projectId: string; can: boolean } | null>(null);
+  const startDrag = (e: React.PointerEvent<HTMLElement>, id: string, place: (id: string, before: string | null) => void, quick?: TerminalSession) =>
+    startOrderDrag(e, id, (before) => setDrag(before === undefined ? null : { id, before }), (before) => place(id, before), quick && {
+      name: taskName(lang, quick),
+      show: (projectId) => setInto((now) => (now?.projectId === projectId ? now : projectId ? { projectId, can: canMove(quick) } : null)),
+      drop: (projectId) => canMove(quick) && onMoveSession(quick.id, projectId),
+    });
   const quickChatSessions = sessions.filter((s) => s.projectId === QUICK_CHAT_PROJECT_ID);
 
   // Multi-expand state: all projects start expanded so users can monitor multiple projects at once.
@@ -217,7 +223,8 @@ export function ProjectSidebar({
         key={s.id}
         data-order={s.id}
         onPointerDown={(e) => {
-          if (siblings.length > 1 && !(e.target as Element).closest("[data-close]")) startDrag(e, s.id, onPlaceSession);
+          const quick = projectId === QUICK_CHAT_PROJECT_ID && projects.length > 0;
+          if ((siblings.length > 1 || quick) && !(e.target as Element).closest("[data-close]")) startDrag(e, s.id, onPlaceSession, quick ? s : undefined);
         }}
         className={`group relative select-none rounded-lg transition ${drag?.id === s.id ? "opacity-40" : ""} ${
           s.id === activeSessionId
@@ -460,9 +467,17 @@ export function ProjectSidebar({
                 <div
                   key={proj.id}
                   data-order={proj.id}
-                  className={`relative space-y-1 transition-opacity ${drag?.id === proj.id ? "opacity-40" : ""}`}
+                  data-project={proj.id}
+                  className={`relative space-y-1 rounded-lg transition-opacity ${drag?.id === proj.id ? "opacity-40" : ""} ${
+                    into?.projectId === proj.id ? (into.can ? "bg-raised/60 outline outline-2 -outline-offset-2 outline-emerald-400" : "bg-raised/60 outline outline-1 -outline-offset-1 outline-amber-400") : ""
+                  }`}
                 >
                   {dropLine(projects, proj.id)}
+                  {into?.projectId === proj.id && (
+                    <span className={`absolute z-10 right-1.5 top-1.5 px-2 py-0.5 rounded-md bg-zinc-800 text-xs pointer-events-none ${into.can ? "text-emerald-300" : "text-amber-300"}`}>
+                      {into.can ? (isKo ? "여기로 옮기기" : "Move here") : isKo ? "작업이 끝난 뒤 옮길 수 있습니다" : "Can move when it is done"}
+                    </span>
+                  )}
                   {/* Level 1: Project Row */}
                   <div
                     onClick={() => {

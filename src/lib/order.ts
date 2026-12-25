@@ -18,6 +18,14 @@ export function placeBefore<T extends { id: string }>(items: T[], id: string, be
   return at < 0 ? items : [...rest.slice(0, at), item, ...rest.slice(at)];
 }
 
+/** Projects that a quick question can be dropped on. */
+export interface Into {
+  /** Shown beside the pointer. */
+  name: string;
+  show: (projectId: string | null) => void;
+  drop: (projectId: string) => void;
+}
+
 /**
  * Follows a project or a task that is being dragged within its own list. Pointer events, because the web view of Windows does
  * not run HTML5 drags inside the page. `show` gets where it would land, or undefined when it ends.
@@ -26,7 +34,8 @@ export function startOrderDrag(
   e: React.PointerEvent<HTMLElement>,
   id: string,
   show: (before: string | null | undefined) => void,
-  drop: (before: string | null) => void
+  drop: (before: string | null) => void,
+  into?: Into
 ): void {
   if (e.button !== 0 || e.pointerType === "touch") return;
   const { clientX, clientY, currentTarget: row } = e;
@@ -34,12 +43,24 @@ export function startOrderDrag(
   if (!list) return;
   let before: string | null | undefined;
   let dragging = false;
+  let x = clientX;
   let y = clientY;
+  let target: string | null = null;
+  let ghost: HTMLElement | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
   const scroller = list.closest<HTMLElement>(".overflow-y-auto");
   // The one under the pointer makes room: it moves down when dragged up onto, up when dragged down
   // onto. Anywhere on it counts, because a project with its tasks open is much taller than its name.
   const find = () => {
+    if (into) {
+      target = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-project]")?.dataset.project ?? null;
+      into.show(target);
+      if (ghost) ghost.style.transform = `translate(${x + 12}px, ${y + 8}px)`;
+      if (target) {
+        before = id;
+        return show(before);
+      }
+    }
     const rows = [...list.children] as HTMLElement[];
     const from = rows.findIndex((r) => r.dataset.order === id);
     const over = Math.max(0, rows.filter((r) => r.getBoundingClientRect().top <= y).length - 1);
@@ -47,11 +68,18 @@ export function startOrderDrag(
     show(before);
   };
   const move = (ev: PointerEvent) => {
+    x = ev.clientX;
     y = ev.clientY;
     if (!dragging) {
       if (Math.hypot(ev.clientX - clientX, y - clientY) < 6) return;
       dragging = true;
       selectNoText(true);
+      if (into) {
+        ghost = document.createElement("div");
+        ghost.className = "reynr-drag-ghost";
+        ghost.textContent = into.name;
+        document.body.append(ghost);
+      }
       // A list longer than the window moves along at its edges.
       timer = setInterval(() => {
         if (!scroller) return;
@@ -78,10 +106,13 @@ export function startOrderDrag(
     if (!dragging) return;
     selectNoText(false);
     show(undefined);
+    ghost?.remove();
+    into?.show(null);
     // Letting go over the row it started from is not a click on it.
     row.addEventListener("click", swallow, { capture: true, once: true });
     setTimeout(() => row.removeEventListener("click", swallow, true));
-    if (ev.type === "pointerup" && before !== undefined && before !== id) drop(before);
+    if (ev.type === "pointerup" && target) into?.drop(target);
+    else if (ev.type === "pointerup" && before !== undefined && before !== id) drop(before);
   };
   const cancel = (ev: KeyboardEvent) => {
     if (ev.key !== "Escape") return;

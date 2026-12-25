@@ -6,7 +6,7 @@ import type { UiLanguage } from "../lib/settings";
 import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
 import { stopAgent } from "../lib/stopAgent";
-import { oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
+import { isMacOS, oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
 import { suggestedMessage, type ReplyCli } from "../lib/terminalText";
 import { noteSent } from "../lib/undone";
 
@@ -37,6 +37,8 @@ export interface ComposerProps {
   onSent: (text: string) => void;
   /** It was stopped before it began to answer, and the message is in the box again. */
   onTakenBack: () => void;
+  /** Has a waiting message taken up at once. Null when the CLI can't or does not work. */
+  onSendNow: (() => void) | null;
   onShowTerminal: () => void;
   onRenew: () => void;
 }
@@ -52,6 +54,7 @@ export function Composer({
   scale,
   onSent,
   onTakenBack,
+  onSendNow,
   onShowTerminal,
   onRenew,
 }: ComposerProps) {
@@ -106,9 +109,10 @@ export function Composer({
   const busy = status === "blocked";
   const canSend = text.trim() !== "" && !busy && !sending;
   const sendingRef = useRef(false);
-  const send = async (afterDraft = false) => {
+  const send = async (afterDraft = false, now = false) => {
     // The box has the last syllable before React does.
     const question = boxRef.current?.value ?? text;
+    if (now && !question.trim() && !sendingRef.current) return onSendNow?.();
     if (!question.trim() || busy || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
@@ -117,6 +121,7 @@ export function Composer({
       onSent(question.trim());
       noteSent(sessionId, question);
       change("");
+      if (now) onSendNow?.();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -184,13 +189,13 @@ export function Composer({
   // looks like finishing a syllable. If it then breaks the line, it was meant to send.
   const sendRef = useRef(send);
   sendRef.current = send;
-  const shiftRef = useRef(false);
+  const breaksRef = useRef(false);
   useEffect(() => {
     const box = boxRef.current;
     if (!box) return;
     const onBeforeInput = (e: InputEvent) => {
       const lineBreak = e.inputType === "insertLineBreak" || e.inputType === "insertParagraph";
-      if (!lineBreak || shiftRef.current || e.isComposing) return;
+      if (!lineBreak || breaksRef.current || e.isComposing) return;
       e.preventDefault();
       void sendRef.current();
     };
@@ -232,7 +237,8 @@ export function Composer({
             value={text}
             onChange={(e) => change(e.target.value)}
             onKeyDown={(e) => {
-              shiftRef.current = e.shiftKey;
+              // The same keys as in the terminal: Shift or Option breaks the line, Ctrl sends at once.
+              breaksRef.current = e.shiftKey || e.altKey;
               // This Enter may only complete a syllable; see onBeforeInput for when it does more.
               const composing = e.nativeEvent.isComposing || e.keyCode === 229;
               if (e.key === "Tab" && suggestion && !e.shiftKey && !composing) {
@@ -241,11 +247,13 @@ export function Composer({
               }
               if (e.key !== "Enter" || e.shiftKey || composing) return;
               e.preventDefault();
-              void send();
+              // Not every web view breaks the line by itself. This way it can also be undone.
+              if (e.altKey) document.execCommand("insertText", false, "\n");
+              else void send(false, e.ctrlKey);
             }}
             aria-label={tr(lang, "지시 입력", "Your message")}
             placeholder={suggestion ?? tr(lang, "시킬 일이나 질문을 쓰세요", "Write a task or a question")}
-            title={tr(lang, "Enter로 보내기, Shift+Enter로 줄바꿈", "Enter to send, Shift+Enter for a new line")}
+            title={tr(lang, isMacOS() ? "Enter로 보내기, Shift+Enter나 Option+Enter로 줄바꿈" : "Enter로 보내기, Shift+Enter나 Alt+Enter로 줄바꿈", isMacOS() ? "Enter to send, Shift+Enter or Option+Enter for a new line" : "Enter to send, Shift+Enter or Alt+Enter for a new line")}
             className="flex-1 min-w-0 max-h-48 py-1 resize-none bg-transparent reynr-chat-text leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
           {suggestion && (

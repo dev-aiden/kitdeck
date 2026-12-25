@@ -14,6 +14,8 @@ export interface MoveDialogProps {
   lang: UiLanguage;
   session: TerminalSession;
   projects: Project[];
+  /** The one it was dropped on. */
+  into?: string;
   /** Asks for a folder and adds it to the projects. Returns null when none was chosen. */
   onAddProject: () => Promise<string | null>;
   /** `conversation` is undefined when it can't be told which one the task shows. */
@@ -22,8 +24,8 @@ export interface MoveDialogProps {
 }
 
 /** Take a quick question to a project, with its conversation. */
-export function MoveDialog({ lang, session, projects, onAddProject, onMove, onClose }: MoveDialogProps) {
-  const [target, setTarget] = useState(projects[0]?.id ?? null);
+export function MoveDialog({ lang, session, projects, into, onAddProject, onMove, onClose }: MoveDialogProps) {
+  const [target, setTarget] = useState(into ?? projects[0]?.id ?? null);
   // Undefined while it is being looked for.
   const [conversation, setConversation] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);

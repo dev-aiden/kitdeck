@@ -252,6 +252,78 @@ await Promise.all([
     })
   ),
 
+  ...["done", "working"].map((status) =>
+    test(`quick-to-project-${status}`, { lang: "ko", setup: `const q = structuredClone(window.__demo.metas[2]); q.session_id = "q1"; q.project_id = "__kitdeck_quick_chat__"; q.title = "환불 규칙 질문"; q.status.status = "${status}"; window.__demo.metas.push(q);` }, async (t) => {
+      const { page, ok } = t;
+      await t.drag("q1", "p2", { drop: false });
+      const box = await t.row("p2").boundingBox();
+      await page.mouse.move(box.x + 60, box.y + 14, { steps: 3 });
+      const can = status === "done";
+      ok("says what will happen", await until(async () => (await page.getByText(can ? "여기로 옮기기" : "작업이 끝난 뒤 옮길 수 있습니다").count()) === 1));
+      ok("no text is selected", (await page.evaluate(() => String(getSelection()))) === "");
+      if (pictures) await page.screenshot({ path: join(pictures, `quick-drag-${status}.png`) });
+      await page.mouse.up();
+      const dialog = page.getByRole("dialog");
+      if (!can) {
+        await page.waitForTimeout(400);
+        return ok("nothing happens while it works", (await dialog.count()) === 0);
+      }
+      await dialog.waitFor();
+      ok("asks first, with the project chosen", (await dialog.getByRole("radio", { checked: true }).textContent()).startsWith("docs"));
+      ok("the projects keep their order", (await t.ids("p")) === "p1p2p3p4", await t.ids("p"));
+      ok("nothing is left behind", (await page.locator(".reynr-drag-ghost").count()) === 0 && (await page.getByText("여기로 옮기기").count()) === 0);
+    })
+  ),
+
+  test("chat-keys", { setup: `window.__demo.metas[2].status.status = "working";` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN, "working");
+    const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+    await box.fill("one");
+    await box.press("Shift+Enter");
+    await page.keyboard.type("two");
+    await box.press("Alt+Enter");
+    await page.keyboard.type("three");
+    ok("Shift and Option break the line", (await box.inputValue()) === "one\ntwo\nthree", await box.inputValue());
+    ok("and send nothing", (await t.calls("prompt_session")).length === 0);
+    await box.press("Enter");
+    const waits = page.getByText("Waiting", { exact: true });
+    ok("Enter sends, and it waits", await until(async () => (await waits.count()) === 1));
+    const keys = async () => (await t.calls("write_session")).map((a) => a.data).filter((d) => d === "\x1b[13;5u" || d === "\x18\x13").length;
+    ok("without hurry", (await keys()) === 0);
+    await t.button("Terminal").click();
+    await page.waitForTimeout(300);
+    await t.button("Chat").click();
+    ok("still there after a look at the terminal", await until(async () => (await waits.count()) === 1));
+    await box.press("Control+Enter");
+    ok("Ctrl+Enter hurries what waits", await until(async () => (await keys()) === 1), await keys());
+    await box.fill("four");
+    await box.press("Control+Enter");
+    ok("Ctrl+Enter sends at once", await until(async () => (await t.calls("prompt_session")).length === 2 && (await keys()) === 2), await keys());
+    await t.button("Send now").click();
+    ok("so does the button", await until(async () => (await keys()) === 3), await keys());
+    await box.press("Meta+Enter");
+    ok("nothing empty is sent", (await t.calls("prompt_session")).length === 2);
+  }),
+
+  // Leaving a chat for another project and coming back.
+  test("chat-place", { setup: `const m = structuredClone(window.__demo.metas[0]); m.session_id = "d1"; m.project_id = "p2"; m.cwd = "/Users/me/projects/docs"; window.__demo.metas.push(m); const base = ${LONG}; for (const b of base) b.reply = Array.from({ length: 40 }, (_, i) => "Line " + (i + 1)).join("\\n\\n"); window.__demo.talk = base;` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN, "working");
+    const top = () => page.evaluate(() => Math.round(document.querySelector(".reynr-chat")?.scrollTop ?? -1));
+    await until(async () => (await top()) > 0);
+    for (const [where, by] of [["further down the answer", 700], ["in an older answer", -2600]]) {
+      await page.locator(".reynr-chat").hover();
+      await page.mouse.wheel(0, by);
+      await page.waitForTimeout(500);
+      const before = await top();
+      await t.row("d1").click();
+      await page.waitForTimeout(500);
+      await t.row("s3").click();
+      ok(`comes back ${where}`, await until(async () => Math.abs((await top()) - before) < 4), { before, after: await top() });
+    }
+  }),
+
   test("dialog-select", {}, async (t) => {
     const { page, ok } = t;
     const dialog = page.getByRole("dialog");

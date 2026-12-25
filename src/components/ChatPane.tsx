@@ -10,7 +10,9 @@ import type { UiLanguage } from "../lib/settings";
 import type { AgentStatus } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
 import { QuestionCard } from "./QuestionCard";
-import { stillPending, type SentMessage } from "../lib/sentMessages";
+import { keepPlace, returnToPlace } from "../lib/chatPlace";
+import { sendNow } from "../lib/sendNow";
+import { keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
 import { readEarlier, useConversation } from "../lib/useConversation";
 
 const REFRESH_MS = 3000;
@@ -70,17 +72,30 @@ export default function ChatPane({
     if (!lastPrompt) return;
     const first = !openedRef.current;
     openedRef.current = true;
-    if (first && followRef.current) {
-      const page = scrollRef.current;
-      if (page) page.scrollTop = page.scrollHeight;
-      return;
+    const page = scrollRef.current;
+    if (first && page) {
+      if (returnToPlace(sessionId, lastPrompt, page, followRef.current)) {
+        followRef.current = false;
+        return;
+      }
+      if (followRef.current) {
+        page.scrollTop = page.scrollHeight;
+        return;
+      }
     }
     followRef.current = false;
     lastRef.current?.scrollIntoView({ block: "start" });
-  }, [lastPrompt]);
+  }, [lastPrompt, sessionId]);
 
   // Shown until the CLI has written the question to its record.
-  const [sent, setSent] = useState<SentMessage[]>([]);
+  const [sent, setSentNow] = useState<SentMessage[]>(() => sentTo(sessionId));
+  const setSent = useCallback(
+    (next: SentMessage[]) => {
+      keepSent(sessionId, next);
+      setSentNow(next);
+    },
+    [sessionId]
+  );
   const pending = stillPending(sent, turns);
   const starting = pending.some((m) => !m.waiting);
   const pendingRef = useRef<HTMLElement | null>(null);
@@ -91,7 +106,12 @@ export default function ChatPane({
     if (status === "working" || status === "blocked") return;
     const timer = setTimeout(() => setSent([]), 8000);
     return () => clearTimeout(timer);
-  }, [pending.length, starting, status]);
+  }, [pending.length, starting, status, setSent]);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  // The other CLIs have no key for it.
+  const canSendNow = cli === "claude" && status === "working";
+  const takeUpNow = () => void sendNow(sessionId, () => statusRef.current === "working").catch(() => {});
 
   const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef);
   const firstFrom = turns[0]?.from;
@@ -158,7 +178,10 @@ export default function ChatPane({
             </button>
           </div>
         )}
-        <div ref={scrollRef} onScroll={note} className="reynr-chat flex-1 min-h-0 overflow-y-auto">
+        <div ref={scrollRef} onScroll={() => {
+            note();
+            if (scrollRef.current) keepPlace(sessionId, lastPrompt, scrollRef.current);
+          }} className="reynr-chat flex-1 min-h-0 overflow-y-auto">
           <div className="max-w-[720px] mx-auto px-7">
             {replies?.more && (
               <div className="pt-4 -mb-3 flex flex-col items-center gap-1.5">
@@ -183,6 +206,7 @@ export default function ChatPane({
                 <article
                   key={turn.prompt ? turn.from : "start"}
                   ref={last ? lastRef : undefined}
+                  data-from={turn.from}
                   className={`group/turn pt-9 ${last ? "min-h-full pb-12" : "pb-3"}`}
                 >
                   <Asked lang={lang} text={turn.prompt} />
@@ -226,11 +250,20 @@ export default function ChatPane({
               >
                 <Asked lang={lang} text={m.text} />
                 {m.waiting ? (
-                  <p
-                    title={tr(lang, "하던 일이 한 단계 끝나면 이어서 전달됩니다.", "The agent takes it up after its current step.")}
-                    className="-mt-2 text-right text-xs text-zinc-500"
-                  >
-                    {tr(lang, "대기 중", "Waiting")}
+                  <p className="-mt-2 flex items-center justify-end gap-2 text-xs text-zinc-500">
+                    <span title={tr(lang, "하던 일이 한 단계 끝나면 이어서 전달됩니다.", "The agent takes it up after its current step.")}>
+                      {tr(lang, "대기 중", "Waiting")}
+                    </span>
+                    {canSendNow && (
+                      <button
+                        type="button"
+                        onClick={takeUpNow}
+                        title={tr(lang, "하던 단계를 기다리지 않고 바로 전달합니다 (Ctrl+Enter)", "Does not wait for the current step (Ctrl+Enter)")}
+                        className="text-zinc-300 hover:text-zinc-100 hover:underline"
+                      >
+                        {tr(lang, "바로 보내기", "Send now")}
+                      </button>
+                    )}
                   </p>
                 ) : (
                   <StatusMark status="working" lang={lang} />
@@ -279,6 +312,7 @@ export default function ChatPane({
         status={status}
         asked={[...pending.map((m) => m.text), ...turns.slice(-1).map((t) => t.prompt)]}
         onTakenBack={() => setSent([])}
+        onSendNow={canSendNow ? takeUpNow : null}
         focusRequest={focusRequest}
         scale={scale}
         onSent={(text) =>

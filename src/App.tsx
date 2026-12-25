@@ -42,6 +42,8 @@ import { AGENT_CLIS, installCommand, remoteCommand, type CliId } from "./lib/cli
 import { ActivityStrip } from "./components/Activity";
 import { InstallDialog } from "./components/InstallDialog";
 import { forgetConversation } from "./lib/useConversation";
+import { forgetPlace } from "./lib/chatPlace";
+import { keepSent } from "./lib/sentMessages";
 import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
 import { defaultRoles, loadRoles, modelArgs, REVIEW_ROLE, saveRoles, usableRoles, type Role } from "./lib/roles";
 import { loadFirstRun, saveFirstRun, type FirstRun } from "./lib/firstRun";
@@ -203,7 +205,7 @@ export default function App() {
   const [rightTab, setRightTab] = useState<RightTab>("explorer");
   const [historyFocus, setHistoryFocus] = useState<{ refName: string } | null>(null);
   /** Open dialog about one session. */
-  const [sessionDialog, setSessionDialog] = useState<{ kind: "handoff" | "remote" | "move"; id: string } | null>(null);
+  const [sessionDialog, setSessionDialog] = useState<{ kind: "handoff" | "remote" | "move"; id: string; into?: string } | null>(null);
   const [collabIds, setCollabIds] = useState<string[]>(loadCollabProjects);
   const { leftWidth, rightWidth, resizingSide, setResizingSide, resetLeft, resetRight } = usePanelWidths(rightOpen);
   const [previewUrlByProject, setPreviewUrlByProject] = useState<Record<string, string>>({});
@@ -643,6 +645,8 @@ export default function App() {
   const closeSession = useCallback((sessionId: string) => {
     void killSession(sessionId);
     forgetConversation(sessionId);
+    forgetPlace(sessionId);
+    keepSent(sessionId, []);
     // Closing one of two panes leaves the other one with the whole space.
     const second = secondPaneRef.current;
     const wasSplit = second !== null && visibleIdsRef.current.has(sessionId);
@@ -1532,7 +1536,7 @@ export default function App() {
           onCloseSession={requestClose}
           onSplitSession={openBeside}
           onRenameSession={renameSession}
-          onMoveSession={(id) => setSessionDialog({ kind: "move", id })}
+          onMoveSession={(id, into) => setSessionDialog({ kind: "move", id, into })}
           onOpenNewSession={(projectId) => setModalProjectId(projectId)}
           onLaunchQuickChat={(title, command) => void launchQuickChat(title, command)}
           quickFolder={quickFolder}
@@ -1804,6 +1808,16 @@ export default function App() {
                       </span>
                     )}
                     <StatusMark status={s.status} lang={settings.language} unknown={isStatusUnknown(s)} />
+                    {/* Beside the name, as on the tabs of files. */}
+                    <button
+                      type="button"
+                      onClick={() => requestClose(s.id)}
+                      className="w-5 h-5 shrink-0 rounded flex items-center justify-center text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100"
+                      aria-label={tr(settings.language, `${taskName(settings.language, s)} 닫기`, `Close ${taskName(settings.language, s)}`)}
+                      title={tr(settings.language, "작업 닫기", "Close task")}
+                    >
+                      <LineIcon name="close" className="w-3 h-3" />
+                    </button>
                     {s.worktreeBranch && (
                       <span className="text-zinc-500 font-mono truncate">{s.worktreeBranch}</span>
                     )}
@@ -1947,14 +1961,6 @@ export default function App() {
                     >
                       <LineIcon name={split === "down" ? "splitDown" : "split"} />
                       {!split && <span className="@max-[360px]:hidden">{t(settings.language, "splitView")}</span>}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => requestClose(s.id)}
-                      className="text-zinc-500 hover:text-zinc-200 px-1"
-                      title={tr(settings.language, "세션 종료", "Close session")}
-                    >
-                      <LineIcon name="close" />
                     </button>
                   </div>
                 </div>
@@ -2489,6 +2495,7 @@ export default function App() {
           lang={settings.language}
           session={dialogSession}
           projects={projects}
+          into={sessionDialog.into}
           onAddProject={async () => (await pickProject())?.id ?? null}
           onMove={(projectId, conversation) => moveToProject(dialogSession, projectId, conversation)}
           onClose={closeSessionDialog}
