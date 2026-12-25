@@ -541,6 +541,33 @@ await Promise.all([
     ok("and sends it then", await until(async () => (await page.evaluate(() => window.__sent)) === "first words"), await page.evaluate(() => window.__tries));
   }),
 
+  // A list that a command opens is no question before the start, though it looks like one.
+  test("new-command", { setup: `const quick = window.__TAURI_INTERNALS__.invoke; window.__tries = 0; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "read_replies") return null; if (c === "spawn_session") { window.__sid = JSON.stringify(a).match(/sess-[a-z0-9-]+/)[0]; return null; } if (a?.sessionId && a.sessionId === window.__sid) { if (c === "prompt_session") { window.__tries++; if (!window.__ready) throw "reynr:prompt-unknown"; window.__sent = a.text; return null; } } return quick(c, a, ...r); };` }, async (t) => {
+    const { page, ok } = t;
+    await page.locator("aside").first().getByRole("button", { name: /New task/i }).first().click();
+    const dialog = page.locator(".reynr-overlay .reynr-dialog");
+    await dialog.getByRole("radio", { name: /Claude Code/ }).click();
+    await dialog.locator(".reynr-btn-primary").last().click();
+    const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+    await box.waitFor();
+    const line = "─".repeat(40);
+    const show = (text) => page.evaluate((x) => window.__demo.out(window.__sid, "\x1b[2J\x1b[H" + x), text);
+    await show(`${line}\r\n❯ \r\n${line}`);
+    await page.evaluate(() => { window.__ready = true; });
+    await page.waitForTimeout(600);
+    await box.fill("/model");
+    await box.press("Escape");
+    await box.press("Enter");
+    await until(async () => (await page.evaluate(() => window.__sent)) === "/model");
+    await show(" Select a model\r\n ❯ 1. One\r\n   2. Two\r\n\r\n Enter to confirm · Esc to cancel");
+    const open = page.getByRole("status").filter({ hasText: "is open in the terminal" });
+    ok("tells about the list", await until(() => open.isVisible(), 4));
+    await page.waitForTimeout(1500);
+    ok("and still stays in the chat", (await box.isVisible()) && (await open.isVisible()));
+    await show(`❯ /model\r\n  ⎿  Set model to One\r\n\r\n${line}\r\n❯ \r\n${line}`);
+    ok("shows what came of it", await until(() => page.locator("[data-command]").getByText("Set model to One").isVisible(), 4));
+  }),
+
   // Nothing was asked yet, so nothing can be lost.
   test("quick-fresh", { lang: "ko", setup: `const quick = window.__TAURI_INTERNALS__.invoke; window.__spawned = []; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "read_replies") return null; if (c === "spawn_session") { window.__spawned.push(JSON.stringify(a)); return null; } return quick(c, a, ...r); };` }, async (t) => {
     const { page, ok } = t;

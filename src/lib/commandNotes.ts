@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { tr } from "./i18n";
+import type { UiLanguage } from "./settings";
 import { writeSession } from "./tauri";
 import { listIsOpen, screenLines, terminalText, type ReplyCli } from "./terminalText";
 
@@ -76,4 +78,15 @@ export async function watchCommand(sessionId: string, cli: ReplyCli, command: st
 /** Leaves the list without choosing, as the CLI itself says at its end. */
 export function closeList(sessionId: string): void {
   if (listIsOpen(terminalText(sessionId))) void writeSession(sessionId, "\x1b").catch(() => {});
+}
+
+/** The result in the language of the app where its meaning is certain, else in the words of the CLI. */
+export function resultText(lang: UiLanguage, note: Pick<CommandNote, "command" | "result">): string {
+  const { result } = note;
+  if (!result) return tr(lang, "목록을 닫았습니다", "The list was closed");
+  if (lang !== "ko" || note.command !== "/model") return result;
+  const changed = /^(?:Set model to|Model changed to) (.+?)( \(default\))?( and saved as your default for new sessions)?\.?$/.exec(result);
+  if (changed) return `모델을 바꿨습니다: ${changed[1]}${changed[3] ? " (새 대화에도 적용)" : ""}`;
+  const kept = /^Kept model as (.+?)( \(default\))?\.?$/.exec(result);
+  return kept ? `모델을 그대로 두었습니다: ${kept[1]}` : result;
 }

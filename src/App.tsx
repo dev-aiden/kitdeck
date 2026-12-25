@@ -2062,6 +2062,7 @@ export default function App() {
                       focusRequest={s.id === activeSessionId && !fileTabs.active && !dialogOpen ? focusTick : null}
                       scale={fontSize / DEFAULT_SETTINGS.fontSize}
                       fresh={untouched.current.has(s.id)}
+                      onTaken={() => setStart(s.id, null)}
                       onShowTerminal={() => showAnswers(s.id, false)}
                       onRenew={() => setRenewing(true)}
                       onOpenChange={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}

@@ -13,7 +13,7 @@ import type { ReplyCli } from "../lib/terminalText";
 import { QuestionCard } from "./QuestionCard";
 import { keepPlace, wayBack } from "../lib/chatPlace";
 import { sendNow } from "../lib/sendNow";
-import { useCommandNotes, watchCommand, type CommandNote } from "../lib/commandNotes";
+import { resultText, useCommandNotes, watchCommand, type CommandNote } from "../lib/commandNotes";
 import { isEmpty } from "../lib/renew";
 import { wentOnWith } from "../lib/turns";
 import { beginsWithin, keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
@@ -50,6 +50,8 @@ export interface ChatPaneProps {
   scale: number;
   /** Just started, and nothing was asked yet. */
   fresh: boolean;
+  /** The CLI took a message or a command, so it has started. A list it opens now is no question before the start. */
+  onTaken: () => void;
   onShowTerminal: () => void;
   onRenew: () => void;
   onOpenChange: (path: string, checkpoint: CheckpointCompare) => void;
@@ -74,6 +76,7 @@ export default function ChatPane({
   focusRequest,
   scale,
   fresh,
+  onTaken,
   onShowTerminal,
   onRenew,
   onOpenChange,
@@ -327,6 +330,8 @@ export default function ChatPane({
                 )}
               </div>
             )}
+            {/* Sent before the first message. */}
+            {!replies?.more && <CommandNotes lang={lang} notes={notes.filter((n) => !n.open && n.after === null)} />}
             {turns.map((turn, i) => {
               const last = i === turns.length - 1;
               return (
@@ -418,6 +423,12 @@ export default function ChatPane({
           </div>
         </div>
         </div>
+      ) : notes.some((n) => !n.open) ? (
+        <div className="reynr-chat flex-1 min-h-0 overflow-y-auto">
+          <div className="max-w-[720px] mx-auto px-7 pb-12">
+            <CommandNotes lang={lang} notes={notes.filter((n) => !n.open)} />
+          </div>
+        </div>
       ) : (
         <div className="flex-1 flex items-center justify-center p-8 text-center">
           <div className="max-w-xs space-y-3">
@@ -428,7 +439,6 @@ export default function ChatPane({
                 ? tr(lang, "대화를 불러오는 중", "Loading the conversation")
                 : tr(lang, "아직 나눈 대화가 없습니다", "No conversation yet")}
             </p>
-            <CommandNotes lang={lang} notes={notes.filter((n) => !n.open)} />
             {!isNew && replies !== undefined && (
               <>
                 <p className="text-xs leading-relaxed text-zinc-500">
@@ -465,6 +475,7 @@ export default function ChatPane({
         scale={scale}
         first={turns.length === 0}
         onSent={(text, before) => {
+          onTaken();
           const after = turns[turns.length - 1]?.at ?? null;
           setSent([...pending, { text, after, waiting: status === "working", at: Date.now() }]);
           if (text.startsWith("/")) void watchCommand(sessionId, cli, text, after, before);
@@ -598,13 +609,13 @@ function useReadingPlace(
   return { note, hold };
 }
 
-/** What became of commands without an answer, such as "/model · Set model to Opus". */
+/** Commands without an answer and what became of them, drawn like the rest of the conversation. */
 function CommandNotes({ lang, notes }: { lang: UiLanguage; notes: CommandNote[] }) {
   return notes.map((n, i) => (
-    <p key={i} className="mt-4 text-xs leading-relaxed text-zinc-500 break-words">
-      <code className="mr-2 text-zinc-300">{n.command}</code>
-      {n.result ?? tr(lang, "목록을 닫았습니다", "The list was closed")}
-    </p>
+    <div key={i} data-command className="pt-9">
+      <Asked lang={lang} text={n.command} />
+      <p className="text-[13px] leading-relaxed text-zinc-400 break-words">{resultText(lang, n)}</p>
+    </div>
   ));
 }
 
