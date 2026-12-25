@@ -1279,7 +1279,7 @@ export default function App() {
     const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const cli = replyCli(s.command);
     if (s.name) saveTaskName(id, s.name);
-    if (conversation && (cli === "codex" || cli === "copilot")) saveMovedConversation(id, conversation);
+    if (conversation && cli !== "omp") saveMovedConversation(id, conversation);
     const next: TerminalSession = {
       id,
       projectId,

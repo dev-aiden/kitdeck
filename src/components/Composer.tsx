@@ -6,7 +6,7 @@ import type { UiLanguage } from "../lib/settings";
 import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
 import { stopAgent } from "../lib/stopAgent";
-import { isMacOS, oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
+import { isMacOS, mayBeStarting, oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
 import { useSlashMenu } from "../lib/useSlashMenu";
 import { screenLines, suggestedMessage, type ReplyCli } from "../lib/terminalText";
 import { closeList } from "../lib/commandNotes";
@@ -156,7 +156,7 @@ export function Composer({
   const [waits, setWaits] = useState(false);
   /** The first message can be written before the CLI has started. It is sent as soon as it can take one. */
   const untilReady = async (ask: () => Promise<void>) => {
-    const starting = first ? ["reynr:prompt-busy", "reynr:prompt-unknown", "reynr:prompt-shell"].map((code) => backendMessage(lang, code)) : [];
+    const starting = first || mayBeStarting(sessionId) ? ["reynr:prompt-busy", "reynr:prompt-unknown", "reynr:prompt-shell"].map((code) => backendMessage(lang, code)) : [];
     const end = Date.now() + STARTING_MS;
     try {
       for (;;) {

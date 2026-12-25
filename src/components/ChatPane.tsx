@@ -11,7 +11,7 @@ import type { UiLanguage } from "../lib/settings";
 import type { AgentStatus } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
 import { QuestionCard } from "./QuestionCard";
-import { keepPlace, wayBack } from "../lib/chatPlace";
+import { forgetPlace, keepPlace, wayBack } from "../lib/chatPlace";
 import { sendNow } from "../lib/sendNow";
 import { resultText, useCommandNotes, watchCommand, type CommandNote } from "../lib/commandNotes";
 import { isEmpty } from "../lib/renew";
@@ -194,6 +194,8 @@ export default function ChatPane({
     if (starting || pending.length > seenPending.current) {
       openedAt.current = null;
       followRef.current = true;
+      // Where they read before is left, so a look at the terminal must not lead back there.
+      forgetPlace(sessionId);
       pendingRef.current?.scrollIntoView({ block: starting ? "start" : "end" });
       autoTop.current = scrollRef.current?.scrollTop ?? null;
     }

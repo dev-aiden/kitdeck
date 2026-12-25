@@ -1014,13 +1014,28 @@ fn add_helpers(command: &str, root: &Path, path: &Path, replies: &mut Replies) {
     turn.helpers.sort_by(|a, b| (&a.at, &a.id).cmp(&(&b.at, &b.id)));
 }
 
-fn replies_of_known(command: &str, cwd: &str, screen: &str, id: String) -> Option<Replies> {
+/// `moved` is the conversation the task came here with.
+fn replies_of_known(command: &str, cwd: &str, screen: &str, id: String, moved: Option<&str>) -> Option<Replies> {
     // A conversation without a question has no file yet. That is not the same as one that is not found.
     let (_, files, _) = conversations(command, cwd, Some(&id))?;
     if !files.iter().any(|p| conversation_id(p).as_deref() == Some(&id)) {
+        if let Some(earlier) = moved.and_then(|m| moved_here(command, cwd, screen, m)) {
+            return Some(earlier);
+        }
         return Some(Replies { id, turns: Vec::new(), more: false, end: 0 });
     }
     find_replies(command, cwd, screen, Some(&id), true).filter(|r| r.id == id)
+}
+
+/// The conversation that a task brought from another folder. Claude Code gives it a new id at once and
+/// writes it under that with the next message. Until then it is only in the folder it came from.
+fn moved_here(command: &str, cwd: &str, screen: &str, id: &str) -> Option<Replies> {
+    let (_, here, _) = conversations(command, cwd, None)?;
+    if here.iter().any(|p| conversation_id(p).as_deref() == Some(id)) {
+        return None;
+    }
+    find_replies(command, cwd, screen, Some(id), true)
+        .filter(|r| r.id == id && on_screen(&r.turns, &letters(screen)) >= ON_SCREEN)
 }
 
 /// What the CLI says itself is surer than what can be recognised on the screen.
@@ -1034,7 +1049,7 @@ pub fn replies_of_task(
 ) -> Option<Replies> {
     if command == "claude" {
         if let Some(id) = crate::usage::shown_conversation(task) {
-            return replies_of_known(command, cwd, screen, id);
+            return replies_of_known(command, cwd, screen, id, known);
         }
     }
     find_replies(command, cwd, screen, known, quick)
@@ -1431,8 +1446,43 @@ mod tests {
     fn a_conversation_without_a_question_is_known_and_empty() {
         let folder = std::env::temp_dir();
         let id = "00000000-0000-4000-8000-00000000abcd".to_string();
-        let found = replies_of_known("claude", &folder.to_string_lossy(), "", id.clone()).unwrap();
+        let found = replies_of_known("claude", &folder.to_string_lossy(), "", id.clone(), None).unwrap();
         assert_eq!((found.id, found.turns.len(), found.more), (id, 0, false));
     }
 
+    #[test]
+    fn a_moved_conversation_is_shown_before_its_next_message() {
+        let root = std::env::temp_dir().join(format!("reynr-moved-{}", std::process::id()));
+        let (from, here) = (root.join("from"), root.join("here"));
+        fs::create_dir_all(&here).unwrap();
+        fs::create_dir_all(&from).unwrap();
+        let old = "00000000-0000-4000-8000-00000000aaaa";
+        let new = "00000000-0000-4000-8000-00000000bbbb".to_string();
+        // Its own folder of conversations, not the one of whoever runs the tests.
+        let config = root.join("config");
+        let folder = config.join("projects").join("from");
+        fs::create_dir_all(&folder).unwrap();
+        let line = |kind: &str, text: &str, at: &str| {
+            serde_json::json!({ "type": kind, "uuid": at, "timestamp": at, "cwd": from, "sessionId": old,
+                "message": { "role": kind, "content": [{ "type": "text", "text": text }] } }).to_string()
+        };
+        fs::write(
+            folder.join(format!("{old}.jsonl")),
+            [line("user", "quick words about pears", "2026-01-01T00:00:00Z"), line("assistant", "Pears are fine", "2026-01-01T00:00:01Z")].join("\n") + "\n",
+        )
+        .unwrap();
+        let before = std::env::var_os("CLAUDE_CONFIG_DIR");
+        std::env::set_var("CLAUDE_CONFIG_DIR", &config);
+        let read = |screen: &str| replies_of_known("claude", &here.to_string_lossy(), screen, new.clone(), Some(old)).unwrap();
+        let shown = read("> quick words about pears\nPears are fine");
+        // After /clear the old one is gone from the screen.
+        let cleared = read(">");
+        match before {
+            Some(dir) => std::env::set_var("CLAUDE_CONFIG_DIR", dir),
+            None => std::env::remove_var("CLAUDE_CONFIG_DIR"),
+        }
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!((shown.id.as_str(), shown.turns.len()), (old, 1));
+        assert_eq!((cleared.id, cleared.turns.len()), (new, 0));
+    }
 }

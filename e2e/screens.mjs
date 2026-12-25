@@ -141,7 +141,12 @@ await Promise.all([
 
   test("order-tall", {}, async (t) => {
     const { page, ok } = t;
+    let was = "";
     const drop = async (id, to, down) => {
+      // The places are measured, so the list must have come to rest. A CI Mac once missed the first drag.
+      const places = () => page.evaluate(() => [...document.querySelectorAll("aside [data-order^=p]")].map((e) => [e.dataset.order, e.getBoundingClientRect().top, e.getBoundingClientRect().height].join(" ")).join(", "));
+      for (let before = ""; before !== (before = await places()); ) await page.waitForTimeout(100);
+      was = await places();
       const from = await t.row(id).boundingBox();
       await page.mouse.move(from.x + 60, from.y + 12);
       await page.mouse.down();
@@ -154,11 +159,11 @@ await Promise.all([
       return t.ids("p");
     };
     // p1 has its tasks open, so it is several times as tall as its name.
-    ok("up, onto the last task of the one above", (await drop("p2", "p1", 130)) === "p2p1p3p4", await t.ids("p"));
-    ok("down, onto the name of the one below", (await drop("p2", "p1", 12)) === "p1p2p3p4", await t.ids("p"));
-    ok("a tall one down, onto the next name", (await drop("p1", "p2", 12)) === "p2p1p3p4", await t.ids("p"));
-    ok("back on itself changes nothing", (await drop("p1", "p1", 60)) === "p2p1p3p4", await t.ids("p"));
-    ok("another one down", (await drop("p3", "p4", 12)) === "p2p1p4p3", await t.ids("p"));
+    ok("up, onto the last task of the one above", (await drop("p2", "p1", 130)) === "p2p1p3p4", [await t.ids("p"), was]);
+    ok("down, onto the name of the one below", (await drop("p2", "p1", 12)) === "p1p2p3p4", [await t.ids("p"), was]);
+    ok("a tall one down, onto the next name", (await drop("p1", "p2", 12)) === "p2p1p3p4", [await t.ids("p"), was]);
+    ok("back on itself changes nothing", (await drop("p1", "p1", 60)) === "p2p1p3p4", [await t.ids("p"), was]);
+    ok("another one down", (await drop("p3", "p4", 12)) === "p2p1p4p3", [await t.ids("p"), was]);
   }),
 
   ...[["en", EN, 1280], ["ko", KO, 900]].map(([lang, names, width]) =>
@@ -489,6 +494,11 @@ await Promise.all([
     await box.waitFor();
     ok("says what became of it", await until(() => page.locator(".reynr-chat").getByText("Set model to One and saved as your default").isVisible(), 4), await page.locator(".reynr-chat").innerText());
     ok("and nothing is waited for after it", (await open.count()) === 0 && (await page.locator(".reynr-chat .animate-spin").count()) === 0);
+    // The daemon waits ten seconds for the work of a command, and /model has none.
+    await page.evaluate(() => { const ask = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "prompt_session") throw "reynr:prompt-busy"; return ask(c, a, ...r); }; window.__keys = ""; });
+    await box.fill("next one");
+    await box.press("Enter");
+    ok("the next message is sent at once", await until(() => page.evaluate(() => window.__keys === "next one\r"), 3), await page.evaluate(() => window.__keys));
     await t.look?.("slash-list-done");
   }),
 
@@ -542,6 +552,21 @@ await Promise.all([
   }),
 
   // A list that a command opens is no question before the start, though it looks like one.
+  // A task that was moved or opened again has its conversation at once, but its CLI is still starting.
+  test("reopened", { setup: `const quick = window.__TAURI_INTERNALS__.invoke; window.__tries = 0; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "spawn_session") { window.__sid = JSON.stringify(a).match(/sess-[a-z0-9-]+/)[0]; return null; } if (c === "prompt_session") { if (++window.__tries < 4) throw "reynr:prompt-shell"; window.__sent = a.text; return null; } return quick(c, a, ...r); };` }, async (t) => {
+    const { page, ok } = t;
+    await page.locator("aside").first().getByRole("button", { name: /New task/i }).first().click();
+    const dialog = page.locator(".reynr-overlay .reynr-dialog");
+    await dialog.getByRole("radio", { name: /Claude Code/ }).click();
+    await dialog.locator(".reynr-btn-primary").last().click();
+    const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+    await box.waitFor();
+    await page.locator(".reynr-chat article").filter({ visible: true }).first().waitFor();
+    await box.fill("go on");
+    await box.press("Enter");
+    ok("the first message waits for the CLI", await until(async () => (await page.evaluate(() => window.__sent)) === "go on"), await page.evaluate(() => window.__tries));
+    ok("without an error", (await page.getByRole("button", { name: "Go to the terminal" }).count()) === 0);
+  }),
   test("new-command", { setup: `const quick = window.__TAURI_INTERNALS__.invoke; window.__tries = 0; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "read_replies") return null; if (c === "spawn_session") { window.__sid = JSON.stringify(a).match(/sess-[a-z0-9-]+/)[0]; return null; } if (a?.sessionId && a.sessionId === window.__sid) { if (c === "prompt_session") { window.__tries++; if (!window.__ready) throw "reynr:prompt-unknown"; window.__sent = a.text; return null; } } return quick(c, a, ...r); };` }, async (t) => {
     const { page, ok } = t;
     await page.locator("aside").first().getByRole("button", { name: /New task/i }).first().click();
@@ -619,6 +644,11 @@ await Promise.all([
     await box.press("Enter");
     await page.waitForTimeout(900);
     ok("goes to the end when it is sent", (await left()) < 3, await left());
+    await t.button("Terminal").click();
+    await page.waitForTimeout(300);
+    await t.button("Chat").click();
+    await page.waitForTimeout(700);
+    ok("and is still there after a look at the terminal", (await left()) < 3, await left());
   }),
 
   // Sent while it worked, the next message takes over at once. Stopped with Esc, it ends earlier.

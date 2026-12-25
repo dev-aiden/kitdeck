@@ -440,8 +440,13 @@ export async function spawnSession(args: {
   usage?: boolean;
 }): Promise<void> {
   if (!isTauriRuntime()) return;
+  startedAt.set(args.sessionId, Date.now());
   return invoke("spawn_session", args);
 }
+
+const startedAt = new Map<string, number>();
+/** Whether its CLI may still be starting, also one that goes on with an earlier conversation. */
+export const mayBeStarting = (sessionId: string): boolean => Date.now() - (startedAt.get(sessionId) ?? 0) < 30_000;
 
 export async function attachSession(sessionId: string): Promise<AttachedSession | null> {
   if (!isTauriRuntime()) return null;
@@ -501,6 +506,9 @@ export async function submitFirstPrompt(sessionId: string, prompt: string): Prom
   }
 }
 
+/** Sessions whose last message was a command of the CLI, such as /model. */
+const commanded = new Set<string>();
+
 /** Type a question into an agent when its input box is free; otherwise the error says why not. */
 export async function promptSession(
   sessionId: string,
@@ -524,14 +532,23 @@ export async function promptSession(
   } catch (err) {
     // Before the first message it looks for the word "trust" in all that was written so far, also in a
     // question that was answered.
-    if (err !== backendMessage(lang, "reynr:prompt-question") || !empty || !cli || startScreen(screenLines(sessionId), cli) !== "ready") {
+    // After a command that starts no work, such as /model, it waits ten seconds for the work to start.
+    const mistaken = ["reynr:prompt-question", ...(commanded.has(sessionId) ? ["reynr:prompt-busy"] : [])].map((code) => backendMessage(lang, code));
+    if (!mistaken.includes(String(err)) || !empty || !cli || startScreen(screenLines(sessionId), cli) !== "ready") {
       throw withOldDaemon(lang, err);
     }
     await writeSession(sessionId, asPaste(sessionId, text));
     await new Promise((resolve) => setTimeout(resolve, 200));
-    return writeSession(sessionId, "\r");
+    await writeSession(sessionId, "\r");
+    return noteCommand(sessionId, text);
   }
   noteInput(sessionId, "\r");
+  noteCommand(sessionId, text);
+}
+
+function noteCommand(sessionId: string, text: string): void {
+  if (text.startsWith("/")) commanded.add(sessionId);
+  else commanded.delete(sessionId);
 }
 
 /** A daemon left running by an older version does not know newer requests. */
