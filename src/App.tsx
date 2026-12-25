@@ -41,6 +41,7 @@ import {
 import { AGENT_CLIS, installCommand, remoteCommand, type CliId } from "./lib/clis";
 import { ActivityStrip } from "./components/Activity";
 import { InstallDialog } from "./components/InstallDialog";
+import { savePin } from "./lib/pinnedAnswer";
 import { forgetConversation } from "./lib/useConversation";
 import { forgetPlace } from "./lib/chatPlace";
 import { keepSent } from "./lib/sentMessages";
@@ -646,6 +647,7 @@ export default function App() {
     void killSession(sessionId);
     forgetConversation(sessionId);
     forgetPlace(sessionId);
+    savePin(sessionId, null);
     keepSent(sessionId, []);
     // Closing one of two panes leaves the other one with the whole space.
     const second = secondPaneRef.current;
@@ -1961,7 +1963,6 @@ export default function App() {
                       title={tr(settings.language, "화면 나누기", "Split view")}
                     >
                       <LineIcon name={split === "down" ? "splitDown" : "split"} />
-                      {!split && <span className="@max-[360px]:hidden">{t(settings.language, "splitView")}</span>}
                     </button>
                   </div>
                 </div>

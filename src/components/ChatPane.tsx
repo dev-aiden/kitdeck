@@ -14,7 +14,8 @@ import { QuestionCard } from "./QuestionCard";
 import { keepPlace, wayBack } from "../lib/chatPlace";
 import { sendNow } from "../lib/sendNow";
 import { keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
-import { readEarlier, useConversation } from "../lib/useConversation";
+import { usePinnedAnswer } from "../lib/pinnedAnswer";
+import { readEarlier, readEarlierUntil, useConversation } from "../lib/useConversation";
 
 const REFRESH_MS = 3000;
 /** How long after opening the changed files may still come in. */
@@ -129,9 +130,33 @@ export default function ChatPane({
     if (page) autoTop.current = page.scrollTop;
   }, [lastPrompt, sessionId]);
 
-  // Draft: only while the chat is open.
-  const [pinnedAt, setPinnedAt] = useState<number | null>(null);
-  const pinned = turns.find((t) => t.from === pinnedAt && t.reply) ?? null;
+  const pin = usePinnedAnswer(sessionId, cli, cwd, replies);
+  // Its page may have to be read first.
+  const [goingTo, setGoingTo] = useState<number | null>(null);
+  const goingRef = useRef(false);
+  const goToPinned = async () => {
+    const target = pin.turn;
+    if (!target || goingRef.current) return;
+    openedAt.current = null;
+    followRef.current = false;
+    goingRef.current = true;
+    setLoading(true);
+    setLoadFailed(false);
+    try {
+      await readEarlierUntil(sessionId, cli, cwd, target.from);
+      setGoingTo(target.from);
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      goingRef.current = false;
+      setLoading(false);
+    }
+  };
+  useLayoutEffect(() => {
+    if (goingTo === null) return;
+    setGoingTo(null);
+    scrollRef.current?.querySelector(`article[data-from="${goingTo}"] .reynr-prose`)?.scrollIntoView({ block: "start" });
+  }, [goingTo]);
 
   // Shown until the CLI has written the question to its record.
   const [sent, setSentNow] = useState<SentMessage[]>(() => sentTo(sessionId));
@@ -242,18 +267,8 @@ export default function ChatPane({
       tabIndex={-1}
       aria-label={tr(lang, "채팅", "Chat")}
     >
-      {pinned && (
-        <PinnedAnswer
-          lang={lang}
-          text={pinned.reply}
-          places={places}
-          onUnpin={() => setPinnedAt(null)}
-          onGo={() => {
-            openedAt.current = null;
-            followRef.current = false;
-            scrollRef.current?.querySelector(`article[data-from="${pinned.from}"] .reynr-prose`)?.scrollIntoView({ block: "start" });
-          }}
-        />
+      {pin.turn?.reply && (
+        <PinnedAnswer lang={lang} text={pin.turn.reply} places={places} onUnpin={pin.unpin} onGo={() => void goToPinned()} />
       )}
       {turns.length > 0 || pending.length > 0 ? (
         <div className="relative flex-1 min-h-0 flex flex-col">
@@ -316,18 +331,20 @@ export default function ChatPane({
                   {turn.reply ? (
                     <>
                       <Markdown text={turn.reply} lang={lang} places={places} />
-                      <div className={`mt-1.5 -ml-2 flex transition-opacity ${last || turn.from === pinnedAt ? "" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100"}`}>
+                      <div className={`mt-1.5 -ml-2 flex transition-opacity ${last || pin.isPinned(turn) ? "" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100"}`}>
                         <CopyButton text={turn.reply} lang={lang} label={tr(lang, "답변 복사", "Copy answer")} />
-                        <button
-                          type="button"
-                          aria-pressed={turn.from === pinnedAt}
-                          onClick={() => setPinnedAt(turn.from === pinnedAt ? null : turn.from)}
-                          className={`reynr-icon-btn ${turn.from === pinnedAt ? "text-zinc-200" : "text-zinc-500"}`}
-                          aria-label={turn.from === pinnedAt ? tr(lang, "고정 풀기", "Unpin") : tr(lang, "위에 고정", "Pin to the top")}
-                          title={turn.from === pinnedAt ? tr(lang, "고정 풀기", "Unpin") : tr(lang, "위에 고정", "Pin to the top")}
-                        >
-                          <LineIcon name="pin" />
-                        </button>
+                        {turn.prompt && (
+                          <button
+                            type="button"
+                            aria-pressed={pin.isPinned(turn)}
+                            onClick={() => pin.toggle(turn)}
+                            className={`reynr-icon-btn ${pin.isPinned(turn) ? "text-zinc-200" : "text-zinc-500"}`}
+                            aria-label={tr(lang, "위에 고정", "Pin to the top")}
+                            title={pin.isPinned(turn) ? tr(lang, "고정 풀기", "Unpin") : tr(lang, "위에 고정", "Pin to the top")}
+                          >
+                            <LineIcon name="pin" />
+                          </button>
+                        )}
                       </div>
                     </>
                   ) : (

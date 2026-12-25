@@ -37,22 +37,23 @@ export function PinnedAnswer({
       const at = e.target as Element;
       if (!boxRef.current?.contains(at) && !at.closest(".reynr-menu-area")) setOpen(false);
     };
+    // A press on a button does not move the keyboard on macOS, so Esc would reach the message box and stop the agent.
+    const fold = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || document.querySelector("[role=menu], [role=dialog]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
     window.addEventListener("pointerdown", away);
-    return () => window.removeEventListener("pointerdown", away);
+    window.addEventListener("keydown", fold, true);
+    return () => {
+      window.removeEventListener("pointerdown", away);
+      window.removeEventListener("keydown", fold, true);
+    };
   }, [open]);
   return (
     <div className="shrink-0 px-7 pt-1 pb-1.5" data-pin-open={open || undefined}>
-      <div
-        ref={boxRef}
-        className="relative max-w-[720px] mx-auto"
-        onKeyDown={(e) => {
-          if (e.key !== "Escape" || !open) return;
-          // It would stop the agent.
-          e.preventDefault();
-          e.stopPropagation();
-          setOpen(false);
-        }}
-      >
+      <div ref={boxRef} className="relative max-w-[720px] mx-auto">
         <div className="h-9 pl-3 pr-1 rounded-xl bg-zinc-800/70 flex items-center gap-1">
           <button
             type="button"

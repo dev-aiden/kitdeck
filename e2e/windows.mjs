@@ -812,17 +812,26 @@ async function main() {
     await sleep(600);
     const area = await pane(shell).locator(".xterm-screen").boundingBox();
     let onLink = false;
+    let at = 0;
     for (let y = 8; y < 160 && !onLink; y += 8) {
       await page.mouse.move(area.x + 60, area.y + y);
       await page.mouse.move(area.x + 66, area.y + y);
       await sleep(80);
       await page.mouse.click(area.x + 66, area.y + y, { button: "right" });
       await sleep(120);
-      onLink = (await menu.getByRole("menuitem", { name: "링크 복사" }).count()) > 0;
-      if (!onLink) await page.keyboard.press("Escape");
+      onLink = (await menu.getByRole("menuitem", { name: "주소 복사" }).count()) > 0;
+      if (onLink) at = area.y + y;
+      await page.keyboard.press("Escape");
     }
     ok("a link has its own menu", onLink);
-    if (onLink) await pick("링크 복사");
+    if (onLink) {
+      await page.mouse.move(area.x + 60, at);
+      await page.mouse.move(area.x + 66, at);
+      await sleep(200);
+      await page.mouse.click(area.x + 66, at);
+      ok("pressing a link asks what to do", await until(async () => (await menu.getByRole("menuitem", { name: "브라우저에서 열기" }).count()) > 0, 3));
+      await pick("주소 복사");
+    }
     ok("copies the link", await until(() => ps("Get-Clipboard").includes("https://example.com/link"), 4), ps("Get-Clipboard"));
 
     await tab("탐색");

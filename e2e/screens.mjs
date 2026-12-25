@@ -384,7 +384,7 @@ await Promise.all([
   test("places", { setup: `window.__demo.found = { "src/cart.ts": { path: "/Users/me/projects/shop/src/cart.ts", inside: "src/cart.ts", is_dir: false }, "/Users/me/shots": { path: "/Users/me/shots", inside: null, is_dir: true } }; window.__demo.talk = [{ prompt: "Fix it", reply: "Changed \`src/cart.ts:2\` on \`feat/v1.2\`.\\n\\nPictures: /Users/me/shots\\n\\nhttps://shop.example.com/checkout", at: new Date().toISOString(), ended: new Date().toISOString(), from: 0, tools: 0, steps: [], helpers: [] }]; window.__demo.screens.s3 = "\\r\\n  see src/cart.ts:2 now\\r\\n  https://shop.example.com/checkout\\r\\n";` }, async (t) => {
     const { page, ok } = t;
     await t.row("s3").click();
-    const rows = async () => (await page.getByRole("menuitem").allInnerTexts()).join("|");
+    const rows = async () => (await page.getByRole("menuitem").allInnerTexts()).map((r) => r.trim()).join("|");
     const file = /^Open in Reynr\|(Reveal in Finder|Show in File Explorer)\|Copy path$/;
     const screen = page.locator(".xterm-screen").filter({ visible: true }).first();
     await screen.waitFor();
@@ -437,7 +437,7 @@ await Promise.all([
     const { page, ok } = t;
     await chat(t, EN);
     const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
-    const options = async () => (await page.getByRole("option").allInnerTexts()).map((o) => o.split("\n")[0]);
+    const options = async () => (await page.getByRole("option").allInnerTexts()).map((o) => o.trim().split("\n")[0]);
     await box.click();
     await box.press("/");
     ok("lists what the CLI lists", await until(async () => (await options())[0] === "/cmd-1"), await options());
@@ -460,6 +460,42 @@ await Promise.all([
     await page.waitForTimeout(200);
     await page.evaluate(() => window.__demo.out("s3", "\x1b[2J\x1b[H Select a model\r\n 1. One\r\n\r\n Enter to confirm · Esc to cancel"));
     ok("a list that it opens is shown in the terminal", await until(() => t.button("Terminal").getAttribute("aria-pressed").then((p) => p === "true"), 4));
+  }),
+
+  // An answer pinned long ago is read again from the file, and gone back to, after a restart.
+  test("pin", { setup: `window.__demo.tail = 4; window.__demo.metas[2].command = "claude"; window.__demo.metas[2].status.status = "done"; window.__demo.talk = Array.from({ length: 16 }, (_, i) => ({ prompt: "Question " + i, reply: "## Answer " + i + "\\n\\n" + "Some words about it.\\n\\n".repeat(8), at: new Date(1767000000000 + i * 6e5).toISOString(), ended: new Date(1767000060000 + i * 6e5).toISOString(), from: i * 100, tools: 0, steps: [], helpers: [] }));` }, async (t) => {
+    const { page, ok } = t;
+    await t.row("s3").click();
+    await t.button("Chat").click();
+    await page.locator(".reynr-prose").first().waitFor();
+    const line = page.locator("[data-chat] button[aria-expanded]").filter({ has: page.getByText("Pinned answer") });
+    const top = (n) => page.evaluate((x) => { const a = document.querySelector(`article[data-from="${x}"] .reynr-prose`); return a ? Math.round(a.getBoundingClientRect().top - document.querySelector(".reynr-chat").getBoundingClientRect().top) : null; }, n);
+    const pinTurn = async (n) => { const a = page.locator(`article[data-from="${n}"]`); await a.hover(); await a.getByRole("button", { name: "Pin to the top" }).click(); };
+    const more = page.getByRole("button", { name: "Show earlier messages" });
+    while (!(await page.locator('article[data-from="300"]').count())) { await more.click(); await page.waitForTimeout(150); }
+    await pinTurn(300);
+    ok("shows its title", (await line.innerText()).trim().endsWith("Answer 3"), await line.innerText());
+    await pinTurn(1200);
+    ok("another one takes its place", (await line.count()) === 1 && (await line.innerText()).trim().endsWith("Answer 12"));
+    await pinTurn(300);
+    ok("saves no words", await page.evaluate(() => { const s = localStorage.getItem("reynr.pinnedAnswers.v1"); return s.includes("300") && !s.includes("Answer"); }));
+    await page.reload();
+    await t.row("s3").click();
+    if (!(await page.locator(".reynr-chat").isVisible().catch(() => false))) await t.button("Chat").click();
+    ok("is there after a restart", await until(async () => (await line.count()) === 1 && (await line.innerText()).trim().endsWith("Answer 3")));
+    ok("without loading the pages between", (await page.locator('article[data-from="300"]').count()) === 0);
+    await line.click();
+    const before = (await t.calls("write_session")).length;
+    await page.getByRole("textbox", { name: EN.box }).filter({ visible: true }).focus();
+    await page.keyboard.press("Escape");
+    ok("Esc folds it and does not stop the agent", (await line.getAttribute("aria-expanded")) === "false" && (await t.calls("write_session")).length === before);
+    await line.click();
+    await page.getByRole("button", { name: "Show in the chat" }).click();
+    ok("goes to it in the conversation", await until(async () => { const y = await top(300); return y !== null && Math.abs(y) < 40; }), await top(300));
+    await page.waitForTimeout(1200);
+    ok("and stays there", Math.abs((await top(300)) ?? 999) < 40, await top(300));
+    await page.getByRole("button", { name: "Unpin", exact: true }).first().click();
+    ok("can be unpinned", (await line.count()) === 0);
   }),
 
   // The daemon counts keys. The box on the screen tells whether something is really left there.

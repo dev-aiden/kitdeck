@@ -55,6 +55,17 @@ export async function readEarlier(sessionId: string, cli: ReplyCli, cwd: string)
   listeners.forEach((notify) => notify());
 }
 
+/** Reads earlier pages until the turn at `from` is shown. */
+export async function readEarlierUntil(sessionId: string, cli: ReplyCli, cwd: string, from: number) {
+  for (;;) {
+    const shown = entryOf(sessionId).data;
+    const first = shown?.turns[0];
+    if (!shown?.more || !first || first.from <= from) return;
+    await readEarlier(sessionId, cli, cwd);
+    if (entryOf(sessionId).data?.turns[0]?.from === first.from) return;
+  }
+}
+
 export function forgetConversation(sessionId: string) {
   entries.delete(sessionId);
 }
