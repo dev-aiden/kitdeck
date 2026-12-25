@@ -350,6 +350,47 @@ await Promise.all([
       await t.row("s3").click();
       ok(`comes back ${where}`, await until(async () => Math.abs((await top()) - before) < 4), { before, after: await top() });
     }
+    // At the end, and the answer comes while another task is shown.
+    await page.locator(".reynr-chat").hover();
+    await page.mouse.wheel(0, 99999);
+    await page.waitForTimeout(500);
+    const left = () => page.evaluate(() => { const b = document.querySelector(".reynr-chat"); return b.scrollHeight - b.scrollTop - b.clientHeight; });
+    ok("was at the end", (await left()) < 3, await left());
+    for (const what of ["more of the answer", "a question with its answer"]) {
+      await t.row("d1").click();
+      await page.waitForTimeout(400);
+      await page.evaluate((w) => {
+        const last = window.__demo.talk.at(-1);
+        if (w.startsWith("more")) window.__demo.talk = [...window.__demo.talk.slice(0, -1), { ...last, reply: last.reply + "\n\nOne more line" }];
+        else window.__demo.talk = [...window.__demo.talk, { ...last, prompt: Array(9).fill("words").join("\n"), at: new Date().toISOString(), from: 900 }];
+        window.__demo.status("s3", "done");
+      }, what);
+      await page.waitForTimeout(300);
+      await t.row("s3").click();
+      await page.waitForTimeout(2200);
+      ok(`is at the end when ${what} came meanwhile`, (await left()) < 3, await left());
+    }
+    // Sent, left at once, and answered before the record was read again. Together they are taller than the page.
+    const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+    const asked = Array(9).fill("again").join("\n");
+    await box.fill(asked);
+    await box.press("Enter");
+    await until(async () => (await t.calls("prompt_session")).length === 1);
+    await page.waitForTimeout(150);
+    await t.row("d1").click();
+    await page.evaluate(() => window.__demo.status("s3", "done"));
+    await page.waitForTimeout(300);
+    // The first reading after coming back is a moment late, as with a real record.
+    await page.evaluate((prompt) => {
+      const quick = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "read_replies") await new Promise((d) => setTimeout(d, 250)); return quick(c, a, ...r); };
+      window.__demo.talk = [...window.__demo.talk, { ...window.__demo.talk.at(-1), prompt, reply: Array(14).fill("A line of the answer").join("\n\n"), at: new Date().toISOString(), from: 1300 }];
+    }, asked);
+    await t.row("s3").click();
+    await page.waitForTimeout(120);
+    ok("what was sent waits there", /again/.test(await page.locator(".reynr-chat article").filter({ visible: true }).last().innerText()));
+    await page.waitForTimeout(2200);
+    ok("is at the end of the answer to what was just sent", (await left()) < 3, await left());
   }),
 
   // The changed files of earlier answers come in later and must not push away what is being read.

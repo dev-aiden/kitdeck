@@ -23,6 +23,9 @@ import { readEarlier, readEarlierUntil, useConversation } from "../lib/useConver
 const REFRESH_MS = 3000;
 /** How long after opening the changed files may still come in. */
 const OPENING_MS = 5000;
+/** How long after that the first reading of the record can take. */
+const FIRST_READ_MS = 1500;
+const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
 /** How long after the end of the work the answer may still come in. */
 const LAST_WORDS_MS = 6000;
 
@@ -96,8 +99,6 @@ export default function ChatPane({
   // Opened during work, it shows what is being written now, as the terminal did.
   const followRef = useRef(working);
   const openedRef = useRef(false);
-  const lastAnswer = useRef(0);
-  lastAnswer.current = turns[turns.length - 1]?.reply.length ?? 0;
   /** Just opened, and not scrolled since. */
   const openedAt = useRef<Opened | null>(null);
   /** Where the app scrolled to, until the reader scrolls. Only a place of their own is gone back to. */
@@ -108,7 +109,7 @@ export default function ChatPane({
     openedRef.current = true;
     const page = scrollRef.current;
     if (first && page) {
-      const back = wayBack(sessionId, lastPrompt, lastAnswer.current, followRef.current);
+      const back = wayBack(sessionId, lastPrompt, followRef.current);
       if (!back && followRef.current) {
         page.scrollTop = page.scrollHeight;
         autoTop.current = page.scrollTop;
@@ -126,11 +127,21 @@ export default function ChatPane({
       for (const ms of [0, 60, 300, 1200]) {
         setTimeout(() => {
           if (openedAt.current !== opened || !page.isConnected) return;
-          put();
+          opened.put();
           opened.top = page.scrollTop;
           autoTop.current = page.scrollTop;
         }, ms);
       }
+      return;
+    }
+    // What was read before is shown first, and what came meanwhile a moment later. It still opens at the end.
+    const opened = openedAt.current;
+    if (page && opened && Date.now() < opened.until - OPENING_MS + FIRST_READ_MS) {
+      opened.put = () => void (page.scrollTop = page.scrollHeight);
+      opened.put();
+      opened.top = page.scrollTop;
+      autoTop.current = page.scrollTop;
+      followRef.current = working;
       return;
     }
     // It comes into view, and once the steps and the answer reach the bottom they are followed. An
@@ -190,8 +201,8 @@ export default function ChatPane({
   const seenPending = useRef(pending.length);
   useEffect(() => {
     if (pending.length === 0) return void (seenPending.current = 0);
-    // One that still waited when the chat was left does not take the reader away from their place.
-    if (starting || pending.length > seenPending.current) {
+    // One that was sent before the chat was left does not take the reader away from their place.
+    if (pending.length > seenPending.current) {
       openedAt.current = null;
       followRef.current = true;
       // Where they read before is left, so a look at the terminal must not lead back there.
@@ -214,15 +225,29 @@ export default function ChatPane({
   /** When the reader last did something that scrolls; Infinity while a button of the mouse is down. */
   const inputAt = useRef(0);
   useEffect(() => {
-    const now = () => {
-      if (inputAt.current !== Infinity) inputAt.current = Date.now();
+    // Only what can scroll the page: a click on a task or the Enter that sends moves nothing by itself.
+    const inPage = (e: Event) => Boolean(scrollRef.current?.contains(e.target as Node | null));
+    const now = (e: Event) => {
+      if (inputAt.current !== Infinity && inPage(e)) inputAt.current = Date.now();
     };
-    const down = () => (inputAt.current = Infinity);
-    const up = () => (inputAt.current = Date.now());
+    const key = (e: KeyboardEvent) => {
+      const writes = (e.target as Element | null)?.closest?.("textarea, input");
+      if (!writes && SCROLL_KEYS.has(e.key) && inputAt.current !== Infinity) inputAt.current = Date.now();
+    };
+    const down = (e: Event) => {
+      if (inPage(e)) inputAt.current = Infinity;
+    };
+    const up = () => {
+      if (inputAt.current === Infinity) inputAt.current = Date.now();
+    };
     const on = { capture: true, passive: true };
-    const events = [["wheel", now], ["touchmove", now], ["keydown", now], ["pointerdown", down], ["pointerup", up], ["pointercancel", up]] as const;
+    const events = [["wheel", now], ["touchmove", now], ["pointerdown", down], ["pointerup", up], ["pointercancel", up]] as const;
     events.forEach(([name, act]) => window.addEventListener(name, act, on));
-    return () => events.forEach(([name, act]) => window.removeEventListener(name, act, on));
+    window.addEventListener("keydown", key, on);
+    return () => {
+      events.forEach(([name, act]) => window.removeEventListener(name, act, on));
+      window.removeEventListener("keydown", key, on);
+    };
   }, []);
   const onScroll = () => {
     const page = scrollRef.current;
@@ -240,8 +265,10 @@ export default function ChatPane({
     }
     note();
     if (autoTop.current !== null && Math.abs(page.scrollTop - autoTop.current) <= 2) return;
+    // Moved by the page itself, such as while an answer comes in. That is no place of the reader.
+    if (!byReader) return void (autoTop.current = page.scrollTop);
     autoTop.current = null;
-    keepPlace(sessionId, lastPrompt, lastAnswer.current, page);
+    keepPlace(sessionId, lastPrompt, page);
   };
 
   const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, working, openedAt, autoTop, inputAt);
@@ -262,6 +289,8 @@ export default function ChatPane({
     const page = scrollRef.current;
     if (!page) return;
     openedAt.current = null;
+    // Chosen by the reader, so it is their place.
+    inputAt.current = Date.now();
     const top = page.getBoundingClientRect().top;
     // The one being read is within a few pixels of the top; go past it.
     const starts = [...page.querySelectorAll("article")].filter((a) => {
