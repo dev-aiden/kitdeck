@@ -41,12 +41,14 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
   - `checks.rs`: 사용자가 정한 검사 명령 실행·멈추기
   - `launch.rs`: CLI를 시작할 때 더하는 공식 옵션(협업 안내, 사용량 상태 줄)
   - `usage.rs`: 구독 사용량(아래)
+  - `update.rs`: 앱 안에서 업데이트(아래)
+  - `report.rs`: 문제 알리기에 쓸 OS·Git·CLI 버전
   - `symbols.rs`: 이름의 정의와 쓰는 곳 찾기
   - `picker.js`: 미리보기 페이지에서 요소를 짚는 스크립트(아래)
   - `git.rs`: 로컬 `git` CLI 기반 상태 조회·Diff·체크포인트
 - **Homebrew (`Casks/reynr.rb`)**: 릴리스를 공개하면 `.github/workflows/homebrew.yml`이 버전과 체크섬을 갱신해 `main`에 커밋한다
 - **저장소**: `reynrhq/reynr`(2026-12에 `dev-aiden`에서 옮김). `dev-aiden/reynr`를 다시 만들면 예전 버전의 새 버전 확인과 Homebrew 연결이 끊기므로 만들지 않는다. 앱 식별자 `dev.aiden.reynr`는 저장된 데이터 위치라 바꾸지 않는다
-- **CI (`.github/workflows/desktop.yml`)**: macOS + Windows 동시 타입체크·Rust 테스트·빌드 검증
+- **CI (`.github/workflows/desktop.yml`)**: macOS + Windows 동시 타입체크·Rust 테스트·빌드 검증. `e2e/screens.mjs`가 빌드한 화면을 WebKit(macOS)과 Chromium(Windows)에서 눌러 본다. Rust 쪽은 `e2e/fake-app.js`가 대신하므로 화면이 쓰는 명령을 더하면 여기에도 더한다
 
 ## Kitdeck 시절 데이터 (지우지 말 것)
 - 새로 만드는 것은 전부 `reynr` 이름을 쓰고, 예전 이름은 읽기만 한다: `refs/kitdeck/checkpoints/*`(목록·복구, 사용자가 누를 때만 삭제), `kitdeck/*` 브랜치(병합·삭제), `~/.kitdeck/daemon.json`(세션이 남은 예전 데몬에 연결), localStorage `kitdeck.*`(`src/lib/migrateStorage.ts`)
@@ -73,6 +75,9 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - 되돌리기는 끝 트리를 공통 조상으로 한 `git merge-tree --write-tree`(Git 2.38 이상). 겹친 파일이 있으면 아무것도 바꾸지 않고 묻는다. 되돌리기도 기록이라 그것을 되돌리면 "되돌리기 취소"가 된다
 - 지시 내용은 저장하지 않는다. 제목은 바뀐 파일 이름. 자동 기록만 200개·30일로 정리하고 체크포인트는 지우지 않는다
 - 체크포인트를 저장하면 `기록` 탭을 열고 그 항목을 펼친다. 저장만 하고 어디 있는지 알려 주지 않는 화면을 만들지 않는다
+
+- 되돌린 것을 에이전트에게 저절로 알리지 않는다(`lib/undone.ts`, `UndoneNote.tsx`). 사용자가 누르면 채팅 입력칸에 글을 써 넣기만 하고, 보내는 것은 사용자가 한다. 파일 이름이 든 글을 보내면 안내가 사라진다
+- 20MB 이상인 변경 파일은 `변경` 탭에서 알린다(`LargeFiles.tsx`). 기록에서 말없이 빼지 않는다. `.gitignore`에는 사용자가 누를 때만, 줄을 더하기만 한다
 
 ## 확인하고 커밋하기 (`lib/reviewQueue.ts`, `lib/useReviewQueue.ts`, `lib/useReviewedFiles.ts`, `GitSafetyPanel.tsx`)
 - 확인할 작업 = 대답을 기다리는 작업 + 확인하지 않은 자동 기록(`TurnInfo.session`)이 있는 작업 + 보지 않은 사이 끝난 작업. 기다리는 것이 먼저다
@@ -127,6 +132,10 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 - `writeSession`과 `resizeSession`은 세션마다 부른 순서대로 보낸다. 크기가 뒤바뀌어 도착하면 CLI가 80칸짜리 화면으로 알고 왼쪽 위에만 그린다
 - 터미널이 앞에 나오면 커서를 돌려준다(`focusRequest`)
 
+## 순서 바꾸기 (`lib/order.ts`)
+- 프로젝트의 순서는 프로젝트 목록 그대로, 작업의 순서는 `reynr.taskOrder.v1`에 둔다. 작업은 자기 프로젝트 안에서만 옮긴다(실행 중인 폴더가 달라지지 않게)
+- 포인터 이벤트로 끈다. 놓을 자리는 선으로만 보여 준다. 우클릭 메뉴의 `위로`·`아래로`로도 된다
+
 ## 화면 나누기와 우클릭 메뉴 (`lib/split.ts`, `lib/contextMenu.ts`, `ContextMenu.tsx`)
 - 나누기는 프로젝트마다 따로다. 두 번째 칸에 무엇을 띄울지는 사용자가 고른다. 앱이 대신 고르지 않는다. 칸이 좁으면 제목 줄의 버튼 일부를 숨기므로 숨기는 것은 우클릭 메뉴에도 있어야 한다
 - 메뉴는 창에 하나이고 `openMenu`로 연다. 터미널의 우클릭은 xterm.js와 터미널 속 프로그램에 넘기지 않는다. 입력칸과 고른 글자가 아닌 곳에서는 웹뷰의 기본 메뉴(새로 고침이 들어 있다)를 막는다
@@ -171,6 +180,14 @@ AI에게 코딩을 맡기고, 무엇이 바뀌었는지 확인하고, 마음에 
 ## 새 버전으로 바꾸고 이어하기 (`RenewDialog.tsx`, `lib/renew.ts`)
 - 앱을 업데이트해도 세션이 있는 예전 데몬은 그대로 둔다. 바꾸는 것은 사용자가 확인 창에서 눌렀을 때만 한다. 예전 데몬이 남아 있으면 왼쪽 목록 아래에 알리고(`FinishUpdate.tsx`), `나중에`를 누르면 설정 옆에 `교체 필요`를 남긴다
 - 세션 id를 그대로 두고 다시 시작한다(작업 기록과 답변 입력칸의 글이 이어진다). 화면에 보이는 대화를 확실히 찾았을 때만 그 id로 열고, 아니면 추측하지 않고 CLI의 목록을 띄운다. 처음에 입력했던 명령은 다시 실행하지 않는다
+
+## 앱 안에서 업데이트 (`update.rs`, `UpdateDialog.tsx`)
+- 사용자가 누를 때만 받는다. 저절로 받거나 설치하지 않는다
+- `tauri.conf.json`의 공개 키와 짝이 맞는 서명이 있는 파일만 설치한다. 공개 키가 비어 있으면 예전처럼 내려받기 페이지를 연다. 공개 키를 바꾸면 이미 설치된 앱이 업데이트를 받지 못하므로 바꾸지 않는다
+- Windows는 설치 프로그램이 데몬까지 닫으므로 누르기 전에 닫히는 작업을 알린다
+
+## 문제 알리기 (`lib/problemReport.ts`, `ReportDialog.tsx`)
+- 최근 오류는 메모리에만 두고 저절로 보내지 않는다. 사용자 폴더 뒤의 경로, 주소, 메일, 토큰은 지운 뒤 보여 준다. 이슈 주소에는 버전만 넣는다
 
 ## 진행 표시줄 (`Activity.tsx`, `lib/activity.ts`, `lib/useConversation.ts`)
 - 터미널 아래 한 줄에 지금 하는 일과 시간을, 보조 에이전트가 일할 때는 카드를 보여 준다. 누르면 한 일이 모두 펼쳐진다. 읽기 전용이다
