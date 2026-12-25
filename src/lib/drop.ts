@@ -38,6 +38,13 @@ export function takePaths(sessionId: string, insert: (text: string) => void): ()
   };
 }
 
+/** Writes into the message box of the chat, for the user to finish and send. */
+export function writeInMessage(sessionId: string, text: string): boolean {
+  const box = boxes.get(sessionId);
+  box?.(text);
+  return box !== undefined;
+}
+
 function insert(sessionId: string, paths: string[]): void {
   const box = boxes.get(sessionId);
   const quote = box ? pathInMessage : quotePath;

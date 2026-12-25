@@ -18,7 +18,9 @@ mod migrate;
 mod osc;
 mod pty;
 mod replies;
+mod report;
 mod symbols;
+mod update;
 mod usage;
 
 /// Entry point for the headless local daemon (`reynr --daemon`).
@@ -237,6 +239,7 @@ pub fn run() {
         .plugin(MainOnly(tauri_plugin_dialog::init()))
         .plugin(MainOnly(tauri_plugin_notification::init()))
         .plugin(MainOnly(tauri_plugin_opener::init()))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             // Lets the user point at something on the page in the preview. Does nothing in the app itself.
             tauri::plugin::Builder::<tauri::Wry>::new("picker")
@@ -251,6 +254,7 @@ pub fn run() {
             cli::detect_clis,
             cli::npm_available,
             git::git_status,
+            git::git_ignore_file,
             git::git_file_base,
             git::git_revert_file,
             git::git_init_repo,
@@ -302,7 +306,11 @@ pub fn run() {
             daemon_client::collab_request,
             daemon_client::team_board,
             usage::read_usage,
-            daemon_client::shutdown_daemon,            daemon_client::daemon_outdated,
+            daemon_client::shutdown_daemon,
+            daemon_client::daemon_outdated,
+            update::can_update,
+            update::install_update,
+            report::report_info,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Reynr");

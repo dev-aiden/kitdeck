@@ -4,6 +4,7 @@ import { isStatusUnknown } from "../lib/customClis";
 import { useEffect, useState } from "react";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./Icons";
 import { QuickFolderPicker } from "./QuickFolderPicker";
+import { placeEntries, startOrderDrag } from "../lib/order";
 import { openMenu, type MenuEntry } from "../lib/contextMenu";
 import { displaySessionTitle, t } from "../lib/i18n";
 import type { SplitSide } from "../lib/split";
@@ -40,6 +41,8 @@ export interface ProjectSidebarProps {
   onRenew: () => void;
   onAddProject: () => void;
   onRemoveProject: (projectId: string) => void;
+  onPlaceProject: (projectId: string, before: string | null) => void;
+  onPlaceSession: (sessionId: string, before: string | null) => void;
   onSelectProject: (projectId: string) => void;
   onSelectSession: (projectId: string, sessionId: string) => void;
   /** Sessions to look at, in order, with how many files each finished one changed. */
@@ -82,6 +85,8 @@ export function ProjectSidebar({
   onRenew,
   onAddProject,
   onRemoveProject,
+  onPlaceProject,
+  onPlaceSession,
   onSelectProject,
   onSelectSession,
   queue,
@@ -101,6 +106,17 @@ export function ProjectSidebar({
   onOpenProjectWindow,
 }: ProjectSidebarProps) {
   const isKo = lang === "ko";
+  const [drag, setDrag] = useState<{ id: string; before: string | null } | null>(null);
+  /** Where the dragged row would land, drawn on the row next to it. Nothing where it already is. */
+  const dropLine = (items: { id: string }[], id: string) => {
+    const from = drag ? items.findIndex((i) => i.id === drag.id) : -1;
+    if (!drag || from < 0 || drag.before === drag.id || drag.before === (items[from + 1]?.id ?? null)) return null;
+    const top = drag.before === id;
+    if (!top && !(drag.before === null && items[items.length - 1].id === id)) return null;
+    return <span aria-hidden className={`absolute z-10 left-1 right-1 h-0.5 rounded-full bg-emerald-400 pointer-events-none ${top ? "-top-0.5" : "-bottom-0.5"}`} />;
+  };
+  const startDrag = (e: React.PointerEvent<HTMLElement>, id: string, place: (id: string, before: string | null) => void) =>
+    startOrderDrag(e, id, (before) => setDrag(before === undefined ? null : { id, before }), (before) => place(id, before));
   const quickChatSessions = sessions.filter((s) => s.projectId === QUICK_CHAT_PROJECT_ID);
 
   // Multi-expand state: all projects start expanded so users can monitor multiple projects at once.
@@ -158,6 +174,7 @@ export function ProjectSidebar({
       ? [{ label: isKo ? "프로젝트로 옮기기" : "Move to a project", disabled: !canMove(s), onSelect: () => onMoveSession(s.id) }]
       : []),
     "line",
+    ...placeEntries(lang, sessions.filter((o) => o.projectId === s.projectId), s.id, onPlaceSession),
     { label: isKo ? "작업 닫기" : "Close task", onSelect: () => onCloseSession(s.id) },
   ];
 
@@ -168,15 +185,18 @@ export function ProjectSidebar({
     { label: revealLabel(lang), onSelect: () => void revealPath(p.path).catch(() => {}) },
     { label: isKo ? "경로 복사" : "Copy path", onSelect: () => void navigator.clipboard.writeText(p.path) },
     "line",
+    ...placeEntries(lang, projects, p.id, onPlaceProject),
     { label: isKo ? "목록에서 빼기" : "Remove from list", onSelect: () => onRemoveProject(p.id) },
   ];
 
   const renderSessionCard = (s: TerminalSession, projectId: string) => {
     const name = taskName(lang, s);
+    const siblings = sessions.filter((o) => o.projectId === projectId);
     if (renamingId === s.id) {
       return (
         <input
           key={s.id}
+          data-order={s.id}
           autoFocus
           defaultValue={name}
           maxLength={80}
@@ -195,7 +215,11 @@ export function ProjectSidebar({
     return (
       <div
         key={s.id}
-        className={`group relative rounded-lg transition ${
+        data-order={s.id}
+        onPointerDown={(e) => {
+          if (siblings.length > 1 && !(e.target as Element).closest("[data-close]")) startDrag(e, s.id, onPlaceSession);
+        }}
+        className={`group relative rounded-lg transition ${drag?.id === s.id ? "opacity-40" : ""} ${
           s.id === activeSessionId
             ? "bg-raised"
             : s.id === secondarySessionId
@@ -204,6 +228,7 @@ export function ProjectSidebar({
         }`}
         onContextMenu={(e) => openMenu(e, sessionMenu(s))}
       >
+        {dropLine(siblings, s.id)}
         <button
           type="button"
           onClick={() => onSelectSession(projectId, s.id)}
@@ -226,6 +251,7 @@ export function ProjectSidebar({
         </button>
         <button
           type="button"
+          data-close
           onClick={() => onCloseSession(s.id)}
           className="absolute right-1.5 top-1.5 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100 transition"
           title={isKo ? "세션 종료" : "Close session"}
@@ -380,7 +406,7 @@ export function ProjectSidebar({
             </button>
           </div>
           <QuickFolderPicker lang={lang} folder={quickFolder} onChoose={onChooseQuickFolder} onReset={onResetQuickFolder} />
-          <div className="space-y-0.5">
+          <div className="space-y-0.5" data-order-list>
             {quickChatSessions.map((s) => renderSessionCard(s, QUICK_CHAT_PROJECT_ID))}
           </div>
         </section>
@@ -422,7 +448,7 @@ export function ProjectSidebar({
             </button>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-2" data-order-list>
             {projects.map((proj) => {
               const isSelectedProject = proj.id === activeProjectId;
               const isExpanded = expandedIds.has(proj.id);
@@ -431,7 +457,12 @@ export function ProjectSidebar({
               const hasWorking = projSessions.some((s) => s.status === "working");
 
               return (
-                <div key={proj.id} className="space-y-1">
+                <div
+                  key={proj.id}
+                  data-order={proj.id}
+                  className={`relative space-y-1 transition-opacity ${drag?.id === proj.id ? "opacity-40" : ""}`}
+                >
+                  {dropLine(projects, proj.id)}
                   {/* Level 1: Project Row */}
                   <div
                     onClick={() => {
@@ -444,6 +475,9 @@ export function ProjectSidebar({
                         : "text-zinc-300 hover:bg-raised/40"
                     }`}
                     title={proj.path}
+                    onPointerDown={(e) => {
+                      if (projects.length > 1 && !(e.target as Element).closest("button")) startDrag(e, proj.id, onPlaceProject);
+                    }}
                     onContextMenu={(e) => openMenu(e, projectMenu(proj))}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -538,7 +572,7 @@ export function ProjectSidebar({
 
                   {/* Level 2: Session Cards */}
                   {isExpanded && projSessions.length > 0 && (
-                    <div className="pl-3 space-y-0.5">
+                    <div className="pl-3 space-y-0.5" data-order-list>
                       {projSessions.map((s) => renderSessionCard(s, proj.id))}
 
                     </div>

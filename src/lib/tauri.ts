@@ -1,3 +1,4 @@
+import { Channel } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -9,6 +10,7 @@ import {
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { backendMessage, invoke } from "./backend";
 import { tr } from "./i18n";
+import type { ReportInfo } from "./problemReport";
 import { loadSettings, type UiLanguage } from "./settings";
 import { asPaste, listIsOpen, terminalText } from "./terminalText";
 import { noteInput } from "./workGuess";
@@ -41,7 +43,31 @@ export interface GitStatusSummary {
   is_repo: boolean;
   branch: string | null;
   files: ChangedFile[];
+  /** Not sent by older versions. */
+  large?: LargeFile[];
 }
+
+export interface LargeFile {
+  path: string;
+  bytes: number;
+  /** Git does not follow it yet, so `.gitignore` can leave it out. */
+  untracked: boolean;
+}
+
+export const ignoreGitFile = (projectDir: string, filePath: string): Promise<void> =>
+  invoke("git_ignore_file", { projectDir, filePath });
+
+/** Whether this build can replace itself. Otherwise the download page is opened. */
+export const canUpdate = (): Promise<boolean> => (isTauriRuntime() ? invoke<boolean>("can_update") : Promise.resolve(false));
+
+/** Ends with the app starting again, so it only returns when that did not happen. */
+export async function installUpdate(onProgress: (received: number, total: number) => void): Promise<void> {
+  const channel = new Channel<{ received: number; total: number }>();
+  channel.onmessage = (p) => onProgress(p.received, p.total);
+  await invoke("install_update", { onProgress: channel });
+}
+
+export const reportInfo = (): Promise<ReportInfo> => invoke<ReportInfo>("report_info");
 
 export interface GitCheckpoint {
   id: string;

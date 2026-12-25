@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LineIcon } from "./Icons";
-import { takePaths } from "../lib/drop";
+import { takePaths, writeInMessage } from "../lib/drop";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { renewLabel } from "./RenewDialog";
@@ -8,11 +8,20 @@ import { backendMessage } from "../lib/backend";
 import { stopAgent } from "../lib/stopAgent";
 import { oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
+import { noteSent } from "../lib/undone";
 
 /** Unsent text of each session, kept while the terminal is shown. */
 const drafts = new Map<string, string>();
 /** Where the cursor was in it. */
 const carets = new Map<string, [start: number, end: number]>();
+
+/** Adds to the message, also while the chat is not on the screen. */
+export function writeMessage(sessionId: string, text: string): void {
+  if (writeInMessage(sessionId, text)) return;
+  const before = drafts.get(sessionId) ?? "";
+  drafts.set(sessionId, before.trim() ? `${before.trimEnd()}\n${text}` : text);
+  carets.delete(sessionId);
+}
 
 export interface ComposerProps {
   lang: UiLanguage;
@@ -106,6 +115,7 @@ export function Composer({
     try {
       await promptSession(sessionId, question, lang, { afterDraft });
       onSent(question.trim());
+      noteSent(sessionId, question);
       change("");
     } catch (err) {
       setError(String(err));

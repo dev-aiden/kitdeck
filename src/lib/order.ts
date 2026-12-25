@@ -1,0 +1,131 @@
+import type { MenuEntry } from "./contextMenu";
+import { tr } from "./i18n";
+import { loadSavedProjects, STORAGE_KEY as PROJECTS_KEY } from "./projects";
+import type { UiLanguage } from "./settings";
+import { saveJson } from "./storage";
+
+const EDGE = 24;
+const TASKS_KEY = "reynr.taskOrder.v1";
+const MAX_TASKS = 500;
+
+/** Puts an item in front of another, or at the end when `before` is null. */
+export function placeBefore<T extends { id: string }>(items: T[], id: string, before: string | null): T[] {
+  const item = items.find((i) => i.id === id);
+  if (!item || before === id) return items;
+  const rest = items.filter((i) => i.id !== id);
+  const at = before === null ? rest.length : rest.findIndex((i) => i.id === before);
+  return at < 0 ? items : [...rest.slice(0, at), item, ...rest.slice(at)];
+}
+
+/**
+ * Follows a project or a task that is being dragged within its own list. Pointer events, because the web view of Windows does
+ * not run HTML5 drags inside the page. `show` gets where it would land, or undefined when it ends.
+ */
+export function startOrderDrag(
+  e: React.PointerEvent<HTMLElement>,
+  id: string,
+  show: (before: string | null | undefined) => void,
+  drop: (before: string | null) => void
+): void {
+  if (e.button !== 0 || e.pointerType === "touch") return;
+  const { clientX, clientY, currentTarget: row } = e;
+  const list = row.closest<HTMLElement>("[data-order-list]");
+  if (!list) return;
+  let before: string | null | undefined;
+  let dragging = false;
+  let y = clientY;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const scroller = list.closest<HTMLElement>(".overflow-y-auto");
+  const find = () => {
+    const next = ([...list.children] as HTMLElement[]).find((p) => {
+      const box = p.getBoundingClientRect();
+      return y < box.top + box.height / 2;
+    });
+    before = next?.dataset.order ?? null;
+    show(before);
+  };
+  const move = (ev: PointerEvent) => {
+    y = ev.clientY;
+    if (!dragging) {
+      if (Math.hypot(ev.clientX - clientX, y - clientY) < 6) return;
+      dragging = true;
+      document.body.style.userSelect = "none";
+      // A list longer than the window moves along at its edges.
+      timer = setInterval(() => {
+        if (!scroller) return;
+        const box = scroller.getBoundingClientRect();
+        const step = y < box.top + EDGE ? -8 : y > box.bottom - EDGE ? 8 : 0;
+        if (step === 0) return;
+        scroller.scrollTop += step;
+        find();
+      }, 16);
+    }
+    find();
+  };
+  const swallow = (ev: Event) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
+  const end = (ev: Event) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
+    window.removeEventListener("keydown", cancel, true);
+    clearInterval(timer);
+    if (!dragging) return;
+    document.body.style.userSelect = "";
+    show(undefined);
+    // Letting go over the row it started from is not a click on it.
+    row.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => row.removeEventListener("click", swallow, true));
+    if (ev.type === "pointerup" && before !== undefined && before !== id) drop(before);
+  };
+  const cancel = (ev: KeyboardEvent) => {
+    if (ev.key !== "Escape") return;
+    swallow(ev);
+    end(ev);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+  window.addEventListener("keydown", cancel, true);
+}
+
+export const saveTaskOrder = (tasks: { id: string }[]): void => saveJson(TASKS_KEY, tasks.map((t) => t.id).slice(-MAX_TASKS));
+
+export function loadTaskOrder(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(TASKS_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** In the order the user chose. What is not in it, such as newer items, follows as it was. */
+export function inOrder<T extends { id: string }>(items: T[], order: string[]): T[] {
+  const at = new Map(order.map((id, i) => [id, i]));
+  const next = [...items].sort((a, b) => (at.get(a.id) ?? order.length) - (at.get(b.id) ?? order.length));
+  // The same list when nothing moved, so that two windows do not keep answering each other.
+  return next.every((item, i) => item === items[i]) ? items : next;
+}
+
+export function watchOrder(projects: (ids: string[]) => void, tasks: (ids: string[]) => void): () => void {
+  const changed = (e: StorageEvent) => {
+    if (e.key === PROJECTS_KEY) projects(loadSavedProjects().map((p) => p.id));
+    else if (e.key === TASKS_KEY) tasks(loadTaskOrder());
+  };
+  window.addEventListener("storage", changed);
+  return () => window.removeEventListener("storage", changed);
+}
+
+/** Entries of the right-click menu, for the keyboard and for lists that are hard to drag in. */
+export function placeEntries<T extends { id: string }>(lang: UiLanguage, items: T[], id: string, place: (id: string, before: string | null) => void): MenuEntry[] {
+  const at = items.findIndex((i) => i.id === id);
+  if (items.length < 2 || at < 0) return [];
+  return [
+    { label: tr(lang, "위로", "Move up"), disabled: at === 0, onSelect: () => place(id, items[at - 1].id) },
+    { label: tr(lang, "아래로", "Move down"), disabled: at === items.length - 1, onSelect: () => place(id, items[at + 2]?.id ?? null) },
+    "line",
+  ];
+}

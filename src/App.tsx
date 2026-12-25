@@ -1,7 +1,11 @@
 import logoUrl from "./assets/reynr-logo.png";
+import { TopBar } from "./components/TopBar";
+import { paletteItems, type RightTab } from "./lib/paletteItems";
+import { MIN_CENTER_WIDTH, usePanelWidths } from "./lib/usePanelWidths";
+import { inOrder, loadTaskOrder, placeBefore, saveTaskOrder, watchOrder } from "./lib/order";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type CommandPaletteItem } from "./components/CommandPalette";
-import { matchShortcut, shortcutLabel, shortcutText, useShortcuts, withShortcut, type ShortcutId } from "./lib/shortcuts";
+import { matchShortcut, shortcutLabel, shortcutText, useShortcuts, type ShortcutId } from "./lib/shortcuts";
 import { FileTabStrip } from "./components/FileTabStrip";
 import { ChevronIcon, LineIcon, SessionKindIcon, StatusMark } from "./components/Icons";
 import { GitSafetyPanel } from "./components/GitSafetyPanel";
@@ -20,6 +24,8 @@ import { ProjectExplorerPanel } from "./components/ProjectExplorerPanel";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { QuickPromptsBar } from "./components/QuickPromptsBar";
 import { ConfirmDialog, type Confirmation } from "./components/ConfirmDialog";
+import { ReportDialog } from "./components/ReportDialog";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { RemoteDialog } from "./components/RemoteDialog";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { TerminalPane } from "./components/TerminalPane";
@@ -39,7 +45,7 @@ import { forgetConversation } from "./lib/useConversation";
 import { loadCollabProjects, saveCollabProjects, setCollab } from "./lib/collab";
 import { defaultRoles, loadRoles, modelArgs, REVIEW_ROLE, saveRoles, usableRoles, type Role } from "./lib/roles";
 import { loadFirstRun, saveFirstRun, type FirstRun } from "./lib/firstRun";
-import { statusLabel, t, tr } from "./lib/i18n";
+import { t, tr } from "./lib/i18n";
 import { closeMenu, openMenu, openMenuBelow, type MenuEntry } from "./lib/contextMenu";
 import { clampRatio, loadRatio, saveRatio, type SplitSide } from "./lib/split";
 import { saveTaskName, taskName } from "./lib/taskNames";
@@ -87,6 +93,7 @@ import {
   onMenuCloseTab,
   onSessionSpawned,
   openExternalUrl,
+  canUpdate,
   openProjectWindow,
   pickProjectDirectory,
   removeGitWorktree,
@@ -115,6 +122,7 @@ import type { FileTab, Place } from "./lib/fileTabs";
 import { definitionFor, type NameAt, type SymbolResults } from "./lib/symbols";
 import { useFileTabs } from "./lib/useFileTabs";
 import { useGitStatus } from "./lib/useGitStatus";
+import { watchErrors } from "./lib/problemReport";
 import { watchForUpdates, type UpdateInfo } from "./lib/update";
 
 // The editor is only downloaded into the window when a file is first opened.
@@ -144,26 +152,6 @@ function loadChatViews(): ReadonlySet<string> {
     return new Set();
   }
 }
-const LEFT_WIDTH_KEY = "reynr.panel.leftWidth.v1";
-const RIGHT_WIDTH_KEY = "reynr.panel.rightWidth.v1";
-const DEFAULT_LEFT_WIDTH = 256;
-const DEFAULT_RIGHT_WIDTH = 360;
-const MIN_LEFT_WIDTH = 190;
-const MIN_RIGHT_WIDTH = 260;
-/** The centre never gets narrower than this, so there is always room to drag back. */
-const MIN_CENTER_WIDTH = 310;
-
-function loadPanelWidth(key: string, fallback: number, min: number): number {
-  try {
-    const raw = localStorage.getItem(key);
-    const parsed = raw ? Number.parseInt(raw, 10) : NaN;
-    if (Number.isFinite(parsed)) return Math.max(min, parsed);
-  } catch {
-    // Ignore storage errors
-  }
-  return fallback;
-}
-
 export default function App() {
   // First, because it looks at whether anything was saved before.
   const [firstRun, setFirstRun] = useState<FirstRun>(() => loadFirstRun());
@@ -212,18 +200,12 @@ export default function App() {
   /** The second pane now on screen, for closing it along with its task. */
   const secondPaneRef = useRef<string | null>(null);
   const [rightOpen, setRightOpen] = useState(true);
-  const [rightTab, setRightTab] = useState<"explorer" | "git" | "history" | "preview" | "team">("explorer");
+  const [rightTab, setRightTab] = useState<RightTab>("explorer");
   const [historyFocus, setHistoryFocus] = useState<{ refName: string } | null>(null);
   /** Open dialog about one session. */
   const [sessionDialog, setSessionDialog] = useState<{ kind: "handoff" | "remote" | "move"; id: string } | null>(null);
   const [collabIds, setCollabIds] = useState<string[]>(loadCollabProjects);
-  const [leftWidth, setLeftWidth] = useState<number>(() =>
-    loadPanelWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, MIN_LEFT_WIDTH)
-  );
-  const [rightWidth, setRightWidth] = useState<number>(() =>
-    loadPanelWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH, MIN_RIGHT_WIDTH)
-  );
-  const [resizingSide, setResizingSide] = useState<"left" | "right" | null>(null);
+  const { leftWidth, rightWidth, resizingSide, setResizingSide, resetLeft, resetRight } = usePanelWidths(rightOpen);
   const [previewUrlByProject, setPreviewUrlByProject] = useState<Record<string, string>>({});
   const [gitRefreshTick, setGitRefreshTick] = useState(0);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -246,23 +228,9 @@ export default function App() {
   /** Last request to move to another instruction in the answers. */
   const [jump, setJump] = useState<{ sessionId: string; direction: -1 | 1; seq: number } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const [modalProjectId, setModalProjectId] = useState<string | null>(null);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(LEFT_WIDTH_KEY, String(leftWidth));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [leftWidth]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(RIGHT_WIDTH_KEY, String(rightWidth));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [rightWidth]);
 
   useEffect(() => {
     const update = () => setWindowFocused(document.hasFocus());
@@ -275,37 +243,6 @@ export default function App() {
   }, []);
 
   useEffect(() => saveCustomClis(customClis), [customClis]);
-
-  useEffect(() => {
-    if (!resizingSide) return;
-    const prevCursor = document.body.style.cursor;
-    const prevSelect = document.body.style.userSelect;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-
-    const handleMove = (e: MouseEvent) => {
-      const room = window.innerWidth - MIN_CENTER_WIDTH - 24;
-      if (resizingSide === "left") {
-        // The right panel gives way first.
-        const other = rightOpen ? MIN_RIGHT_WIDTH : 0;
-        setLeftWidth(Math.max(MIN_LEFT_WIDTH, Math.min(room - other, e.clientX)));
-      } else {
-        setRightWidth(
-          Math.max(MIN_RIGHT_WIDTH, Math.min(room - leftWidth, window.innerWidth - e.clientX))
-        );
-      }
-    };
-    const handleUp = () => setResizingSide(null);
-
-    window.addEventListener("mousemove", handleMove);
-    window.addEventListener("mouseup", handleUp);
-    return () => {
-      document.body.style.cursor = prevCursor;
-      document.body.style.userSelect = prevSelect;
-      window.removeEventListener("mousemove", handleMove);
-      window.removeEventListener("mouseup", handleUp);
-    };
-  }, [resizingSide, rightOpen, leftWidth, rightWidth]);
 
   const fontSize = settings.fontSize;
   const setFontSize = useCallback((updater: (prev: number) => number) => {
@@ -361,7 +298,7 @@ export default function App() {
       }
       setSessions((prev) => {
         const seen = new Set(prev.map((s) => s.id));
-        return [...prev, ...added.filter((s) => !seen.has(s.id))];
+        return inOrder([...prev, ...added.filter((s) => !seen.has(s.id))], loadTaskOrder());
       });
       setActiveSessionByProject((prev) => {
         const next = { ...prev };
@@ -446,6 +383,7 @@ export default function App() {
     });
   }, []);
   useEffect(() => listenForDroppedFiles(), []);
+  useEffect(() => watchErrors(), []);
 
   // The daemon forgets this when it restarts, so it is told again whenever sessions change.
   const sessionCount = sessions.length;
@@ -509,6 +447,15 @@ export default function App() {
   useEffect(() => {
     saveProjects(projects);
   }, [projects]);
+  // Another window changed the order.
+  useEffect(
+    () =>
+      watchOrder(
+        (ids) => setProjects((prev) => inOrder(prev, ids)),
+        (ids) => setSessions((prev) => inOrder(prev, ids))
+      ),
+    []
+  );
 
   useEffect(() => {
     saveActiveProjectId(activeProjectId);
@@ -1057,7 +1004,7 @@ export default function App() {
   }, []);
 
   const dialogOpen =
-    installDialog !== null || renewing || settingsTab !== null || paletteOpen || modalProjectId !== null || sessionDialog !== null || confirmation !== null;
+    installDialog !== null || renewing || updating || reporting || settingsTab !== null || paletteOpen || modalProjectId !== null || sessionDialog !== null || confirmation !== null;
 
   const git = useGitStatus(inspectedPath, gitRefreshTick, (path, isGitRepo, branch) => {
     // An isolated workspace has its own branch; the sidebar shows the project's.
@@ -1454,221 +1401,40 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const paletteItems = useMemo<CommandPaletteItem[]>(() => {
-    const isKo = settings.language === "ko";
-    const items: CommandPaletteItem[] = [];
-
-    if (activeProject) {
-      items.push({
-        id: "act-new-session",
-        group: isKo ? "빠른 실행" : "Quick Actions",
-        label: isKo ? "새 작업 시작" : "Start new task",
-        detail: activeProject.name,
-        shortcut: shortcutText("newTask"),
-        keywords: "new task claude codex terminal session",
-        onSelect: () => setModalProjectId(activeProject.id),
-      });
-    }
-
-    items.push({
-      id: "act-add-project",
-      group: isKo ? "빠른 실행" : "Quick Actions",
-      label: isKo ? "프로젝트 폴더 추가" : "Add project folder",
-      keywords: "add folder open project",
-      onSelect: () => void handleAddProject(),
-    });
-
-    items.push({
-      id: "act-first-run",
-      group: isKo ? "빠른 실행" : "Quick Actions",
-      label: isKo ? "첫 실행 안내 다시 보기" : "Show the getting started guide",
-      keywords: "help tutorial welcome first run 도움말 처음",
-      onSelect: () => updateFirstRun({ startedAt: Date.now(), ended: false }),
-    });
-
-    if (activeSession) {
-      for (const [id, side] of [["split", "right"], ["splitDown", "down"]] as const) {
-        const on = split === side;
-        items.push({
-          id: `act-${id}`,
-          group: isKo ? "빠른 실행" : "Quick Actions",
-          label: on ? t(settings.language, "closeSplit") : shortcutLabel(id, settings.language),
-          shortcut: shortcutText(id),
-          keywords: "split pane two 2분할 화면 나누기 분할",
-          onSelect: () => actionsRef.current[id](),
-        });
-      }
-    }
-
-    items.push({
-      id: "act-toggle-preview",
-      group: isKo ? "빠른 실행" : "Quick Actions",
-      label: isKo ? "앱 내 localhost 미리보기 전환" : "Toggle localhost mini preview",
-      shortcut: shortcutText("preview"),
-      keywords: "preview localhost web browser",
-      onSelect: () => {
-        if (rightOpen && rightTab === "preview") {
-          setRightOpen(false);
-        } else {
-          setRightTab("preview");
-          setRightOpen(true);
-        }
-      },
-    });
-
-    items.push({
-      id: "act-toggle-git",
-      group: isKo ? "빠른 실행" : "Quick Actions",
-      label: isKo ? "변경 패널 전환" : "Toggle changes panel",
-      shortcut: shortcutText("changes"),
-      keywords: "git diff checkpoint changes",
-      onSelect: () => {
-        if (rightOpen && rightTab === "git") {
-          setRightOpen(false);
-        } else {
-          setRightTab("git");
-          setRightOpen(true);
-        }
-      },
-    });
-
-    if (activeProject) {
-      items.push({
-        id: "act-history",
-        group: isKo ? "빠른 실행" : "Quick Actions",
-        label: isKo ? "기록 보기 (작업·체크포인트)" : "Show history (tasks and checkpoints)",
-        shortcut: shortcutText("history"),
-        keywords: "history checkpoint undo restore 기록 체크포인트 되돌리기",
-        onSelect: () => {
-          setRightTab("history");
-          setRightOpen(true);
-        },
-      });
-    }
-
-    if (activeProject && activeProject.isGitRepo) {
-      items.push({
-        id: "act-checkpoint",
-        group: isKo ? "빠른 실행" : "Quick Actions",
-        label: isKo ? "체크포인트 저장" : "Save Git checkpoint now",
-        detail: activeProject.name,
-        shortcut: shortcutText("checkpoint"),
-        keywords: "checkpoint snapshot backup git",
-        onSelect: () => void saveCheckpoint(),
-      });
-    }
-
-    items.push({
-      id: "act-settings",
-      group: isKo ? "빠른 실행" : "Quick Actions",
-      label: isKo ? "설정 열기" : "Open settings",
-      shortcut: shortcutText("settings"),
-      keywords: "settings theme language cli daemon",
-      onSelect: () => setSettingsTab("look"),
-    });
-
-    const more: [ShortcutId, boolean, string][] = [
-      ["newTerminal", activeWorkspaceId !== null, "new shell terminal 터미널 셸"],
-      ["goToFile", activeProject !== null, "open file name quick 파일 열기"],
-      ["answers", Boolean(activeSession && replyCli(activeSession.command)), "chat answers terminal reply 채팅 답변"],
-      ["prevTask", activeProjectSessions.length > 1, "previous task tab"],
-      ["nextTask", activeProjectSessions.length > 1, "next task tab"],
-      ["panel", true, "side panel right 패널"],
-      ["explorer", true, "files explorer tree 파일"],
-      ["shortcuts", true, "keyboard shortcuts keys hotkey 키보드"],
-    ];
-    for (const [id, useful, keywords] of more) {
-      if (!useful) continue;
-      items.push({
-        id: `act-key-${id}`,
-        group: isKo ? "빠른 실행" : "Quick Actions",
-        label: shortcutLabel(id, settings.language),
-        shortcut: shortcutText(id),
-        keywords,
-        onSelect: () => actionsRef.current[id](),
-      });
-    }
-
-    if (nextQueued) {
-      items.push({
-        id: "act-next-waiting",
-        group: isKo ? "빠른 실행" : "Quick Actions",
-        label: isKo ? "다음 확인할 작업 열기" : "Open the next task to review",
-        shortcut: shortcutText("nextWaiting"),
-        keywords: "next waiting blocked attention approve review 확인",
-        onSelect: () => openNextWaitingRef.current(),
-      });
-    }
-
-    if (activeSessionId) {
-      for (const [direction, label, id] of [
-        [-1, isKo ? "이전 지시로 이동" : "Go to the previous instruction", "prevInstruction"],
-        [1, isKo ? "다음 지시로 이동" : "Go to the next instruction", "nextInstruction"],
-      ] as const) {
-        items.push({
-          id: `act-jump-${direction}`,
-          group: isKo ? "빠른 실행" : "Quick Actions",
-          label,
-          shortcut: shortcutText(id),
-          keywords: "jump previous next prompt instruction 지시",
-          onSelect: () => jumpInstructionRef.current(direction),
-        });
-      }
-    }
-
-    if (sessions.length > 0) {
-      items.push({
-        id: "act-stop-daemon",
-        group: isKo ? "빠른 실행" : "Quick Actions",
-        label: isKo ? "모든 백그라운드 세션·데몬 종료" : "Stop all sessions & daemon",
-        keywords: "daemon kill stop background",
-        onSelect: handleShutdownDaemon,
-      });
-    }
-
-    for (const proj of projects) {
-      items.push({
-        id: `proj-${proj.id}`,
-        group: isKo ? "프로젝트 전환" : "Switch Project",
-        label: proj.name,
-        detail: proj.branch ? `${proj.path} (${proj.branch})` : proj.path,
-        keywords: "project switch",
-        onSelect: () => setActiveProjectId(proj.id),
-      });
-    }
-
-    for (const sess of sessions) {
-      const projName = projects.find((p) => p.id === sess.projectId)?.name ?? "";
-      items.push({
-        id: `sess-${sess.id}`,
-        group: isKo ? "실행 중인 세션" : "Active Sessions",
-        label: `${taskName(settings.language, sess)} · ${statusLabel(settings.language, sess.status)}`,
-        detail: projName ? `${projName} — ${sess.cwd}` : sess.cwd,
-        keywords: `session ${sess.command ?? "shell"} ${projName}`,
-        onSelect: () => {
-          setActiveProjectId(sess.projectId);
-          setActiveSessionByProject((prev) => ({ ...prev, [sess.projectId]: sess.id }));
+  const commands = useMemo<CommandPaletteItem[]>(
+    () =>
+      paletteItems({
+        lang: settings.language,
+        projects,
+        sessions,
+        activeProject,
+        activeWorkspaceId,
+        activeProjectSessions,
+        activeSession,
+        activeSessionId,
+        split,
+        rightOpen,
+        rightTab,
+        nextQueued,
+        setRightOpen,
+        setRightTab,
+        setModalProjectId,
+        setReporting,
+        setSettingsTab,
+        setActiveProjectId,
+        handleAddProject,
+        handleShutdownDaemon,
+        updateFirstRun,
+        saveCheckpoint,
+        run: (id) => actionsRef.current[id](),
+        openSession: (session) => {
+          setActiveProjectId(session.projectId);
+          setActiveSessionByProject((prev) => ({ ...prev, [session.projectId]: session.id }));
           showTerminal();
         },
-      });
-    }
-
-    return items;
-  }, [
-    settings.language,
-    activeProject,
-    activeSessionId,
-    ownShortcuts,
-    activeSession,
-    split,
-    rightOpen,
-    rightTab,
-    projects,
-    sessions,
-    nextQueued,
-    handleAddProject,
-    handleShutdownDaemon,
-  ]);
+      }),
+    [settings.language, activeProject, activeSessionId, ownShortcuts, activeSession, split, rightOpen, rightTab, projects, sessions, nextQueued, handleAddProject, handleShutdownDaemon]
+  );
 
   const resolvedTheme = resolveTheme(settings.theme);
   const terminalThemeMode: "dark" | "light" =
@@ -1684,117 +1450,31 @@ export default function App() {
       {/* Top Bar */}
       {/* Keeps the drag going over the preview frame and the terminals. */}
       {resizingSide && <div className="fixed inset-0 z-50 cursor-col-resize" />}
-      <header
-        data-tauri-drag-region
-        className={`h-11 shrink-0 pr-2.5 flex items-center justify-between gap-2 text-zinc-100 ${mac ? "pl-[calc(84px/var(--scale,1))]" : "pl-3"}`}
-      >
-        <div data-tauri-drag-region className="flex-1 flex items-center gap-2 min-w-0">
-          <img src={logoUrl} alt="Reynr" className="w-6 h-6 shrink-0 pointer-events-none" />
-          {!activeProject && (
-            <span data-tauri-drag-region className="text-[13px] font-semibold shrink-0">Reynr</span>
-          )}
-          {updateInfo && (
-            <button
-              type="button"
-              onClick={() => void openExternalUrl(updateInfo.url)}
-              className="px-2 py-0.5 rounded-full border border-blue-500/60 bg-blue-950/40 text-blue-300 text-[11px] hover:border-blue-400 shrink-0 transition"
-              title={tr(settings.language, "GitHub에서 바뀐 점을 보고 내려받기", "See what's new and download it on GitHub")}
-            >
-              {tr(settings.language, `업데이트 v${updateInfo.version}`, `Update v${updateInfo.version}`)}
-            </button>
-          )}
-          {activeProject && (
-            <>
-              <span data-tauri-drag-region className="text-[13px] font-medium text-zinc-100 truncate">
-                {activeProject.name}
-              </span>
-              {activeProject.branch && (
-                <span className="flex items-center gap-1 text-xs text-zinc-500 shrink-0">
-                  <LineIcon name="branch" className="w-3 h-3" />
-                  {activeProject.branch}
-                </span>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          {activeProjectUrl && (
-            <div className="flex items-center h-7 rounded-lg overflow-hidden text-xs text-zinc-400">
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeProject) {
-                    setPreviewUrlByProject((prev) => ({
-                      ...prev,
-                      [activeProject.id]: activeProjectUrl,
-                    }));
-                  }
-                  setRightTab("preview");
-                  setRightOpen(true);
-                }}
-                className="h-full flex items-center gap-1.5 px-2.5 hover:bg-raised hover:text-zinc-100 transition"
-                title={tr(settings.language, `앱 내 미니 프리뷰로 열기: ${activeProjectUrl}`, `Open in the in-app preview: ${activeProjectUrl}`)}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span className="font-mono">
-                  {activeProjectUrl.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void openExternalUrl(activeProjectUrl)}
-                className="h-full px-1.5 hover:bg-raised hover:text-zinc-100 transition"
-                title={tr(settings.language, `외부 브라우저에서 열기: ${activeProjectUrl}`, `Open in browser: ${activeProjectUrl}`)}
-              >
-                <LineIcon name="external" />
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="reynr-icon-btn"
-            aria-label="Command Palette"
-            title={withShortcut(shortcutLabel("palette", settings.language), "palette")}
-          >
-            <LineIcon name="search" />
-            <span className="text-[11px] text-zinc-500">{shortcutText("palette")}</span>
-          </button>
-          {activeProject && activeProject.isGitRepo && (
-            <button
-              type="button"
-              onClick={() => void saveCheckpoint()}
-              className="reynr-icon-btn"
-              title={withShortcut(tr(settings.language, "지금 상태를 저장하고 기록에서 보기", "Save the current state and show it in History"), "checkpoint")}
-            >
-              <LineIcon name="flag" />
-              <span>{t(settings.language, "checkpoint")}</span>
-            </button>
-          )}
-          {/* 탐색·변경·미리보기 탭은 오른쪽 패널 위에만 둔다. 헤더에는 패널 열고 닫기 하나만. */}
-          <button
-            type="button"
-            onClick={() => setRightOpen((v) => !v)}
-            className="reynr-icon-btn"
-            data-on={rightOpen}
-            aria-pressed={rightOpen}
-            title={withShortcut(
-              rightOpen
-                ? tr(settings.language, "오른쪽 패널 닫기", "Hide the right panel")
-                : tr(settings.language, "오른쪽 패널 열기", "Show the right panel"),
-              "panel"
-            )}
-          >
-            <LineIcon name="panel" />
-            {!rightOpen && changedCount > 0 && (
-              <span className="px-1.5 rounded-full bg-zinc-800 text-zinc-200 text-[11px] font-semibold">
-                {changedCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </header>
+      <TopBar
+        lang={settings.language}
+        mac={mac}
+        project={activeProject}
+        updateInfo={updateInfo}
+        previewUrl={activeProjectUrl}
+        rightOpen={rightOpen}
+        changedCount={changedCount}
+        onUpdate={() => {
+          if (!updateInfo) return;
+          void canUpdate()
+            .catch(() => false)
+            .then((can) => (can ? setUpdating(true) : openExternalUrl(updateInfo.url)));
+        }}
+        onPreview={() => {
+          if (activeProject && activeProjectUrl) {
+            setPreviewUrlByProject((prev) => ({ ...prev, [activeProject.id]: activeProjectUrl }));
+          }
+          setRightTab("preview");
+          setRightOpen(true);
+        }}
+        onPalette={() => setPaletteOpen(true)}
+        onCheckpoint={() => void saveCheckpoint()}
+        onTogglePanel={() => setRightOpen((v) => !v)}
+      />
 
       {/* 3-Panel Body */}
       <div className="flex-1 flex min-h-0 relative px-1.5 pb-1.5">
@@ -1835,6 +1515,14 @@ export default function App() {
           onRenew={() => setRenewing(true)}
           onAddProject={() => void handleAddProject()}
           onRemoveProject={requestRemoveProject}
+          onPlaceProject={(id, before) => setProjects((prev) => placeBefore(prev, id, before))}
+          onPlaceSession={(id, before) =>
+            setSessions((prev) => {
+              const next = placeBefore(prev, id, before);
+              saveTaskOrder(next);
+              return next;
+            })
+          }
           onSelectProject={(projectId) => setActiveProjectId(projectId)}
           onSelectSession={(projectId, sessionId) => {
             setActiveProjectId(projectId);
@@ -1860,7 +1548,7 @@ export default function App() {
           role="separator"
           aria-orientation="vertical"
           onMouseDown={() => setResizingSide("left")}
-          onDoubleClick={() => setLeftWidth(DEFAULT_LEFT_WIDTH)}
+          onDoubleClick={resetLeft}
           title={
             settings.language === "ko"
               ? "드래그하여 좌측 패널 너비 조절 (더블클릭 시 초기화)"
@@ -2511,7 +2199,7 @@ export default function App() {
                 role="separator"
                 aria-orientation="vertical"
                 onMouseDown={() => setResizingSide("right")}
-                onDoubleClick={() => setRightWidth(DEFAULT_RIGHT_WIDTH)}
+                onDoubleClick={resetRight}
                 title={
                   settings.language === "ko"
                     ? "드래그하여 우측 패널 너비 조절 (더블클릭 시 초기화)"
@@ -2677,6 +2365,11 @@ export default function App() {
                   onOpen={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}
                   onSaved={(cp) => setHistoryFocus({ refName: cp.ref_name })}
                   onNotice={showNotice}
+                  agents={sessions.filter((s) => replyCli(s.command)).map((s) => s.id)}
+                  onWritten={(id) => {
+                    openTask(sessions.find((s) => s.id === id));
+                    showAnswers(id, true);
+                  }}
                 />
               ) : (
                 <GitSafetyPanel
@@ -2809,7 +2502,7 @@ export default function App() {
       <CommandPalette
         open={paletteOpen}
         isKo={settings.language === "ko"}
-        items={paletteItems}
+        items={commands}
         onClose={() => setPaletteOpen(false)}
       />
 
@@ -2829,6 +2522,10 @@ export default function App() {
         ownRoles={ownRoles !== null}
         onRoles={setOwnRoles}
         onShutdownDaemon={requestShutdown}
+        onReport={() => {
+          setSettingsTab(null);
+          setReporting(true);
+        }}
         onRenew={() => setRenewing(true)}
         onClose={() => setSettingsTab(null)}
       />
@@ -2852,6 +2549,10 @@ export default function App() {
           onClose={() => setInstallDialog(null)}
         />
       )}
+      {updating && updateInfo && (
+        <UpdateDialog lang={settings.language} info={updateInfo} sessions={sessions} onClose={() => setUpdating(false)} />
+      )}
+      {reporting && <ReportDialog lang={settings.language} onClose={() => setReporting(false)} />}
       {renewing && (
         <RenewDialog
           lang={settings.language}
