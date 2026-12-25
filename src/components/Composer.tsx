@@ -49,6 +49,8 @@ export interface ComposerProps {
   /** Nothing was said yet, so the CLI may still be starting. */
   first: boolean;
   onSent: (text: string) => void;
+  /** A command opened a list, which is used in the terminal. It gets no answer. */
+  onListOpened: (command: string) => void;
   /** It was stopped before it began to answer, and the message is in the box again. */
   onTakenBack: () => void;
   /** Has a waiting message taken up at once. Null when the CLI can't or does not work. */
@@ -68,6 +70,7 @@ export function Composer({
   scale,
   first,
   onSent,
+  onListOpened,
   onTakenBack,
   onSendNow,
   onShowTerminal,
@@ -147,11 +150,11 @@ export function Composer({
   // Some commands open a list or a page, such as /model. Those are used in the terminal.
   const shownRef = useRef(false);
   shownRef.current = focusRequest !== null;
-  const followList = async () => {
+  const followList = async (command: string) => {
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => setTimeout(r, 150));
       if (!shownRef.current) return;
-      if (listIsOpen(terminalText(sessionId))) return onShowTerminal();
+      if (listIsOpen(terminalText(sessionId))) return onListOpened(command);
     }
   };
   useEffect(() => () => void (shownRef.current = false), []);
@@ -189,7 +192,7 @@ export function Composer({
     try {
       await takeBack();
       await untilReady(() => promptSession(sessionId, question, lang, { afterDraft, cli }));
-      if (question.startsWith("/")) void followList();
+      if (question.startsWith("/")) void followList(question.trim());
       onSent(question.trim());
       noteSent(sessionId, question);
       change("");

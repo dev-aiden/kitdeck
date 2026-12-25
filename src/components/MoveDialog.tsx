@@ -3,7 +3,7 @@ import { LineIcon } from "./Icons";
 import { AGENT_CLIS } from "../lib/clis";
 import { tr } from "../lib/i18n";
 import type { Project } from "../lib/projects";
-import { shownConversations } from "../lib/renew";
+import { shownConversation } from "../lib/renew";
 import type { TerminalSession } from "../lib/sessions";
 import type { UiLanguage } from "../lib/settings";
 import { taskName } from "../lib/taskNames";
@@ -26,7 +26,7 @@ export interface MoveDialogProps {
 }
 
 /** Take a quick question to a project, with its conversation. */
-export function MoveDialog({ lang, session, projects, into, onAddProject, onMove, onClose, fresh }: MoveDialogProps) {
+export function MoveDialog({ lang, session, projects, into, onAddProject, onMove, onClose, fresh: justStarted }: MoveDialogProps) {
   const [target, setTarget] = useState(into ?? projects[0]?.id ?? null);
   // Undefined while it is being looked for.
   const [conversation, setConversation] = useState<string | null | undefined>(undefined);
@@ -37,21 +37,22 @@ export function MoveDialog({ lang, session, projects, into, onAddProject, onMove
   const cli = replyCli(session.command);
   const name = AGENT_CLIS.find((c) => c.id === cli)?.name;
 
+  // What the CLI says comes first: /resume can have opened a conversation in a task that did no work.
+  const fresh = conversation === "none" || (justStarted && conversation === null);
   useEffect(() => {
-    if (fresh) return;
     let cancelled = false;
-    void shownConversations([session]).then((found) => !cancelled && setConversation(found.get(session.id) ?? null));
+    void shownConversation(session).then((found) => !cancelled && setConversation(found));
     return () => {
       cancelled = true;
     };
-  }, [session.id, fresh]);
+  }, [session.id]);
 
   const move = async () => {
     if (!target || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await onMove(target, conversation ?? undefined);
+      await onMove(target, fresh ? undefined : (conversation ?? undefined));
       onClose();
     } catch (err) {
       setError(String(err));
@@ -140,7 +141,7 @@ export function MoveDialog({ lang, session, projects, into, onAddProject, onMove
           </button>
           <button
             type="button"
-            disabled={!target || busy || (cli !== null && !fresh && conversation === undefined)}
+            disabled={!target || busy || (cli !== null && conversation === undefined)}
             onClick={() => void move()}
             className={lost ? "reynr-btn-soft" : "reynr-btn-primary"}
           >

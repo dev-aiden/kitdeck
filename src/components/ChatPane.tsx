@@ -13,7 +13,8 @@ import type { ReplyCli } from "../lib/terminalText";
 import { QuestionCard } from "./QuestionCard";
 import { keepPlace, wayBack } from "../lib/chatPlace";
 import { sendNow } from "../lib/sendNow";
-import { keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
+import { isEmpty } from "../lib/renew";
+import { beginsWithin, keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
 import { usePinnedAnswer } from "../lib/pinnedAnswer";
 import { readEarlier, readEarlierUntil, useConversation } from "../lib/useConversation";
 
@@ -85,6 +86,7 @@ export default function ChatPane({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastRef = useRef<HTMLElement | null>(null);
   const lastPrompt = turns.length > 0 ? `${replies?.id}:${turns[turns.length - 1].at}` : null;
+  const isNew = fresh || (!!replies && isEmpty(replies));
   const working = status === "working" || status === "blocked";
   // Opened during work, it shows what is being written now, as the terminal did.
   const followRef = useRef(working);
@@ -185,11 +187,11 @@ export default function ChatPane({
       autoTop.current = scrollRef.current?.scrollTop ?? null;
     }
     seenPending.current = pending.length;
-    // Commands like /clear never get an answer.
+    // Counted from when it was sent: the chat may have been left meanwhile.
     if (status === "working" || status === "blocked") return;
-    const timer = setTimeout(() => setSent([]), 8000);
+    const timer = setTimeout(() => setSent([]), beginsWithin(sentTo(sessionId), Date.now()));
     return () => clearTimeout(timer);
-  }, [pending.length, starting, status, setSent]);
+  }, [pending.length, starting, status, setSent, sessionId]);
   const statusRef = useRef(status);
   statusRef.current = status;
   // The other CLIs have no key for it.
@@ -407,13 +409,13 @@ export default function ChatPane({
         <div className="flex-1 flex items-center justify-center p-8 text-center">
           <div className="max-w-xs space-y-3">
             <p className="text-[13px] text-zinc-300">
-              {fresh
+              {isNew
                 ? tr(lang, "아래에 시킬 일을 쓰면 시작합니다", "Write what to do below to start")
                 : replies === undefined
                 ? tr(lang, "대화를 불러오는 중", "Loading the conversation")
                 : tr(lang, "아직 나눈 대화가 없습니다", "No conversation yet")}
             </p>
-            {!fresh && replies !== undefined && (
+            {!isNew && replies !== undefined && (
               <>
                 <p className="text-xs leading-relaxed text-zinc-500">
                   {tr(
@@ -449,8 +451,12 @@ export default function ChatPane({
         scale={scale}
         first={turns.length === 0}
         onSent={(text) =>
-          setSent([...pending, { text, after: turns[turns.length - 1]?.at ?? null, waiting: status === "working" }])
+          setSent([...pending, { text, after: turns[turns.length - 1]?.at ?? null, waiting: status === "working", at: Date.now() }])
         }
+        onListOpened={(command) => {
+          setSent(sentTo(sessionId).filter((m) => m.text !== command));
+          onShowTerminal();
+        }}
         onShowTerminal={onShowTerminal}
         onRenew={onRenew}
       />

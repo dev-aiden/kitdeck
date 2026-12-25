@@ -290,7 +290,7 @@ export default function App() {
   }, []);
 
   /** Set below, where the views are kept. */
-  const openAsChatRef = useRef<(session: Pick<TerminalSession, "id" | "command">) => void>(() => {});
+  const openAsChatRef = useRef<(session: Pick<TerminalSession, "id" | "command" | "args">) => void>(() => {});
   const addSessions = useCallback(
     (metas: SessionMeta[], prepare: (list: TerminalSession[]) => TerminalSession[]) => {
       const { sessions: found, newProjects } = sessionsFromMetas(
@@ -1012,8 +1012,14 @@ export default function App() {
     });
     if (!on) setFocusTick((n) => n + 1);
   }, [setStart]);
-  openAsChatRef.current = ({ id, command }) => {
+  /** New tasks that have not begun to work on anything, whatever the user looked at meanwhile. */
+  const untouched = useRef(new Set<string>());
+  useEffect(() => {
+    for (const s of sessions) if (s.status === "working") untouched.current.delete(s.id);
+  }, [sessions]);
+  openAsChatRef.current = ({ id, command, args }) => {
     if (!replyCli(command)) return;
+    if (!args?.length) untouched.current.add(id);
     showAnswers(id, true);
     setStart(id, "loading");
   };
@@ -2055,7 +2061,7 @@ export default function App() {
                       jump={jump?.sessionId === s.id ? jump : null}
                       focusRequest={s.id === activeSessionId && !fileTabs.active && !dialogOpen ? focusTick : null}
                       scale={fontSize / DEFAULT_SETTINGS.fontSize}
-                      fresh={starting.has(s.id) && !s.args?.length}
+                      fresh={untouched.current.has(s.id)}
                       onShowTerminal={() => showAnswers(s.id, false)}
                       onRenew={() => setRenewing(true)}
                       onOpenChange={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}
@@ -2543,7 +2549,7 @@ export default function App() {
           onAddProject={async () => (await pickProject())?.id ?? null}
           onMove={(projectId, conversation) => moveToProject(dialogSession, projectId, conversation)}
           onClose={closeSessionDialog}
-          fresh={starting.has(dialogSession.id) && !dialogSession.args?.length}
+          fresh={untouched.current.has(dialogSession.id)}
         />
       )}
       {dialogSession && sessionDialog?.kind === "remote" && (

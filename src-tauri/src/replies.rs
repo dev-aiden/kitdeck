@@ -1014,6 +1014,15 @@ fn add_helpers(command: &str, root: &Path, path: &Path, replies: &mut Replies) {
     turn.helpers.sort_by(|a, b| (&a.at, &a.id).cmp(&(&b.at, &b.id)));
 }
 
+fn replies_of_known(command: &str, cwd: &str, screen: &str, id: String) -> Option<Replies> {
+    // A conversation without a question has no file yet. That is not the same as one that is not found.
+    let (_, files, _) = conversations(command, cwd, Some(&id))?;
+    if !files.iter().any(|p| conversation_id(p).as_deref() == Some(&id)) {
+        return Some(Replies { id, turns: Vec::new(), more: false, end: 0 });
+    }
+    find_replies(command, cwd, screen, Some(&id), true).filter(|r| r.id == id)
+}
+
 /// What the CLI says itself is surer than what can be recognised on the screen.
 pub fn replies_of_task(
     task: &str,
@@ -1025,8 +1034,7 @@ pub fn replies_of_task(
 ) -> Option<Replies> {
     if command == "claude" {
         if let Some(id) = crate::usage::shown_conversation(task) {
-            // A conversation without a question has no file yet.
-            return find_replies(command, cwd, screen, Some(&id), true).filter(|r| r.id == id);
+            return replies_of_known(command, cwd, screen, id);
         }
     }
     find_replies(command, cwd, screen, known, quick)
@@ -1418,4 +1426,13 @@ mod tests {
         assert!(on_screen(&[turn("합계 확인", earlier), turn("해줘", "")], &screen) < ON_SCREEN);
         assert!(on_screen(&[turn("", "로그인 화면을 바꿨습니다. 색도 맞췄습니다."), turn("해줘", "")], &screen) >= ON_SCREEN);
     }
+
+    #[test]
+    fn a_conversation_without_a_question_is_known_and_empty() {
+        let folder = std::env::temp_dir();
+        let id = "00000000-0000-4000-8000-00000000abcd".to_string();
+        let found = replies_of_known("claude", &folder.to_string_lossy(), "", id.clone()).unwrap();
+        assert_eq!((found.id, found.turns.len(), found.more), (id, 0, false));
+    }
+
 }

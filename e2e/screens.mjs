@@ -472,6 +472,11 @@ await Promise.all([
     await page.waitForTimeout(200);
     await page.evaluate(() => window.__demo.out("s3", "\x1b[2J\x1b[H Select a model\r\n 1. One\r\n\r\n Enter to confirm · Esc to cancel"));
     ok("a list that it opens is shown in the terminal", await until(() => t.button("Terminal").getAttribute("aria-pressed").then((p) => p === "true"), 4));
+    await page.evaluate(() => window.__demo.out("s3", "\x1b[2J\x1b[H" + "─".repeat(40) + "\r\n❯ \r\n" + "─".repeat(40)));
+    await t.button("Chat").click();
+    await box.waitFor();
+    await page.waitForTimeout(150);
+    ok("and nothing is waited for after it", (await page.locator(".reynr-chat").getByText("/model", { exact: true }).count()) === 0);
   }),
 
   // Claude Code lists the commands above its box when it has the whole screen. While it works only the slash is typed.
@@ -531,6 +536,10 @@ await Promise.all([
     await box.waitFor();
     await box.fill("먼저 적은 글");
     const id = await page.evaluate(() => window.__spawned.at(-1).match(/sess-[a-z0-9-]+/)[0]);
+    // Looking at the terminal, or a command that opens a list, makes it no less new.
+    await t.button("터미널").click();
+    await t.button("채팅").click();
+    await box.waitFor();
     await t.drag(id, "p2", { drop: false });
     const row = await t.row("p2").boundingBox();
     await page.mouse.move(row.x + 60, row.y + 14, { steps: 3 });

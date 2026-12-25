@@ -975,6 +975,38 @@ async function main() {
     ok("the shell goes on", await until(async () => (await screen(id)).split("STILL-HERE").length > 2, 10), await screen(id));
   });
 
+  await step("move a new quick question", async () => {
+    for (const [cli, label] of [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"], ["omp", "omp"]]) {
+      const known = new Set((await sessions()).map((s) => s.session_id));
+      const fresh = async () => (await sessions()).find((s) => s.command === cli && !known.has(s.session_id));
+      await side().getByRole("button", { name: new RegExp(`^${label}.*에게 바로 질문$`, "i") }).click();
+      const quick = (await until(fresh, 15))?.session_id;
+      if (!quick) return ok(`${cli} opens without a project`, false);
+      known.add(quick);
+      await until(async () => /idle|done/.test(await status(quick)), 40);
+      await pane(quick).getByRole("button", { name: "프로젝트로 옮기기" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("radio", { name: /^데모 앱/ }).click();
+      const go = dialog.getByRole("button", { name: "옮기기", exact: true });
+      ok(`new ${cli} moves without a warning`, await until(() => go.isEnabled(), 8), await dialog.innerText());
+      if (cli === "claude") await picture("move new");
+      if (!(await go.count())) {
+        await escape();
+        continue;
+      }
+      await go.click();
+      const moved = await until(fresh, 20);
+      ok(`new ${cli} opens in the project`, moved && moved.cwd === PROJECT, moved);
+      if (!moved) continue;
+      const n = models().length;
+      const box = pane(moved.session_id).getByRole("textbox", { name: "지시 입력" });
+      ok(`new ${cli} is a chat there`, await until(() => box.isVisible(), 40), await screen(moved.session_id));
+      await box.fill(`first in chat ${cli}`);
+      await box.press("Enter");
+      ok(`new ${cli} takes its first message from the chat`, await until(() => models().slice(n).includes(`first in chat ${cli}`), 40), await screen(moved.session_id));
+    }
+  }, true);
+
   await step("move a quick question to a project", async () => {
     for (const [cli, label] of [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"], ["omp", "omp"]]) {
       const known = new Set((await sessions()).map((s) => s.session_id));

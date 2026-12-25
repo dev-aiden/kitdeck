@@ -7,7 +7,21 @@ export interface SentMessage {
   after: string | null;
   /** Sent while the agent worked: it is taken up at the next step. */
   waiting: boolean;
+  /** When it was sent, in ms. */
+  at: number;
 }
+
+/** Commands such as /clear never get an answer. A skill does, and starts to work before this. */
+const COMMAND_MS = 2500;
+const MESSAGE_MS = 8000;
+/** How long an agent that is free now may still take to begin with these, or its record to show them. */
+export const beginsWithin = (sent: SentMessage[], now: number): number =>
+  Math.max(
+    0,
+    ...sent.map((m) =>
+      m.waiting ? MESSAGE_MS : m.text.startsWith("/") ? m.at + COMMAND_MS - now : Math.max(m.at + MESSAGE_MS - now, 1500)
+    )
+  );
 
 /** Kept while the chat is not on the screen, such as when the user looks at the terminal. */
 const kept = new Map<string, SentMessage[]>();
