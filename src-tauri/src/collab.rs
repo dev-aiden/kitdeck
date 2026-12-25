@@ -889,6 +889,20 @@ pub fn run_task_command(args: &[String]) -> i32 {
     }
 }
 
+/// The command leads to the app that started the background process. When that app was moved or
+/// deleted meanwhile, agents can neither hand over work nor report their usage: lead it here instead.
+pub fn repair_command(bin: PathBuf) {
+    let leads_to = if cfg!(windows) {
+        let script = std::fs::read_to_string(bin.join("reynr.cmd")).ok();
+        script.and_then(|s| s.split('"').nth(1).map(PathBuf::from))
+    } else {
+        std::fs::read_link(bin.join("reynr")).ok()
+    };
+    if leads_to.is_some_and(|to| !to.exists()) && std::env::current_exe().is_ok_and(|exe| exe.exists()) {
+        let _ = install_command(bin);
+    }
+}
+
 /// Put `reynr` in `~/.reynr/bin`, so agents have one short command wherever the app is installed.
 pub fn install_command(bin: PathBuf) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
@@ -912,6 +926,32 @@ pub fn install_command(bin: PathBuf) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repairs_the_command_only_when_its_app_is_gone() {
+        let dir = std::env::temp_dir().join(format!("reynr-bin-{}", uuid::Uuid::new_v4().simple()));
+        let bin = dir.join("bin");
+        let (app, exe) = (dir.join("old-app"), std::env::current_exe().unwrap());
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(&app, "").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&app, bin.join("reynr")).unwrap();
+        #[cfg(windows)]
+        std::fs::write(bin.join("reynr.cmd"), format!("@\"{}\" %*\r\n", app.display())).unwrap();
+        let leads_to = |path: &std::path::Path| {
+            if cfg!(windows) {
+                std::fs::read_to_string(bin.join("reynr.cmd")).unwrap().contains(&*path.to_string_lossy())
+            } else {
+                std::fs::read_link(bin.join("reynr")).unwrap() == path
+            }
+        };
+        repair_command(bin.clone());
+        assert!(leads_to(&app));
+        std::fs::remove_file(&app).unwrap();
+        repair_command(bin.clone());
+        assert!(leads_to(&exe));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn follows_the_users_unsent_text() {

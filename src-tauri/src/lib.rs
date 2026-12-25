@@ -228,6 +228,7 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
 pub fn run() {
     // Must run before the webview opens its storage.
     migrate::migrate_webview_storage();
+    collab::repair_command(daemon::endpoint_file_path().with_file_name("bin"));
 
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]

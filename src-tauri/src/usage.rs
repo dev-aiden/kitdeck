@@ -87,6 +87,7 @@ fn codex_usage(path: &Path) -> Option<Usage> {
 }
 
 fn read_usage_sync() -> Vec<Usage> {
+    crate::collab::repair_command(endpoint_file_path().with_file_name("bin"));
     let claude = fs::read_to_string(claude_file()).ok().and_then(|raw| serde_json::from_str(&raw).ok());
     let codex = newest_codex_sessions(5).iter().find_map(|p| codex_usage(p));
     [claude, codex].into_iter().flatten().collect()
