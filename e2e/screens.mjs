@@ -28,6 +28,8 @@ function ok(what, passed, detail = "") {
   if (!passed) failed += 1;
   console.log(`${passed ? "ok  " : "FAIL"} ${what}${passed ? "" : ` ${JSON.stringify(detail)}`}`);
 }
+/** On a busy computer a frame can take long to come, and only what was drawn counts. */
+const painted = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 async function until(check, seconds = 5) {
   const end = Date.now() + seconds * 1000;
   for (;;) {
@@ -362,7 +364,7 @@ await Promise.all([
         const y = box.getBoundingClientRect().top;
         return { left: Math.round(box.scrollHeight - box.scrollTop - box.clientHeight), y: Math.round([...box.querySelectorAll("article")].pop().getBoundingClientRect().top - y), files: box.querySelectorAll("article section").length };
       });
-      const settled = async () => { await until(async () => ((await at())?.files ?? 0) >= 5); await page.waitForTimeout(400); return at(); };
+      const settled = async () => { await until(async () => ((await at())?.files ?? 0) >= 5); await page.waitForTimeout(400); await painted(page); return at(); };
       const first = await settled();
       ok("the files are listed", first.files >= 5, first);
       ok("opens at the end", first.left < 2, first);
