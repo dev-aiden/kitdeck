@@ -324,6 +324,16 @@ button:disabled {
   color: var(--color-zinc-400);
 }
 
+.reynr-menu-title {
+  padding: 4px 10px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-zinc-400);
+}
+
 .reynr-menu-line {
   height: 1px;
   margin: 5px 10px;
@@ -650,6 +660,18 @@ html[data-theme="light"] .reynr-segment button[aria-pressed="true"] {
 }
 
 .reynr-prose a:hover {
+  text-decoration-color: currentColor;
+}
+
+.reynr-prose a.reynr-place:has(code) {
+  text-decoration: none;
+}
+.reynr-prose .reynr-place code {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+}
+.reynr-prose .reynr-place:hover code {
   text-decoration-color: currentColor;
 }
 

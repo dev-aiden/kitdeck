@@ -219,8 +219,8 @@ struct Mail {
 /// What is needed to know when an agent's input box is free.
 pub struct Mailbox {
     inbox: VecDeque<Mail>,
-    /// Characters the user typed and has not sent yet.
-    draft: usize,
+    /// What the user typed and has not sent yet.
+    draft: String,
     had_turn: bool,
     /// Typed in, but the agent has not started on it yet.
     delivering: Option<Instant>,
@@ -237,7 +237,7 @@ impl Mailbox {
     pub fn new(ask: Option<Ask>) -> Self {
         Self {
             inbox: VecDeque::new(),
-            draft: 0,
+            draft: String::new(),
             had_turn: false,
             delivering: None,
             entered: false,
@@ -263,9 +263,11 @@ impl Mailbox {
             return !data.starts_with('\x1b') && data.contains('\r');
         }
         let text = match data.strip_prefix("\x1b[200~") {
-            Some(pasted) => pasted,
+            Some(pasted) => pasted.strip_suffix("\x1b[201~").unwrap_or(pasted),
             // Ctrl+Enter sends too.
             None if data == "\x1b[13;5u" => "\r",
+            // Option+Delete, like Ctrl+W.
+            None if data == "\x1b\x7f" || data == "\x1b\x08" => "\x17",
             // Arrow keys, mouse and focus reports.
             None if data.starts_with('\x1b') => return false,
             None => data,
@@ -274,12 +276,19 @@ impl Mailbox {
         for c in text.chars() {
             match c {
                 '\r' => {
-                    self.draft = 0;
+                    self.draft.clear();
                     sent = true;
                 }
-                '\x03' | '\x15' => self.draft = 0,
-                '\x7f' | '\x08' => self.draft = self.draft.saturating_sub(1),
-                c if !c.is_control() => self.draft += 1,
+                '\x03' | '\x15' => self.draft.clear(),
+                '\x17' => {
+                    let words = self.draft.trim_end();
+                    let kept = words.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+                    self.draft.truncate(kept);
+                }
+                '\x7f' | '\x08' => {
+                    self.draft.pop();
+                }
+                c if !c.is_control() => self.draft.push(c),
                 _ => {}
             }
         }
@@ -333,7 +342,7 @@ impl Mailbox {
         if self.delivering.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
             return Err("reynr:prompt-busy");
         }
-        if self.draft > 0 {
+        if !self.draft.is_empty() {
             return Err("reynr:prompt-draft");
         }
         if self.had_turn {
@@ -387,7 +396,7 @@ pub fn prompt(
     let status = sess.meta.status.as_ref().map(|s| (&s.status, &s.source));
     match sess.mail.free(status, || sess.replay.snapshot(), true) {
         // The user wants it sent together with what the terminal already holds.
-        Err("reynr:prompt-draft") if after_draft => sess.mail.draft = 0,
+        Err("reynr:prompt-draft") if after_draft => sess.mail.draft.clear(),
         free => free?,
     }
     sess.mail.inbox.push_back(Mail { ask: None, text, by_user: true });
@@ -785,7 +794,7 @@ pub fn deliver(state: &Arc<Mutex<DaemonState>>) {
                     } else if working {
                         // The text waits in the input box, where the user finds it after answering.
                         sess.mail.delivering = None;
-                        sess.mail.draft = 1;
+                        sess.mail.draft = "?".into();
                     }
                 }
             }
@@ -908,16 +917,22 @@ mod tests {
     fn follows_the_users_unsent_text() {
         let mut m = Mailbox::new(None);
         assert!(!m.typed("한글ab", false));
-        assert_eq!(m.draft, 4);
+        assert_eq!(m.draft, "한글ab");
         m.typed("\x7f\x7f", false);
         m.typed("\x1b[A", false);
-        assert_eq!(m.draft, 2);
+        assert_eq!(m.draft, "한글");
         assert!(m.typed("\r", false));
-        assert_eq!(m.draft, 0);
+        assert_eq!(m.draft, "");
         m.typed("\x1b[200~pasted\x1b[201~", false);
-        assert!(m.draft > 0);
+        assert_eq!(m.draft, "pasted");
         m.typed("\x15", false);
-        assert_eq!(m.draft, 0);
+        assert_eq!(m.draft, "");
+        // A word at a time.
+        m.typed("고쳐 줘 ", false);
+        m.typed("\x1b\x7f", false);
+        assert_eq!(m.draft, "고쳐 ");
+        m.typed("\x17", false);
+        assert_eq!(m.draft, "");
     }
 
     #[test]

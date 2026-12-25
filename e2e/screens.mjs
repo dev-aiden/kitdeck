@@ -380,6 +380,128 @@ await Promise.all([
     })
   ),
 
+  // Addresses and paths open a menu where they were pressed, in the chat and in the terminal.
+  test("places", { setup: `window.__demo.found = { "src/cart.ts": { path: "/Users/me/projects/shop/src/cart.ts", inside: "src/cart.ts", is_dir: false }, "/Users/me/shots": { path: "/Users/me/shots", inside: null, is_dir: true } }; window.__demo.talk = [{ prompt: "Fix it", reply: "Changed \`src/cart.ts:2\` on \`feat/v1.2\`.\\n\\nPictures: /Users/me/shots\\n\\nhttps://shop.example.com/checkout", at: new Date().toISOString(), ended: new Date().toISOString(), from: 0, tools: 0, steps: [], helpers: [] }]; window.__demo.screens.s3 = "\\r\\n  see src/cart.ts:2 now\\r\\n  https://shop.example.com/checkout\\r\\n";` }, async (t) => {
+    const { page, ok } = t;
+    await t.row("s3").click();
+    const rows = async () => (await page.getByRole("menuitem").allInnerTexts()).join("|");
+    const file = /^Open in Reynr\|(Reveal in Finder|Show in File Explorer)\|Copy path$/;
+    const screen = page.locator(".xterm-screen").filter({ visible: true }).first();
+    await screen.waitFor();
+    await page.waitForTimeout(500);
+    const pressIn = async (text) => {
+      const at = await page.evaluate((x) => { const l = window.__demo.screens.s3.split("\r\n"); const y = l.findIndex((r) => r.includes(x)); return { y, x: l[y].indexOf(x) }; }, text);
+      const box = await screen.boundingBox();
+      const size = await page.evaluate(() => window.__demo.calls.filter(([n, a]) => n === "resize_session" && a.sessionId === "s3").at(-1)[1]);
+      const [x, y] = [box.x + ((at.x + 2.5) * box.width) / size.cols, box.y + ((at.y + 0.5) * box.height) / size.rows];
+      await page.mouse.move(x - 3, y);
+      await page.mouse.move(x, y);
+      await page.waitForTimeout(250);
+      await page.mouse.down();
+      await page.mouse.up();
+      await page.waitForTimeout(200);
+      const seen = await rows();
+      ok("Esc goes to the menu, not to the agent", await page.evaluate(() => Boolean(document.activeElement?.closest("[role=menu]"))));
+      await page.keyboard.press("Escape");
+      return seen;
+    };
+    const path = await pressIn("src/cart.ts");
+    ok("a path in the terminal", file.test(path), path);
+    const link = await pressIn("https://");
+    ok("an address in the terminal", link === "Open in browser|Copy address", link);
+    await t.button("Chat").click();
+    await page.locator(".reynr-place").first().waitFor();
+    const named = await page.locator(".reynr-place").allInnerTexts();
+    ok("only what exists can be pressed", named.join() === "src/cart.ts:2,/Users/me/shots", named);
+    await page.locator(".reynr-prose a").last().click();
+    await page.waitForTimeout(150);
+    ok("an address in the chat", (await rows()) === "Open in browser|Copy address", await rows());
+    await page.keyboard.press("Escape");
+    await page.locator(".reynr-place").last().click();
+    await page.waitForTimeout(150);
+    ok("a folder elsewhere", /^(Reveal in Finder|Show in File Explorer)\|Copy path$/.test(await rows()), await rows());
+    await page.keyboard.press("Escape");
+    await page.locator(".reynr-place").first().click();
+    await page.waitForTimeout(150);
+    ok("a file of the project", file.test(await rows()), await rows());
+    await page.getByRole("menuitem", { name: "Open in Reynr" }).click();
+    ok("opens in a tab", await until(async () => (await t.calls("read_project_file")).some((a) => a.relPath === "src/cart.ts")), await t.calls("read_project_file"));
+  }),
+
+  // After a slash the chat shows the list the CLI itself draws, here by a stand-in for Claude Code.
+  test("slash", { setup: `const line = "─".repeat(60), all = Array.from({ length: 30 }, (_, i) => "cmd-" + (i + 1)).concat("model", "compact"); let text = "", at = 0;
+    const draw = () => { const q = text.slice(1), list = text.startsWith("/") ? all.filter((c) => c.startsWith(q)) : []; at = Math.min(at, Math.max(0, list.length - 1)); const from = Math.max(0, Math.min(at - 4, list.length - 8)); const left = list.length - from - 8;
+      return "\\x1b[2J\\x1b[H\\r\\n" + line + "\\r\\n❯ " + (text || "\\x1b[2mTry it\\x1b[0m") + "\\r\\n" + line + "\\r\\n" + list.slice(from, from + 8).map((c, i) => (from + i === at ? "  ❯ /" : "    /") + c.padEnd(20) + "About " + c).join("\\r\\n") + (left > 0 ? "\\r\\n    ↓ " + left + " more" : ""); };
+    window.__demo.screens.s3 = draw(); window.__typed = () => text; window.__keys = "";
+    const quick = window.__TAURI_INTERNALS__.invoke; window.__TAURI_INTERNALS__.invoke = async (c, a, ...r) => { if (c === "write_session" && a.sessionId === "s3") { window.__keys += a.data; for (const k of a.data.match(/\\x1b[[O]./g) ? a.data.match(/\\x1b[[O]./g) : a.data) { if (k.length > 1) at += /B/.test(k) ? 1 : 0; else { text = k === "\\x7f" ? text.slice(0, -1) : text + k; at = 0; } } setTimeout(() => window.__demo.out("s3", draw()), 20); return null; } return quick(c, a, ...r); };` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN);
+    const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+    const options = async () => (await page.getByRole("option").allInnerTexts()).map((o) => o.split("\n")[0]);
+    await box.click();
+    await box.press("/");
+    ok("lists what the CLI lists", await until(async () => (await options())[0] === "/cmd-1"), await options());
+    for (let i = 0; i < 45; i++) { await box.press("ArrowDown"); await page.waitForTimeout(40); }
+    ok("goes on to the last one", await until(async () => { await box.press("ArrowDown"); return (await options()).length === 32; }, 8), await options());
+    await box.pressSequentially("mo");
+    ok("narrows it", await until(async () => (await options()).join() === "/model"), await options());
+    await box.press("Enter");
+    ok("fills it in and sends nothing", (await box.inputValue()) === "/model " && (await t.calls("prompt_session")).length === 0, await box.inputValue());
+    ok("takes back what it typed", await until(() => page.evaluate(() => window.__typed() === "")), await page.evaluate(() => window.__typed()));
+    await box.fill("/co");
+    await until(async () => (await options()).join() === "/compact");
+    await box.press("Escape");
+    ok("Esc closes the list and leaves the text", (await until(async () => (await options()).length === 0)) && (await box.inputValue()) === "/co");
+    ok("never pressed Enter in the terminal", await page.evaluate(() => !window.__keys.includes("\r")));
+    await box.fill("/model");
+    await until(async () => (await options()).length === 1);
+    await box.press("Enter");
+    ok("written in full it is sent", await until(async () => (await t.calls("prompt_session")).at(-1)?.text === "/model"), await t.calls("prompt_session"));
+    await page.waitForTimeout(200);
+    await page.evaluate(() => window.__demo.out("s3", "\x1b[2J\x1b[H Select a model\r\n 1. One\r\n\r\n Enter to confirm · Esc to cancel"));
+    ok("a list that it opens is shown in the terminal", await until(() => t.button("Terminal").getAttribute("aria-pressed").then((p) => p === "true"), 4));
+  }),
+
+  // The daemon counts keys. The box on the screen tells whether something is really left there.
+  test("empty-box", { setup: `const line = "─".repeat(60); window.__box = (t) => "\\x1b[2J\\x1b[H\\r\\n" + line + "\\r\\n❯ " + t + "\\r\\n" + line + "\\r\\n  auto mode on\\r\\n"; window.__demo.screens.s3 = window.__box("\\x1b[7mR\\x1b[0;2mun the tests\\x1b[0m");` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN);
+    const box = page.getByRole("textbox", { name: EN.box }).filter({ visible: true });
+    const send = async (text) => { await box.fill(text); await box.press("Enter"); await page.waitForTimeout(400); return (await t.calls("prompt_session")).at(-1)?.afterDraft; };
+    await page.waitForTimeout(400);
+    ok("a suggestion is no text of the user", (await send("one")) === true);
+    await page.evaluate(() => window.__demo.out("s3", window.__box("half a sentence")));
+    await page.waitForTimeout(300);
+    ok("their own text is", (await send("two")) === false);
+  }),
+
+  // A new question comes into view. Once its steps reach the bottom they are followed, except while
+  // the reader is further up.
+  test("chat-follow", { setup: `window.__demo.metas[2].status.status = "working"; const at = new Date().toISOString(); window.__grow = (n, reply = "") => { window.__demo.talk = [{ prompt: "Before", reply: Array(60).fill("Text").join("\\n\\n"), at: new Date(1767000000000).toISOString(), ended: at, from: 0, tools: 0, steps: [], helpers: [] }, ...(n < 0 ? [] : [{ prompt: "Sort them", reply, at, ended: reply ? at : null, from: 1, tools: n, steps: Array.from({ length: n }, (_, i) => ({ kind: "other", label: "Tool", detail: "step " + (i + 1), failed: false, at, ended: null })), helpers: [] }])]; }; __grow(-1);` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN, "working");
+    const at = () => page.evaluate(() => { const b = document.querySelector(".reynr-chat"); const q = [...b.querySelectorAll("article")].pop(); return { left: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight), top: Math.round(b.scrollTop), question: Math.round(q.getBoundingClientRect().top - b.getBoundingClientRect().top), n: b.querySelectorAll("article").length, high: b.scrollHeight }; });
+    const grow = async (n, reply) => { const before = (await at()).high; await page.evaluate(([k, r]) => window.__grow(k, r), [n, reply]); await until(async () => (await at()).high !== before, 6); await page.waitForTimeout(250); return at(); };
+    await page.waitForTimeout(500);
+    const first = await grow(2);
+    ok("the question comes into view", first.n === 2 && first.left < 3 && first.question >= 0, first);
+    const many = await grow(40);
+    ok("the steps are followed", many.left < 3 && many.question < -100, many);
+    await page.locator(".reynr-chat").hover();
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(400);
+    const up = await at();
+    const stays = await grow(50);
+    ok("not while the reader is further up", Math.abs(stays.top - up.top) < 3 && stays.left > 200, { up, stays });
+    await page.mouse.wheel(0, 9000);
+    await page.waitForTimeout(400);
+    const again = await grow(60);
+    ok("again once they are back at the end", again.left < 3, again);
+    await page.evaluate(() => window.__demo.status("s3", "done"));
+    const end = await grow(60, Array(50).fill("Done").join("\n\n"));
+    ok("to the end of the answer", end.left < 3, end);
+  }),
+
   // An agent's helpers are listed under the box to write in, as wide as it, also with open panes.
   test("chat-helpers", { settings: { showActivity: true }, setup: `window.__demo.metas[2].status.status = "working"; const at = new Date().toISOString(); window.__demo.talk = [{ prompt: "Where is it?", reply: "", at, ended: null, from: 0, tools: 1, steps: [{ kind: "agent", label: "Agent", detail: "Read the help page", failed: false, at, ended: null }], helpers: [{ id: "h1", name: "Read the help page", role: "", model: "", prompt: "", reply: "", at, ended: null, done: false, tools: 2, steps: [{ kind: "web", label: "WebFetch", detail: "example.com/docs", failed: false, at, ended: null }] }] }];` }, async (t) => {
     const { page, ok } = t;

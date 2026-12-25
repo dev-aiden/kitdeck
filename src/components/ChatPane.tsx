@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { WorkSummary } from "./Activity";
 import { Composer } from "./Composer";
 import { LineIcon, StatusMark } from "./Icons";
@@ -18,6 +18,8 @@ import { readEarlier, useConversation } from "../lib/useConversation";
 const REFRESH_MS = 3000;
 /** How long after opening the changed files may still come in. */
 const OPENING_MS = 5000;
+/** How long after the end of the work the answer may still come in. */
+const LAST_WORDS_MS = 6000;
 
 /** Where the chat was opened. Done again while its parts come in, until the reader scrolls. */
 interface Opened {
@@ -44,6 +46,7 @@ export interface ChatPaneProps {
   onShowTerminal: () => void;
   onRenew: () => void;
   onOpenChange: (path: string, checkpoint: CheckpointCompare) => void;
+  onOpenFile: (path: string, line?: number) => void;
   /** Files were put back. */
   onChanged: () => void;
 }
@@ -66,8 +69,12 @@ export default function ChatPane({
   onShowTerminal,
   onRenew,
   onOpenChange,
+  onOpenFile,
   onChanged,
 }: ChatPaneProps) {
+  const openFileRef = useRef(onOpenFile);
+  openFileRef.current = onOpenFile;
+  const places = useMemo(() => ({ dir: cwd, open: (path: string, line?: number) => openFileRef.current(path, line) }), [cwd]);
   const replies = useConversation({ sessionId, cli, cwd, status }, true, REFRESH_MS);
   const turns = replies?.turns ?? [];
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -114,7 +121,8 @@ export default function ChatPane({
       }
       return;
     }
-    followRef.current = false;
+    // It comes into view, and once the steps and the answer reach the bottom they are followed.
+    followRef.current = true;
     openedAt.current = null;
     lastRef.current?.scrollIntoView({ block: "start" });
     if (page) autoTop.current = page.scrollTop;
@@ -138,6 +146,7 @@ export default function ChatPane({
     // One that still waited when the chat was left does not take the reader away from their place.
     if (starting || pending.length > seenPending.current) {
       openedAt.current = null;
+      followRef.current = true;
       pendingRef.current?.scrollIntoView({ block: starting ? "start" : "end" });
       autoTop.current = scrollRef.current?.scrollTop ?? null;
     }
@@ -186,7 +195,7 @@ export default function ChatPane({
     keepPlace(sessionId, lastPrompt, lastAnswer.current, page);
   };
 
-  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, openedAt, autoTop);
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, working, openedAt, autoTop);
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
 
@@ -288,7 +297,7 @@ export default function ChatPane({
                   />
                   {turn.reply ? (
                     <>
-                      <Markdown text={turn.reply} lang={lang} />
+                      <Markdown text={turn.reply} lang={lang} places={places} />
                       <div className={`mt-1.5 -ml-2 transition-opacity ${last ? "" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100"}`}>
                         <CopyButton text={turn.reply} lang={lang} label={tr(lang, "답변 복사", "Copy answer")} />
                       </div>
@@ -402,7 +411,7 @@ const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`
  * Keeps the same words in view when text above them changes size or more is put in front: the end
  * if the end was in view, else what is at the top. The agent's question leaves little room, so then
  * the start of what was asked last stays in view rather than the end. While `follow` is set the end
- * stays in view as the answer grows, until the reader scrolls up.
+ * stays in view as the answer grows, until the reader scrolls up, and again once they are back there.
  *
  * The files an answer changed come in after the chat is shown. WebKit does not make up for text that
  * grows above what is being read, so `anchor` does. Chromium's own way is off, or both would act.
@@ -412,9 +421,16 @@ function useReadingPlace(
   shown: boolean,
   asking: boolean,
   follow: RefObject<boolean>,
+  working: boolean,
   opened: RefObject<Opened | null>,
   autoTop: RefObject<number | null>
 ) {
+  // The last words of an answer come a little after the agent says it is done. Later only the reader
+  // changes the page, such as by opening the steps.
+  const until = useRef(0);
+  useEffect(() => {
+    until.current = working ? Infinity : Math.min(until.current, Date.now() + LAST_WORDS_MS);
+  }, [working]);
   const askingRef = useRef(asking);
   askingRef.current = asking;
   const place = useRef<{ end: true } | { end: false; part: Element; share: number; gap: number } | null>(null);
@@ -440,6 +456,8 @@ function useReadingPlace(
     else anchor.current = part && box ? { part, y: box.top - top } : null;
     if (page.scrollHeight - page.scrollTop - page.clientHeight < 24) {
       place.current = { end: true };
+      // Back at the end, it is followed again.
+      if (Date.now() < until.current) follow.current = true;
       return;
     }
     if (!part || !box) return;
@@ -478,7 +496,7 @@ function useReadingPlace(
         if (start && inView) {
           page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
         }
-      } else if (follow.current) page.scrollTop = page.scrollHeight;
+      } else if (follow.current && Date.now() < until.current) page.scrollTop = page.scrollHeight;
       else if (size.current && anchor.current?.part.isConnected) {
         const { part, y } = anchor.current;
         const moved = part.getBoundingClientRect().top - page.getBoundingClientRect().top - y;

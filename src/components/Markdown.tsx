@@ -1,4 +1,4 @@
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { classHighlighter, highlightCode } from "@lezer/highlight";
@@ -7,7 +7,8 @@ import { LineIcon, type LineIconName } from "./Icons";
 import { tr } from "../lib/i18n";
 import { readMarkdown } from "../lib/markdown";
 import type { UiLanguage } from "../lib/settings";
-import { openExternalUrl } from "../lib/tauri";
+import { lookUp, namedIn, openPlaceMenu, placeMenu, readPlace, urlMenu, type OpenFile } from "../lib/places";
+import type { FoundPlace } from "../lib/tauri";
 
 const Diagram = lazy(() => import("./Diagram"));
 
@@ -96,8 +97,74 @@ export interface DocumentFiles {
 }
 const Files = createContext<DocumentFiles | null>(null);
 
+/** Where the paths named in a text start from, and how its files open. */
+export interface NamedPlaces {
+  dir: string;
+  open: OpenFile;
+}
+const Around = createContext<{ lang: UiLanguage; places: NamedPlaces | null }>({ lang: "en", places: null });
+
+/** A path that can be pressed once it is known to exist. It takes the same room before and after. */
+function Place({ path, line, children }: { path: string; line?: number; children: ReactNode }) {
+  const { lang, places } = useContext(Around);
+  const [found, setFound] = useState<FoundPlace | null>(null);
+  const dir = places?.dir;
+  useEffect(() => {
+    let stale = false;
+    setFound(null);
+    if (dir !== undefined) void lookUp(dir, path).then((f) => !stale && setFound(f));
+    return () => {
+      stale = true;
+    };
+  }, [dir, path]);
+  if (!found || !places) return children;
+  return (
+    <a
+      href="#"
+      role="button"
+      aria-haspopup="menu"
+      className="reynr-place"
+      draggable={false}
+      onClick={(e) => {
+        e.preventDefault();
+        openPlaceMenu(pressed(e), found.path, placeMenu(lang, found, line, places.open));
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+/** Pressed with the keyboard there is no place of the mouse. */
+function pressed(e: MouseEvent<HTMLElement>): { clientX: number; clientY: number } {
+  if (e.clientX || e.clientY) return e;
+  const box = e.currentTarget.getBoundingClientRect();
+  return { clientX: box.left, clientY: box.bottom - 6 };
+}
+
+function InlineCode({ text }: { text: string }) {
+  const { places } = useContext(Around);
+  const place = places && readPlace(text);
+  const code = <code>{text}</code>;
+  return place ? <Place {...place}>{code}</Place> : code;
+}
+
+function PlainText({ text }: { text: string }) {
+  const { places } = useContext(Around);
+  const named = places ? namedIn(text) : [];
+  if (named.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let end = 0;
+  for (const n of named) {
+    parts.push(text.slice(end, n.start), <Place key={n.start} path={n.path} line={n.line}>{text.slice(n.start, n.end)}</Place>);
+    end = n.end;
+  }
+  return <>{parts}{text.slice(end)}</>;
+}
+
 function LinkOrImage({ image, href, children }: { image: boolean; href: string; children: ReactNode }) {
   const files = useContext(Files);
+  const { lang, places } = useContext(Around);
   const remote = /^https?:\/\//i.test(href);
   const [picture, setPicture] = useState<string | null>(null);
   useEffect(() => {
@@ -110,7 +177,9 @@ function LinkOrImage({ image, href, children }: { image: boolean; href: string; 
   }, [image, remote, href, files]);
   if (picture) return <img src={picture} alt={typeof children === "string" ? children : ""} />;
   // Remote pictures are not loaded: opening an answer must not contact other servers.
-  const go = remote ? () => void openExternalUrl(href) : image ? null : files?.open(href);
+  const go = remote ? (e: MouseEvent<HTMLElement>) => openPlaceMenu(pressed(e), href, urlMenu(lang, href)) : image ? null : files?.open(href);
+  const place = !go && !image && places ? readPlace(decoded(href)) : null;
+  if (place) return <Place {...place}>{children}</Place>;
   if (!go) return <span title={href}>{children}</span>;
   return (
     <a
@@ -118,13 +187,21 @@ function LinkOrImage({ image, href, children }: { image: boolean; href: string; 
       title={href}
       onClick={(e) => {
         e.preventDefault();
-        go();
+        go(e);
       }}
     >
       {children}
     </a>
   );
 }
+
+const decoded = (href: string) => {
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+};
 
 const ENTITIES: Record<string, string> = {
   "&amp;": "&",
@@ -162,7 +239,7 @@ function inline(tokens: Token[] | undefined, lead = false): ReactNode[] {
       case "del":
         return <del key={i}>{inline(token.tokens)}</del>;
       case "codespan":
-        return <code key={i}>{token.text}</code>;
+        return <InlineCode key={i} text={token.text} />;
       case "br":
         return <br key={i} />;
       case "image":
@@ -178,7 +255,7 @@ function inline(tokens: Token[] | undefined, lead = false): ReactNode[] {
         return "tokens" in token && token.tokens ? (
           <span key={i}>{inline(token.tokens, lead && i === 0)}</span>
         ) : (
-          plain(token.text)
+          <PlainText key={i} text={plain(token.text)} />
         );
       case "escape":
         return token.text;
@@ -278,16 +355,21 @@ export const Markdown = memo(function Markdown({
   text,
   lang,
   files = null,
+  places = null,
 }: {
   text: string;
   lang: UiLanguage;
   files?: DocumentFiles | null;
+  places?: NamedPlaces | null;
 }) {
+  const around = useMemo(() => ({ lang, places }), [lang, places]);
   return (
     <Files.Provider value={files}>
-      <div className="reynr-prose">
-        <Blocks tokens={readMarkdown(text)} lang={lang} />
-      </div>
+      <Around.Provider value={around}>
+        <div className="reynr-prose">
+          <Blocks tokens={readMarkdown(text)} lang={lang} />
+        </div>
+      </Around.Provider>
     </Files.Provider>
   );
 });

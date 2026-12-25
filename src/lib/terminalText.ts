@@ -81,7 +81,63 @@ export function suggestedMessage(sessionId: string): string | null {
   return null;
 }
 
-const FRAME = /^[─╌━╭╮╰╯├┤│┃▄▀\s]*$/;
+/** The start of the line to write in. */
+const PROMPT: Record<CliId, RegExp> = { claude: /^❯(?=\s|$)/, codex: /^›(?=\s|$)/, copilot: /^┃(?=\s|$)/, omp: /^╰─(?=\s|$)/ };
+
+/** Lines on the screen of the terminal, not those scrolled away. */
+export function screenLines(sessionId: string): string[] {
+  const term = terminals.get(sessionId);
+  const buffer = term?.buffer.active;
+  if (!term || !buffer) return [];
+  return Array.from({ length: term.rows }, (_, y) => (buffer.getLine(buffer.baseY + y)?.translateToString(true) ?? "").trimEnd());
+}
+
+/** The box to write in: its first line and what is there, which may be a hint or a suggestion. */
+export function boxText(lines: string[], cli: CliId): { row: number; text: string } | null {
+  for (let row = lines.length - 1; row >= 0; row--) {
+    if (!PROMPT[cli].test(lines[row])) continue;
+    // The conversation has lines that start like this too.
+    if (cli === "claude" && !/^\s*[─╌]{3}/.test(lines[row - 1] ?? "")) continue;
+    if (cli === "copilot" && !/^\s*╻/.test(lines[row - 1] ?? "")) continue;
+    return { row, text: lines[row].replace(PROMPT[cli], "").trim() };
+  }
+  return null;
+}
+
+/**
+ * Whether nothing is written in the box of the CLI. Only true when that is certain: a hint and a
+ * suggestion are faint, and text of the user is not.
+ */
+export function boxIsEmpty(sessionId: string, cli: CliId): boolean {
+  const term = terminals.get(sessionId);
+  const buffer = term?.buffer.active;
+  if (!term || !buffer) return false;
+  const lines = screenLines(sessionId);
+  const box = boxText(lines, cli);
+  if (!box) return false;
+  const start = cli === "omp" ? 3 : 2;
+  // omp writes the earlier lines of a long message above, and a hint at the right of an empty box.
+  if (cli === "omp") return !/^\s*[│├]/.test(lines[box.row - 1] ?? "") && /^(?:\s*|\s{12,}\S.*|\s{2,}⇧⇥.*)$/.test(lines[box.row].slice(start));
+  for (let row = box.row; row < lines.length; row++) {
+    const text = lines[row].slice(row === box.row ? 1 : 0);
+    if (row > box.row && (FRAME.test(lines[row]) || !text.trim())) break;
+    const line = buffer.getLine(buffer.baseY + row);
+    let faint = 0;
+    let underCursor = 0;
+    for (let x = row === box.row ? 1 : 0; line && x < line.length; x++) {
+      const cell = line.getCell(x);
+      if (!cell?.getChars().trim()) continue;
+      if (isFaint(cell)) faint += 1;
+      else if (row === box.row && x === start && cell.isInverse()) underCursor += 1;
+      else return false;
+    }
+    // One letter alone under the cursor was typed.
+    if (underCursor > 0 && faint === 0) return false;
+  }
+  return true;
+}
+
+const FRAME = /^[─╌━╭╮╰╯├┤│┃╹╻▄▀\s]*$/;
 const WAY_OUT = /(\besc|⎋)\s+(to\s+)?(close|cancel|back|go back|exit|deny)\b/i;
 
 /**

@@ -286,6 +286,7 @@ pub fn run() {
             files::search_project_files,
             files::write_project_file,
             files::read_project_image,
+            files::find_places,
             git::git_image_base,
             replies::read_replies,
             replies::read_earlier_replies,

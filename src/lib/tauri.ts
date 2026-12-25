@@ -12,7 +12,8 @@ import { backendMessage, invoke } from "./backend";
 import { tr } from "./i18n";
 import type { ReportInfo } from "./problemReport";
 import { loadSettings, type UiLanguage } from "./settings";
-import { asPaste, listIsOpen, terminalText } from "./terminalText";
+import type { CliId } from "./clis";
+import { asPaste, boxIsEmpty, listIsOpen, terminalText } from "./terminalText";
 import { noteInput } from "./workGuess";
 
 export type AgentStatus = "working" | "blocked" | "done" | "idle";
@@ -505,7 +506,7 @@ export async function promptSession(
   text: string,
   lang: UiLanguage,
   /** `afterDraft` sends it together with unsent text in the terminal. */
-  { guide = false, afterDraft = false } = {}
+  { guide = false, afterDraft = false, cli }: { guide?: boolean; afterDraft?: boolean; cli?: CliId } = {}
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   if (listIsOpen(terminalText(sessionId))) {
@@ -516,7 +517,9 @@ export async function promptSession(
     );
   }
   try {
-    await invoke("prompt_session", { sessionId, text, guide, afterDraft });
+    // The daemon only counts keys, and one key can delete a word or a picture. The box itself is certain.
+    const empty = cli !== undefined && boxIsEmpty(sessionId, cli);
+    await invoke("prompt_session", { sessionId, text, guide, afterDraft: afterDraft || empty });
   } catch (err) {
     throw withOldDaemon(lang, err);
   }
@@ -651,6 +654,20 @@ export async function openExternalUrl(url: string): Promise<void> {
     return;
   }
   await openUrl(url);
+}
+
+/** A path that is on the disk. */
+export interface FoundPlace {
+  path: string;
+  /** From the project folder, with "/", when it is in there. */
+  inside: string | null;
+  is_dir: boolean;
+}
+
+/** Which of the paths named in a text exist, seen from `dir`. Null for the others. */
+export async function findPlaces(dir: string, paths: string[]): Promise<(FoundPlace | null)[]> {
+  if (!isTauriRuntime()) return paths.map(() => null);
+  return invoke<(FoundPlace | null)[]>("find_places", { dir, paths });
 }
 
 /** Show a file or folder in Finder or File Explorer. */

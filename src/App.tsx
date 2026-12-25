@@ -980,6 +980,7 @@ export default function App() {
     sessions.some(
       (s) => (s.status === "working" || s.status === "blocked") && normalizePathKey(s.cwd) === normalizePathKey(path)
     );
+  const openNamed = (path: string, line?: number) => fileTabs.open(path, !line && hasPreview(path) ? "preview" : "edit", line);
   const showAnswers = useCallback((sessionId: string, on: boolean) => {
     setAnswerViews((prev) => {
       const next = new Set(prev);
@@ -1826,11 +1827,11 @@ export default function App() {
                   <div className="flex flex-wrap items-center justify-end gap-1 ml-auto">
                     {cli && (
                       <div className="reynr-segment @max-[290px]:*:px-1.5!" role="group" aria-label={tr(settings.language, "보기", "View")}>
-                        <button type="button" aria-pressed={!answers} onClick={() => showAnswers(s.id, false)}>
-                          {tr(settings.language, "터미널", "Terminal")}
-                        </button>
                         <button type="button" title={shortcutText("answers") || undefined} aria-pressed={answers} onClick={() => showAnswers(s.id, true)}>
                           {tr(settings.language, "채팅", "Chat")}
+                        </button>
+                        <button type="button" aria-pressed={!answers} onClick={() => showAnswers(s.id, false)}>
+                          {tr(settings.language, "터미널", "Terminal")}
                         </button>
                       </div>
                     )}
@@ -1987,6 +1988,7 @@ export default function App() {
                   themeMode={terminalThemeMode}
                   palette={settings.palette}
                   lang={settings.language}
+                  onOpenFile={openNamed}
                   visible={isVisible}
                   layoutKey={`${split}-${rightOpen}-${rightTab}-${effectiveSecondaryId ?? ""}`}
                   focusRequest={
@@ -2016,6 +2018,7 @@ export default function App() {
                       onShowTerminal={() => showAnswers(s.id, false)}
                       onRenew={() => setRenewing(true)}
                       onOpenChange={(path, checkpoint) => fileTabs.open(path, "diff", undefined, checkpoint)}
+                      onOpenFile={openNamed}
                       onChanged={() => setGitRefreshTick((n) => n + 1)}
                     />
                   </Suspense>
@@ -2353,7 +2356,7 @@ export default function App() {
                     sendToActiveAgent(prompt, tr(settings.language, "에이전트에 전달됨", "Sent to agent"))
                   }
                   activePath={fileTabs.active?.path ?? null}
-                  onOpenFile={(path, line) => fileTabs.open(path, !line && hasPreview(path) ? "preview" : "edit", line)}
+                  onOpenFile={openNamed}
                 />
               ) : rightTab === "history" && inspectedProject && git.isRepo ? (
                 <HistoryPanel

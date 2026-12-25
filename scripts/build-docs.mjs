@@ -163,13 +163,15 @@ const GROUPS = [
           ["긴 대화는 최근 부분부터 열립니다. 맨 위의 <b>이전 대화 더 보기</b>로 앞부분을 불러옵니다.", "A long conversation opens at its latest part. <b>Show earlier messages</b> at the top brings back the rest."]) +
         p("답변은 AI가 한 덩어리를 다 쓸 때마다 나타납니다. 한 글자씩 보려면 터미널을 보세요.", "Answers appear a block at a time. To watch every word, use the terminal.") +
         p("Claude Code가 다음에 할 말을 제안하면 빈 입력칸에 흐리게 보입니다. <kbd>Tab</kbd>을 누르면 채워지고, <kbd>Enter</kbd>로 보냅니다.", "When Claude Code suggests your next message, it shows faintly in the empty box. Press <kbd>Tab</kbd> to fill it in and <kbd>Enter</kbd> to send it.") +
+        p("<kbd>/</kbd>를 치면 그 AI의 명령이 나옵니다. <kbd>↑</kbd><kbd>↓</kbd>로 고르고 <kbd>Enter</kbd>로 채운 뒤, 한 번 더 눌러 보냅니다. AI가 쉬고 있을 때만 나옵니다. <code>/model</code>처럼 목록이 열리는 명령은 터미널로 이동합니다.", "Type <kbd>/</kbd> to see the agent's own commands. Choose with <kbd>↑</kbd><kbd>↓</kbd>, fill it in with <kbd>Enter</kbd>, and press it once more to send. The list shows while the agent is idle. A command that opens a list, such as <code>/model</code>, takes you to the terminal.") +
+        p("답변이나 터미널에 나온 주소와 파일 경로를 누르면 열기와 복사를 고를 수 있습니다.", "Press an address or a file path in an answer or in the terminal to open or copy it.") +
         p("셸에서 <code>claude</code>처럼 직접 켠 AI도 채팅으로 볼 수 있습니다. 끝내면 다시 셸이 됩니다.", "An agent you start yourself in a shell, such as <code>claude</code>, has a chat too. When you quit it, the task is a shell again.") +
         h("move", "빠른 질문을 프로젝트로 옮기기", "Move a quick question to a project") +
         p("프로젝트 없이 물어보다가 바로 작업하고 싶어지면 작업 위의 <b>프로젝트로 옮기기</b>를 누르거나, 왼쪽 목록에서 우클릭해 고르세요. AI가 그 프로젝트 폴더에서 다시 열리고 대화는 이어집니다. 일하는 중이거나 확인을 기다릴 때는 옮길 수 없습니다.", "When a question without a project turns into work, press <b>Move to a project</b> above the task, or right-click it on the left. The agent opens again in that project's folder and the conversation goes on. It can't be moved while it is working or waiting for you.") +
         h("split", "두 작업 함께 보기", "See two at once") +
         p("터미널 위의 <b>나누기</b>를 누르거나 터미널을 우클릭하고 <b>오른쪽에 나누기</b>나 <b>아래에 나누기</b>를 고릅니다. 새 칸에서 열려 있는 작업을 고르거나 새 작업을 시작합니다. 가운데 선을 끌면 크기가 바뀌고, 두 번 누르면 반반이 됩니다.", "Press <b>Split</b> above the terminal, or right-click the terminal and choose <b>Split right</b> or <b>Split down</b>. In the new pane, pick an open task or start a new one. Drag the line between them to resize, or double-click it for equal halves.") +
         h("order", "순서 바꾸기", "Change the order") +
-        p("왼쪽 목록의 프로젝트와 작업을 끌어서 옮깁니다. 우클릭해 <b>위로</b>나 <b>아래로</b>를 골라도 됩니다. 작업은 자기 프로젝트 안에서만 옮길 수 있습니다.", "Drag projects and tasks in the left list, or right-click one and choose <b>Move up</b> or <b>Move down</b>. A task stays within its project.") +
+        p("왼쪽 목록의 프로젝트와 작업을 끌어서 옮깁니다. 우클릭해 <b>위로</b>나 <b>아래로</b>를 골라도 됩니다. 작업은 자기 프로젝트 안에서만 옮길 수 있습니다. 빠른 질문은 프로젝트 위로 끌어다 놓으면 그 프로젝트로 옮깁니다.", "Drag projects and tasks in the left list, or right-click one and choose <b>Move up</b> or <b>Move down</b>. A task stays within its project. Drop a quick question on a project to move it there.") +
         h("menus", "우클릭 메뉴", "Right-click menus") +
         ul(["<b>터미널</b>: 복사, 붙여넣기, 찾기, 나누기, 다른 작업에 맡기기. 링크 위에서는 링크를 열거나 복사합니다.", "<b>Terminal</b>: copy, paste, find, split, hand over. On a link, open or copy it."],
           ["<b>왼쪽의 작업</b>: 나란히 열기, 이름 바꾸기, 빠른 질문을 프로젝트로 옮기기", "<b>A task on the left</b>: open beside, rename, move a quick question to a project"],
@@ -219,7 +221,7 @@ const GROUPS = [
       dko: "외우지 않아도 되지만, 알면 빠릅니다.", den: "You never need them, but they are quicker.",
       body: () => p("<b>설정</b> → <b>단축키</b>에서 원하는 키로 바꿀 수 있습니다.", "Change most of them in <b>Settings</b> → <b>Keyboard shortcuts</b>.") + shortcutTables() +
         h("claude", "Claude Code의 터미널에서", "In the terminal of Claude Code") +
-        p("<kbd>Ctrl</kbd>+<kbd>Enter</kbd>는 대기 중인 글을 바로 보내고, <kbd>Shift</kbd>+<kbd>Enter</kbd>는 줄을 바꿉니다.", "<kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends a queued message right away, and <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.") +
+        p("<kbd>Ctrl</kbd>+<kbd>Enter</kbd>는 대기 중인 글을 바로 보내고, <kbd>Shift</kbd>+<kbd>Enter</kbd>는 줄을 바꿉니다. 채팅의 입력칸에서도 같습니다.", "<kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends a queued message right away, and <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. The message box of the chat works the same way.") +
         h("zoom", "화면을 크게 보기", "Make everything larger") +
         p("<b>설정</b> → <b>화면</b> → <b>화면 배율</b>에서 창 전체를 90%에서 125%까지 바꿉니다. 터미널과 채팅의 글자만 바꾸려면 <b>글자 크기</b>를 쓰세요.", "<b>Settings</b> → <b>Appearance</b> → <b>Zoom</b> scales the whole window from 90% to 125%. For the text of the terminal and chat only, use <b>Text size</b>.") },
     { slug: "privacy", ko: "데이터와 보안", en: "Data and privacy",

@@ -6,6 +6,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { openMenu, type MenuEntry } from "../lib/contextMenu";
+import { openPlaceMenu, pathLinks, placeMenu, urlMenu, type OpenFile } from "../lib/places";
 import { matchShortcut, showChord } from "../lib/shortcuts";
 import { attachColorNotice } from "../lib/colorNotice";
 import { attachEnterKeys } from "../lib/enterKeys";
@@ -25,7 +26,6 @@ import {
   onPtyOutput,
   onPtyStatus,
   onPtyUrl,
-  openExternalUrl,
   readClipboardText,
   resizeSession,
   spawnSession,
@@ -59,6 +59,8 @@ export interface TerminalPaneProps {
   onStatusChange?: (update: StatusUpdate) => void;
   onUrlDetected?: (url: string) => void;
   onExit?: (code: number | null) => void;
+  /** Opens a file of the project that was pressed in the terminal. */
+  onOpenFile?: OpenFile;
   /** Rows of the right-click menu below those of the terminal itself. */
   menu?: () => MenuEntry[];
 }
@@ -100,6 +102,7 @@ export function TerminalPane({
   onStatusChange,
   onUrlDetected,
   onExit,
+  onOpenFile,
   menu,
 }: TerminalPaneProps) {
   // Only what it is started with matters here. What runs later must not start it again.
@@ -125,6 +128,8 @@ export function TerminalPane({
   onStatusRef.current = onStatusChange;
   onUrlRef.current = onUrlDetected;
   onExitRef.current = onExit;
+  const onOpenFileRef = useRef(onOpenFile);
+  onOpenFileRef.current = onOpenFile;
   const langRef = useRef(lang);
   langRef.current = lang;
 
@@ -151,7 +156,7 @@ export function TerminalPane({
       // 글자 뒤에 주소를 숨긴 링크(OSC 8). 정하지 않으면 xterm이 확인 창을 띄우고 window.open을 쓰는데, Tauri에서는 열리지 않는다.
       // 보이는 글자와 주소가 다를 수 있어 마우스를 올리면 실제 주소를 보여 준다. http와 https가 아닌 주소는 xterm이 걸러 낸다.
       linkHandler: {
-        activate: (_event, uri) => void openExternalUrl(uri),
+        activate: (e, uri) => openPlaceMenu(e, uri, urlMenu(langRef.current, uri)),
         hover: (_event, uri) => {
           container.title = uri;
           linkRef.current = uri;
@@ -165,7 +170,7 @@ export function TerminalPane({
 
     const fitAddon = new FitAddon();
     const searchAddon = new SearchAddon();
-    const webLinksAddon = new WebLinksAddon((_event, uri) => void openExternalUrl(uri), {
+    const webLinksAddon = new WebLinksAddon((e, uri) => openPlaceMenu(e, uri, urlMenu(langRef.current, uri)), {
       hover: (_event, uri) => {
         linkRef.current = uri;
       },
@@ -178,6 +183,11 @@ export function TerminalPane({
     term.loadAddon(searchAddon);
     term.loadAddon(webLinksAddon);
     term.open(container);
+    const paths = term.registerLinkProvider(
+      pathLinks(term, cwd, (e, found, line) =>
+        openPlaceMenu(e, found.path, placeMenu(langRef.current, found, line, (path, at) => onOpenFileRef.current?.(path, at)))
+      )
+    );
 
     // customGlyphs(블록 문자 ▛▜▝▘ 를 칸에 꽉 채워 그리기)는 DOM 렌더러에서는 동작하지 않는다.
     // WebGL 렌더러를 써야 Claude 마스코트 같은 블록 아트가 틈 없이 그려진다.
@@ -509,6 +519,7 @@ export function TerminalPane({
       colorNotice.dispose();
       colorNoticeRef.current = null;
       dataDisposable.dispose();
+      paths.dispose();
       unlistenOutput?.();
       unlistenStatus?.();
       unlistenUrl?.();
@@ -605,8 +616,7 @@ export function TerminalPane({
     openMenu(e, [
       ...(link
         ? ([
-            { label: tr(lang, "링크 열기", "Open link"), onSelect: () => void openExternalUrl(link) },
-            { label: tr(lang, "링크 복사", "Copy link"), onSelect: () => void navigator.clipboard.writeText(link) },
+            ...urlMenu(lang, link),
             "line",
           ] satisfies MenuEntry[])
         : []),

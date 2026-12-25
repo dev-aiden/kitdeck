@@ -7,7 +7,9 @@ import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
 import { stopAgent } from "../lib/stopAgent";
 import { isMacOS, oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
-import { suggestedMessage, type ReplyCli } from "../lib/terminalText";
+import { useSlashMenu } from "../lib/useSlashMenu";
+import { listIsOpen, suggestedMessage, terminalText, type ReplyCli } from "../lib/terminalText";
+import { SlashList } from "./SlashList";
 import { noteSent } from "../lib/undone";
 
 /** Unsent text of each session, kept while the terminal is shown. */
@@ -105,6 +107,35 @@ export function Composer({
     box.style.height = `${box.scrollHeight}px`;
   }, [text, scale]);
 
+  const query = /^\/[\w:.-]*$/.test(text) ? text : null;
+  const [closed, setClosed] = useState(false);
+  const [picked, setPicked] = useState(0);
+  useEffect(() => {
+    setPicked(0);
+    if (query === null) setClosed(false);
+  }, [query]);
+  const asks = query !== null && !closed && focusRequest !== null && (status === "idle" || status === "done");
+  const { menu, loadMore, takeBack } = useSlashMenu(sessionId, cli, asks ? query : null);
+  const count = menu?.items.length ?? 0;
+  useEffect(() => {
+    if (count > 0 && picked >= count - 2) loadMore();
+  }, [picked, count, loadMore]);
+  const pick = (name: string) => {
+    change(`/${name} `);
+    boxRef.current?.focus();
+  };
+  // Some commands open a list or a page, such as /model. Those are used in the terminal.
+  const shownRef = useRef(false);
+  shownRef.current = focusRequest !== null;
+  const followList = async () => {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      if (!shownRef.current) return;
+      if (listIsOpen(terminalText(sessionId))) return onShowTerminal();
+    }
+  };
+  useEffect(() => () => void (shownRef.current = false), []);
+
   // Enter would answer the question. While it works, the CLI keeps the text for its next step.
   const busy = status === "blocked";
   const canSend = text.trim() !== "" && !busy && !sending;
@@ -117,7 +148,9 @@ export function Composer({
     sendingRef.current = true;
     setSending(true);
     try {
-      await promptSession(sessionId, question, lang, { afterDraft });
+      await takeBack();
+      await promptSession(sessionId, question, lang, { afterDraft, cli });
+      if (question.startsWith("/")) void followList();
       onSent(question.trim());
       noteSent(sessionId, question);
       change("");
@@ -230,6 +263,8 @@ export function Composer({
             )}
           </p>
         )}
+        <div className="relative">
+          {menu && <SlashList lang={lang} menu={menu} written={query?.slice(1) ?? ""} picked={Math.min(picked, count - 1)} onPick={pick} onEnd={loadMore} />}
         <div className="reynr-composer flex items-end gap-2 pl-4 pr-2 py-2">
           <textarea
             ref={boxRef}
@@ -244,6 +279,19 @@ export function Composer({
               if (e.key === "Tab" && suggestion && !e.shiftKey && !composing) {
                 e.preventDefault();
                 return takeSuggestion();
+              }
+              if (menu && !composing) {
+                const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+                const chosen = menu.items[Math.min(picked, count - 1)].name;
+                // Written in full it is sent, as in the terminal.
+                const fills = (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && `/${chosen}` !== query) || (e.key === "Tab" && !e.shiftKey);
+                if (step || e.key === "Escape" || fills) {
+                  e.preventDefault();
+                  if (step) setPicked((n) => Math.max(0, Math.min(n + step, count - 1)));
+                  else if (e.key === "Escape") setClosed(true);
+                  else pick(chosen);
+                  return;
+                }
               }
               if (e.key !== "Enter" || e.shiftKey || composing) return;
               e.preventDefault();
@@ -276,6 +324,7 @@ export function Composer({
           >
             <LineIcon name={canStop ? "stop" : "arrowUp"} />
           </button>
+        </div>
         </div>
       </div>
     </div>

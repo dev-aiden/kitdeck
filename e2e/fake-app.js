@@ -62,7 +62,7 @@ const H={
  read_project_file:a=>({rel_path:a.relPath,content:cur[a.relPath]??'',truncated:false}),
  project_file_stamp:()=>'1',
  list_project_files:a=>a.relPath?[]:[{name:'src',rel_path:'src',is_dir:true,size:1},{name:'package.json',rel_path:'package.json',is_dir:false,size:1},{name:'README.md',rel_path:'README.md',is_dir:false,size:1}],
- search_project_files:()=>[],search_project_text:()=>[],
+ find_places:a=>a.paths.map(p=>D.found?.[p]??null),search_project_files:()=>[],search_project_text:()=>[],
  list_sessions:()=>D.metas,list_interrupted_sessions:()=>[],take_interrupted_sessions:()=>[],
  attach_session:a=>({session_id:a.sessionId,data:D.screens[a.sessionId]??'',meta:D.metas.find(m=>m.session_id===a.sessionId)}),
  cli_models:()=>[],daemon_outdated:()=>false,probe_local_port:()=>false,read_replies:a=>a.command?.includes('claude')?{id:'c1',turns:D.talk??chat}:null,
