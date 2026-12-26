@@ -63,6 +63,7 @@ const GROUPS = [
       body: () =>
         h("need", "필요한 것", "What you need") +
         ul(["Claude Code, Codex, Copilot CLI 중 하나와 그 서비스의 계정, 또는 설정을 마친 omp", "One of Claude Code, Codex or Copilot CLI with an account for it, or a set-up omp"], ["Git 2.38 이상", "Git 2.38 or later"]) +
+        note("Windows와 Codex, Copilot, omp는 아직 시험 중입니다. macOS와 Claude Code에서 먼저 확인합니다.", "Windows, Codex, Copilot and omp are still in testing. macOS and Claude Code are checked first.") +
         p("CLI가 아직 없으면 Reynr의 <b>설정</b> → <b>AI CLI</b>에서 설치할 수 있습니다. omp가 아니면 npm이 필요합니다.", "If you have no CLI yet, install one from <b>Settings</b> → <b>AI CLIs</b> in Reynr. All but omp need npm.") +
         h("macos", "macOS", "macOS") + p("터미널에 세 줄을 붙여 넣습니다.", "Paste these three lines into Terminal.") +
         code(`brew tap reynrhq/reynr ${REPO}.git\nbrew trust reynrhq/reynr\nbrew install --cask reynr`) +

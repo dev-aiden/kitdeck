@@ -12,7 +12,7 @@ Run Claude Code, Codex, Copilot and omp side by side, in their real terminals or
 
 ![Reynr with the tasks of a project on the left, a Claude Code terminal in the middle and the history with "Undo only this task" on the right](site/img/en-hero.webp)
 
-> **한국어:** Claude Code, Codex, Copilot, omp에 일을 맡기고, 작업마다 바뀐 것을 확인하고, 마음에 안 드는 작업만 되돌리는 데스크톱 앱입니다. 앱과 [홈페이지](https://reynr.dev), [설명서](https://reynr.dev/docs/)를 모두 한국어로 볼 수 있습니다.
+> **한국어:** Claude Code, Codex, Copilot, omp에 일을 맡기고, 작업마다 바뀐 것을 확인하고, 마음에 안 드는 작업만 되돌리는 데스크톱 앱입니다. 앱과 [홈페이지](https://reynr.dev), [설명서](https://reynr.dev/docs/)를 모두 한국어로 볼 수 있습니다. Windows와 Codex, Copilot, omp는 아직 시험 중입니다.
 
 ## What it does
 
@@ -40,6 +40,8 @@ Reynr pairs with [Kitroom](https://github.com/dev-aiden/kitroom): set up agents,
 ## Install
 
 You need **Git 2.38 or later** and an account with **Claude Code, Codex or Copilot**, or a set-up **[omp](https://github.com/can1357/oh-my-pi)**. If you have no CLI yet, Reynr can install one for you (npm is needed for all but omp).
+
+> **In testing:** Windows, Codex, Copilot and omp are still in testing. macOS and Claude Code are checked first. Please [report](https://github.com/reynrhq/reynr/issues) what does not work.
 
 **[Download for macOS or Windows](https://reynr.dev/download/)**, or use Homebrew on macOS:
 
