@@ -57,6 +57,17 @@ pub struct Helper {
     pub steps: Vec<Step>,
 }
 
+/// A finished answer after which the agent worked on by itself, such as when a command it had left in
+/// the background came to its end.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Answered {
+    pub reply: String,
+    pub at: Option<String>,
+    pub ended: Option<String>,
+    pub tools: usize,
+    pub steps: Vec<Step>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ReplyTurn {
     pub prompt: String,
@@ -71,6 +82,22 @@ pub struct ReplyTurn {
     pub helpers: Vec<Helper>,
     /// Where it begins in the file. Without a prompt it began before that.
     pub from: u64,
+    /// The next message came before the agent had finished its answer.
+    pub cut: bool,
+    /// Answers before `reply`. `tools` and `steps` are those after them.
+    pub earlier: Vec<Answered>,
+    /// When it went on after them.
+    pub since: Option<String>,
+}
+
+impl ReplyTurn {
+    /// The last answer that is there, also while it works on.
+    pub fn answer(&self) -> &str {
+        match self.earlier.last() {
+            Some(before) if self.reply.is_empty() => &before.reply,
+            _ => &self.reply,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -467,15 +494,48 @@ struct Reader {
     turns: Vec<ReplyTurn>,
     tool_since_text: bool,
     done: bool,
+    /// Where the last finished answer ended: steps, letters of the reply, tools and time.
+    answered: Option<(usize, usize, usize, Option<String>)>,
+}
+
+/// What it said after its last tool is the answer itself, not a step towards it.
+fn only_steps(steps: &mut Vec<Step>) {
+    let last_tool = steps.iter().rposition(|s| s.kind != "say" && s.kind != "think");
+    let mut i = 0;
+    steps.retain(|s| {
+        i += 1;
+        s.kind != "say" || last_tool.is_some_and(|last| i <= last)
+    });
+    steps.drain(..steps.len().saturating_sub(MAX_STEPS));
+}
+
+/// It works on after a finished answer. That one stays as it was.
+fn keep_answer(turn: &mut ReplyTurn, (steps, letters, tools, ended): (usize, usize, usize, Option<String>), now: &Option<String>) {
+    let later = turn.steps.split_off(steps.min(turn.steps.len()));
+    let since = later.iter().find_map(|s| s.at.clone()).or(now.clone());
+    turn.earlier.push(Answered {
+        reply: turn.reply[..letters].to_string(),
+        at: turn.since.take().or(turn.at.clone()),
+        ended,
+        tools,
+        steps: std::mem::replace(&mut turn.steps, later),
+    });
+    turn.reply.clear();
+    turn.tools -= tools;
+    turn.since = since;
 }
 
 impl Reader {
     fn add(&mut self, line: &Value, parse: fn(&Value) -> Vec<Entry>) {
         let at = line["timestamp"].as_str().map(str::to_string);
         for entry in parse(line) {
-            self.done = matches!(entry, Entry::Done);
+            let finished = std::mem::replace(&mut self.done, matches!(entry, Entry::Done));
             if let Entry::Prompt(prompt) = entry {
                 self.tool_since_text = false;
+                self.answered = None;
+                if let Some(turn) = self.turns.last_mut() {
+                    turn.cut = !finished;
+                }
                 self.turns.push(ReplyTurn {
                     prompt,
                     at: at.clone(),
@@ -486,7 +546,15 @@ impl Reader {
             }
             let Some(turn) = self.turns.last_mut() else { continue };
             turn.ended = at.clone().or(turn.ended.take());
+            if matches!(entry, Entry::Tool(_) | Entry::Asked) {
+                if let Some(answered) = self.answered.take() {
+                    keep_answer(turn, answered, &at);
+                }
+            }
             match entry {
+                Entry::Done if !self.tool_since_text && !turn.reply.is_empty() => {
+                    self.answered = Some((turn.steps.len(), turn.reply.len(), turn.tools, at.clone()));
+                }
                 Entry::Asked => self.tool_since_text = true,
                 Entry::Tool(step) => {
                     self.tool_since_text = true;
@@ -530,14 +598,8 @@ impl Reader {
     fn finish(mut self) -> Vec<ReplyTurn> {
         self.turns.drain(..self.turns.len().saturating_sub(MAX_TURNS));
         for turn in &mut self.turns {
-            // What it said after its last tool is the answer itself, not a step towards it.
-            let last_tool = turn.steps.iter().rposition(|s| s.kind != "say" && s.kind != "think");
-            let mut i = 0;
-            turn.steps.retain(|s| {
-                i += 1;
-                s.kind != "say" || last_tool.is_some_and(|last| i <= last)
-            });
-            turn.steps.drain(..turn.steps.len().saturating_sub(MAX_STEPS));
+            turn.earlier.iter_mut().for_each(|a| only_steps(&mut a.steps));
+            only_steps(&mut turn.steps);
         }
         self.turns
     }
@@ -548,14 +610,14 @@ impl Reader {
         let turns = self.finish();
         let mut steps: Vec<Step> = Vec::new();
         for turn in &turns {
-            steps.extend(turn.steps.iter().cloned());
+            steps.extend(turn.earlier.iter().flat_map(|a| &a.steps).chain(&turn.steps).cloned());
         }
         steps.drain(..steps.len().saturating_sub(MAX_STEPS));
         Helper {
             at: helper.at.or(turns.first().and_then(|t| t.at.clone())),
             ended: turns.last().and_then(|t| t.ended.clone()),
             done: helper.done || done,
-            tools: turns.iter().map(|t| t.tools).sum(),
+            tools: turns.iter().map(|t| t.tools + t.earlier.iter().map(|a| a.tools).sum::<usize>()).sum(),
             steps,
             ..helper
         }
@@ -615,8 +677,15 @@ fn read_helper(path: &Path, parse: fn(&Value) -> Vec<Entry>, helper: Helper) -> 
             .or_else(|| (line["type"] == "turn_context").then(|| text_at(&line["payload"], "model"))?);
         reader.add(line, parse);
     }
-    let at = lines.iter().find_map(|l| text_at(l, "timestamp"));
-    reader.into_helper(Helper { model: model.or(helper.model.clone()), at, ..helper })
+    // Claude Code first copies notes of the main conversation, with their old times.
+    let begins = lines.iter().position(|l| l["type"] == "user").unwrap_or(0);
+    let at = lines[begins.min(lines.len())..].iter().find_map(|l| text_at(l, "timestamp"));
+    // Stopped by the user, it ends without an answer.
+    let stopped = lines
+        .iter()
+        .rfind(|l| l["type"] == "user" || l["type"] == "assistant")
+        .is_some_and(|l| l["message"]["content"][0]["text"].as_str().is_some_and(|t| t.starts_with("[Request interrupted")));
+    reader.into_helper(Helper { model: model.or(helper.model.clone()), at, done: helper.done || stopped, ..helper })
 }
 
 /// Claude Code: `<conversation>/subagents/agent-*.jsonl`, each with a `.meta.json` beside it.
@@ -718,6 +787,7 @@ fn on_screen(turns: &[ReplyTurn], screen: &str) -> f32 {
         let words: Vec<String> = turn
             .prompt
             .split_whitespace()
+            .chain(turn.earlier.iter().flat_map(|a| a.reply.split_whitespace()))
             .chain(turn.reply.split_whitespace())
             .map(letters)
             .filter(|w| !w.is_empty())
@@ -1014,6 +1084,30 @@ fn add_helpers(command: &str, root: &Path, path: &Path, replies: &mut Replies) {
     turn.helpers.sort_by(|a, b| (&a.at, &a.id).cmp(&(&b.at, &b.id)));
 }
 
+/// `moved` is the conversation the task came here with.
+fn replies_of_known(command: &str, cwd: &str, screen: &str, id: String, moved: Option<&str>) -> Option<Replies> {
+    // A conversation without a question has no file yet. That is not the same as one that is not found.
+    let (_, files, _) = conversations(command, cwd, Some(&id))?;
+    if !files.iter().any(|p| conversation_id(p).as_deref() == Some(&id)) {
+        if let Some(earlier) = moved.and_then(|m| moved_here(command, cwd, screen, m)) {
+            return Some(earlier);
+        }
+        return Some(Replies { id, turns: Vec::new(), more: false, end: 0 });
+    }
+    find_replies(command, cwd, screen, Some(&id), true).filter(|r| r.id == id)
+}
+
+/// The conversation that a task brought from another folder. Claude Code gives it a new id at once and
+/// writes it under that with the next message. Until then it is only in the folder it came from.
+fn moved_here(command: &str, cwd: &str, screen: &str, id: &str) -> Option<Replies> {
+    let (_, here, _) = conversations(command, cwd, None)?;
+    if here.iter().any(|p| conversation_id(p).as_deref() == Some(id)) {
+        return None;
+    }
+    find_replies(command, cwd, screen, Some(id), true)
+        .filter(|r| r.id == id && on_screen(&r.turns, &letters(screen)) >= ON_SCREEN)
+}
+
 /// What the CLI says itself is surer than what can be recognised on the screen.
 pub fn replies_of_task(
     task: &str,
@@ -1025,8 +1119,7 @@ pub fn replies_of_task(
 ) -> Option<Replies> {
     if command == "claude" {
         if let Some(id) = crate::usage::shown_conversation(task) {
-            // A conversation without a question has no file yet.
-            return find_replies(command, cwd, screen, Some(&id), true).filter(|r| r.id == id);
+            return replies_of_known(command, cwd, screen, id, known);
         }
     }
     find_replies(command, cwd, screen, known, quick)
@@ -1199,6 +1292,34 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_answer_stays_when_the_agent_works_on() {
+        let say = |at: &str, stop: &str, kind: &str, text: &str| {
+            let block = if kind == "text" { json!({"type":"text","text":text}) } else { json!({"type":"tool_use","id":text,"name":"Bash","input":{"command":text}}) };
+            json!({"type":"assistant","timestamp":at,"message":{"stop_reason":stop,"content":[block]}})
+        };
+        let mut reader = Reader::default();
+        for line in [
+            json!({"type":"user","timestamp":"t0","message":{"content":"왜 달라?"}}),
+            say("t1", "tool_use", "tool", "ls"),
+            say("t2", "end_turn", "text", "읽은 시각이 다릅니다."),
+            json!({"type":"user","timestamp":"t3","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>done</task-notification>"}}),
+            say("t4", "tool_use", "text", "결과를 봅니다."),
+            say("t5", "tool_use", "tool", "cat out"),
+        ] {
+            reader.add(&line, claude_entries);
+        }
+        let turn = reader.finish().remove(0);
+        assert_eq!(turn.answer(), "읽은 시각이 다릅니다.");
+        assert_eq!((turn.reply.as_str(), turn.tools, turn.since.as_deref()), ("", 1, Some("t4")));
+        assert_eq!(turn.steps.iter().map(|s| s.kind).collect::<Vec<_>>(), ["say", "read"]);
+        assert_eq!(turn.earlier.len(), 1);
+        assert_eq!((turn.earlier[0].tools, turn.earlier[0].at.as_deref(), turn.earlier[0].ended.as_deref()), (1, Some("t0"), Some("t2")));
+        assert_eq!(turn.earlier[0].steps.len(), 1);
+        // The screen shows both.
+        assert_eq!(on_screen(&[turn], &letters("왜 달라? 읽은 시각이 다릅니다.")), 1.0);
+    }
+
+    #[test]
     fn reads_copilot_conversations_of_the_folder_only() {
         let root = std::env::temp_dir().join(format!("reynr-replies-{}", uuid::Uuid::new_v4()));
         for (name, cwd) in [("a1", "/work/app"), ("b2", "/work/other")] {
@@ -1278,8 +1399,16 @@ mod tests {
 
         let mut end = claude_says(json!([{"type":"text","text":"끝"}]));
         end["message"]["stop_reason"] = json!("end_turn");
-        write(&helper, &[at(3, claude_user(json!("look"))), at(5, call), at(7, end)]);
+        write(&helper, &[at(3, claude_user(json!("look"))), at(5, call.clone()), at(7, end)]);
         assert!(read().helpers[0].done);
+
+        let stop = claude_user(json!([{"type":"text","text":"[Request interrupted by user for tool use]"}]));
+        write(&helper, &[at(3, claude_user(json!("look"))), at(5, call.clone()), at(6, stop.clone())]);
+        assert!(read().helpers[0].done);
+        let note = at(1, json!({"type":"attachment"}));
+        write(&helper, &[note, at(3, claude_user(json!("look"))), at(6, stop), at(7, call)]);
+        assert!(!read().helpers[0].done);
+        assert_eq!(read().helpers[0].at.as_deref(), Some("2026-12-22T00:00:03.000Z"));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1417,5 +1546,65 @@ mod tests {
         let screen = letters("로그인 화면을 바꿨습니다. 색도 맞췄습니다. 해줘");
         assert!(on_screen(&[turn("합계 확인", earlier), turn("해줘", "")], &screen) < ON_SCREEN);
         assert!(on_screen(&[turn("", "로그인 화면을 바꿨습니다. 색도 맞췄습니다."), turn("해줘", "")], &screen) >= ON_SCREEN);
+    }
+
+    #[test]
+    fn a_conversation_without_a_question_is_known_and_empty() {
+        let folder = std::env::temp_dir();
+        let id = "00000000-0000-4000-8000-00000000abcd".to_string();
+        let found = replies_of_known("claude", &folder.to_string_lossy(), "", id.clone(), None).unwrap();
+        assert_eq!((found.id, found.turns.len(), found.more), (id, 0, false));
+    }
+
+    #[test]
+    fn a_moved_conversation_is_shown_before_its_next_message() {
+        let root = std::env::temp_dir().join(format!("reynr-moved-{}", std::process::id()));
+        let (from, here) = (root.join("from"), root.join("here"));
+        fs::create_dir_all(&here).unwrap();
+        fs::create_dir_all(&from).unwrap();
+        let old = "00000000-0000-4000-8000-00000000aaaa";
+        let new = "00000000-0000-4000-8000-00000000bbbb".to_string();
+        // Its own folder of conversations, not the one of whoever runs the tests.
+        let config = root.join("config");
+        let folder = config.join("projects").join("from");
+        fs::create_dir_all(&folder).unwrap();
+        let line = |kind: &str, text: &str, at: &str| {
+            serde_json::json!({ "type": kind, "uuid": at, "timestamp": at, "cwd": from, "sessionId": old,
+                "message": { "role": kind, "content": [{ "type": "text", "text": text }] } }).to_string()
+        };
+        fs::write(
+            folder.join(format!("{old}.jsonl")),
+            [line("user", "quick words about pears", "2026-01-01T00:00:00Z"), line("assistant", "Pears are fine", "2026-01-01T00:00:01Z")].join("\n") + "\n",
+        )
+        .unwrap();
+        let before = std::env::var_os("CLAUDE_CONFIG_DIR");
+        std::env::set_var("CLAUDE_CONFIG_DIR", &config);
+        let read = |screen: &str| replies_of_known("claude", &here.to_string_lossy(), screen, new.clone(), Some(old)).unwrap();
+        let shown = read("> quick words about pears\nPears are fine");
+        // After /clear the old one is gone from the screen.
+        let cleared = read(">");
+        match before {
+            Some(dir) => std::env::set_var("CLAUDE_CONFIG_DIR", dir),
+            None => std::env::remove_var("CLAUDE_CONFIG_DIR"),
+        }
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!((shown.id.as_str(), shown.turns.len()), (old, 1));
+        assert_eq!((cleared.id, cleared.turns.len()), (new, 0));
+    }
+
+    #[test]
+    fn an_answer_the_next_message_cut_short_is_known() {
+        let lines = [
+            r#"{"type":"user","timestamp":"1","message":{"content":"one"}}"#,
+            r#"{"type":"assistant","timestamp":"2","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"whole"}]}}"#,
+            r#"{"type":"user","timestamp":"3","message":{"content":"two"}}"#,
+            r#"{"type":"assistant","timestamp":"4","message":{"stop_reason":null,"content":[{"type":"text","text":"only the sta"}]}}"#,
+            r#"{"type":"user","timestamp":"5","message":{"content":"three"}}"#,
+        ];
+        let mut reader = Reader::default();
+        for line in lines {
+            reader.add(&serde_json::from_str(line).unwrap(), claude_entries);
+        }
+        assert_eq!(reader.finish().iter().map(|t| t.cut).collect::<Vec<_>>(), [false, true, false]);
     }
 }

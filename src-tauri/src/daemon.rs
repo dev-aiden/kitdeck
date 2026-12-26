@@ -1378,7 +1378,8 @@ fn handle_client(
                         let _ = sub_tx.send(reply);
                     }
                     DaemonRequest::Write { session_id, data } => {
-                        let res = state
+                        // Nobody waits for an answer. One would be taken for that of the next request.
+                        let _ = state
                             .lock()
                             .map_err(|e| e.to_string())
                             .and_then(|mut g| {
@@ -1393,9 +1394,6 @@ fn handle_client(
                                 }
                                 g.sessions.get_mut(&session_id).ok_or("gone")?.type_in(&data)
                             });
-                        if let Err(e) = res {
-                            let _ = sub_tx.send(DaemonResponse::Error { error: e });
-                        }
                     }
                     DaemonRequest::Resize {
                         session_id,
@@ -1753,12 +1751,16 @@ mod tests {
         // Client 2 reconnects and verifies session is still alive + replay contains output
         {
             let (mut s2, mut r2) = connect();
+            // A key for a task that is gone gets no answer.
+            let stray = serde_json::to_string(&DaemonRequest::Write { session_id: "gone".into(), data: "x".into() }).unwrap();
+            s2.write_all(format!("{stray}\n").as_bytes()).unwrap();
             let list = serde_json::to_string(&DaemonRequest::ListSessions).unwrap();
             s2.write_all(format!("{list}\n").as_bytes()).unwrap();
             let mut line = String::new();
             loop {
                 line.clear();
                 r2.read_line(&mut line).unwrap();
+                assert!(!line.contains("not found: gone"), "{line}");
                 if line.contains("\"sessions\"") {
                     assert!(line.contains("persist-1"));
                     break;

@@ -1,3 +1,4 @@
+import { answerOf } from "../lib/turns";
 import { useEffect, useState } from "react";
 import { SessionKindIcon, StatusMark } from "./Icons";
 import { AGENT_CLIS } from "../lib/clis";
@@ -31,7 +32,7 @@ async function lastAnswer(s: TerminalSession): Promise<string | null> {
   const cli = replyCli(s.command);
   if (!cli) return null;
   const found = await readReplies(s.id, cli, s.cwd, terminalText(s.id), movedConversation(s.id), false).catch(() => null);
-  return found?.turns.filter((t) => t.reply).pop()?.reply ?? null;
+  return found?.turns.map(answerOf).filter(Boolean).pop() ?? null;
 }
 
 /** Give work, with what one agent just found out, to another agent of the project. */
