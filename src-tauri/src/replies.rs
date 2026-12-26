@@ -71,6 +71,8 @@ pub struct ReplyTurn {
     pub helpers: Vec<Helper>,
     /// Where it begins in the file. Without a prompt it began before that.
     pub from: u64,
+    /// The next message came before the agent had finished its answer.
+    pub cut: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -473,9 +475,12 @@ impl Reader {
     fn add(&mut self, line: &Value, parse: fn(&Value) -> Vec<Entry>) {
         let at = line["timestamp"].as_str().map(str::to_string);
         for entry in parse(line) {
-            self.done = matches!(entry, Entry::Done);
+            let finished = std::mem::replace(&mut self.done, matches!(entry, Entry::Done));
             if let Entry::Prompt(prompt) = entry {
                 self.tool_since_text = false;
+                if let Some(turn) = self.turns.last_mut() {
+                    turn.cut = !finished;
+                }
                 self.turns.push(ReplyTurn {
                     prompt,
                     at: at.clone(),
@@ -1484,5 +1489,21 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         assert_eq!((shown.id.as_str(), shown.turns.len()), (old, 1));
         assert_eq!((cleared.id, cleared.turns.len()), (new, 0));
+    }
+
+    #[test]
+    fn an_answer_the_next_message_cut_short_is_known() {
+        let lines = [
+            r#"{"type":"user","timestamp":"1","message":{"content":"one"}}"#,
+            r#"{"type":"assistant","timestamp":"2","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"whole"}]}}"#,
+            r#"{"type":"user","timestamp":"3","message":{"content":"two"}}"#,
+            r#"{"type":"assistant","timestamp":"4","message":{"stop_reason":null,"content":[{"type":"text","text":"only the sta"}]}}"#,
+            r#"{"type":"user","timestamp":"5","message":{"content":"three"}}"#,
+        ];
+        let mut reader = Reader::default();
+        for line in lines {
+            reader.add(&serde_json::from_str(line).unwrap(), claude_entries);
+        }
+        assert_eq!(reader.finish().iter().map(|t| t.cut).collect::<Vec<_>>(), [false, true, false]);
     }
 }

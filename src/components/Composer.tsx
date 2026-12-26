@@ -5,7 +5,7 @@ import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
-import { stopAgent } from "../lib/stopAgent";
+import { clearPutBack, stopAgent } from "../lib/stopAgent";
 import { isMacOS, mayBeStarting, oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
 import { useSlashMenu } from "../lib/useSlashMenu";
 import { screenLines, suggestedMessage, type ReplyCli } from "../lib/terminalText";
@@ -179,15 +179,24 @@ export function Composer({
     if (!question.trim() || busy || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
+    // A message that was stopped before its answer. It must not be sent again in front of this one.
+    let back: string | null = null;
     try {
+      back = await stoppedRef.current;
+      if (back === null && status !== "working") {
+        back = await clearPutBack(sessionId, cli, asked);
+        if (back !== null) onTakenBack(back);
+      }
       await takeBack();
       const before = screenLines(sessionId);
       await untilReady(() => promptSession(sessionId, question, lang, { afterDraft, cli }));
       onSent(question.trim(), before);
       noteSent(sessionId, question);
-      change("");
+      change(back ?? "");
+      back = null;
       if (now) onSendNow?.();
     } catch (err) {
+      if (back !== null) change(`${back}\n${question}`);
       setError(String(err));
     } finally {
       sendingRef.current = false;
@@ -197,17 +206,25 @@ export function Composer({
 
   // Pressed again too soon, the key would do something else in the CLI, such as quit Copilot.
   const stoppingRef = useRef(false);
+  /** While it is being stopped: the message that comes back. */
+  const stoppedRef = useRef<Promise<string | null>>(Promise.resolve(null));
   const stop = async () => {
     if (status !== "working" || stoppingRef.current || sendingRef.current) return;
     stoppingRef.current = true;
     const pause = new Promise((r) => setTimeout(r, 1500));
     try {
-      const back = await stopAgent(sessionId, cli, asked);
+      const stopped = stopAgent(sessionId, cli, asked);
+      stoppedRef.current = stopped.catch(() => null);
+      const back = await stopped;
       if (back !== null) {
-        const written = boxRef.current?.value ?? "";
-        change(written.trim() ? `${back}\n${written}` : back);
         onTakenBack(back);
+        // Sent meanwhile, the next message puts it into the box itself.
+        if (!sendingRef.current) {
+          const written = boxRef.current?.value ?? "";
+          change(written.trim() ? `${back}\n${written}` : back);
+        }
       }
+      stoppedRef.current = Promise.resolve(null);
     } catch (err) {
       setError(String(err));
     }

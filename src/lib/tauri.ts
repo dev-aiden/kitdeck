@@ -644,6 +644,8 @@ export interface ReplyTurn {
   helpers: Helper[];
   /** Where it begins in the file. Without a prompt it began before that. */
   from: number;
+  /** The next message came before the agent had finished its answer. */
+  cut?: boolean;
 }
 
 export interface Replies {

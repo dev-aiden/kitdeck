@@ -39,6 +39,26 @@ export function handedBack(box: string, asked: string[]): string | undefined {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The message of these that the CLI put back into its box, if any. */
+function putBack(sessionId: string, cli: ReplyCli, asked: string[]): string | undefined {
+  const screen = terminalText(sessionId);
+  if (cli === "omp") return ompHandedBack(ompBox(screen), asked);
+  return cli === "claude" ? handedBack(claudeBox(screen), asked) : undefined;
+}
+
+/**
+ * Empties the box of a message that was stopped in the terminal: the next one would be added to it.
+ * Returns it. What the user changed in it is theirs and is left alone.
+ */
+export async function clearPutBack(sessionId: string, cli: ReplyCli, asked: string[]): Promise<string | null> {
+  if (boxIsEmpty(sessionId, cli)) return null;
+  const back = putBack(sessionId, cli, asked);
+  if (back === undefined) return null;
+  await writeSession(sessionId, "\x03");
+  for (let i = 0; i < 10 && putBack(sessionId, cli, asked) !== undefined; i++) await wait(100);
+  return back;
+}
+
 /**
  * Stops what the agent does, as its own key would. Returns the message Claude Code or omp puts back into
  * its box when it had not begun to answer: left there, the next message would be added to it.
@@ -54,8 +74,7 @@ export async function stopAgent(sessionId: string, cli: ReplyCli, asked: string[
   const mayReturn = cli === "claude" ? claudeBox(screen) === "" : cli === "omp" && empty;
   for (let i = 0; mayReturn && i < 10; i++) {
     await wait(150);
-    const now = terminalText(sessionId);
-    const back = cli === "omp" ? ompHandedBack(ompBox(now), asked) : handedBack(claudeBox(now), asked);
+    const back = putBack(sessionId, cli, asked);
     if (back === undefined) continue;
     // With text in the box this only empties it.
     await writeSession(sessionId, "\x03");

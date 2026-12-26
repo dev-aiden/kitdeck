@@ -400,6 +400,9 @@ export default function ChatPane({
                           </button>
                         )}
                       </div>
+                      {turn.cut && wentOnWith(turn, turns[i + 1]) && (
+                        <p className="text-xs text-zinc-500">{tr(lang, "답변을 멈추고 아래 지시로 이어졌습니다", "Stopped here to go on with the message below")}</p>
+                      )}
                     </>
                   ) : (
                     !last && (

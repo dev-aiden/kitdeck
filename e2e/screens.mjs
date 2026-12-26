@@ -713,7 +713,7 @@ await Promise.all([
 
   // Sent while it worked, the next message takes over at once. Stopped with Esc, it ends earlier.
   test("went-on", { setup: `const T = (s) => new Date(1767000000000 + s * 1000).toISOString(); const turn = (prompt, at, ended, reply, from) => ({ prompt, reply, at: T(at), ended: T(ended), tools: 1, steps: [], helpers: [], from });
-    window.__demo.talk = [turn("Stopped one", 0, 10, "", 0), turn("Left one", 60, 90, "", 100), turn("Next one", 90.03, 99, "Fine", 200)];` }, async (t) => {
+    window.__demo.talk = [turn("Stopped one", 0, 10, "", 0), turn("Left one", 60, 90, "", 100), turn("Next one", 90.03, 99, "Fine", 200), { ...turn("Cut one", 120, 130, "Only the sta", 300), cut: true }, turn("After it", 130.2, 140, "Done", 400)];` }, async (t) => {
     await t.row("s3").click();
     await t.button("Chat").click();
     const turn = (text) => t.page.locator(".reynr-chat article").filter({ hasText: text });
@@ -721,6 +721,7 @@ await Promise.all([
     const [stopped, left] = [await turn("Stopped one").innerText(), await turn("Left one").innerText()];
     t.ok("one left for the next message says so", left.includes("Went on with the message below") && !left.includes("without an answer"), left);
     t.ok("one that was stopped still says that", stopped.includes("Ended without an answer"), stopped);
+    t.ok("a cut answer says so, a whole one does not", (await turn("Cut one").innerText()).includes("Stopped here") && !(await turn("Next one").innerText()).includes("Stopped here"));
     t.ok("an answered one says neither", !/Went on|without/.test(await turn("Next one").innerText()));
   }),
 
