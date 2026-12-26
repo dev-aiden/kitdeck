@@ -76,7 +76,14 @@ async function press(name, options, run) {
     calls: (command) => page.evaluate((c) => window.__demo.calls.filter(([n]) => n === c).map(([, a]) => a), command),
     row: (id) => page.locator(`aside [data-order="${id}"]`).first(),
     async drag(id, to, { drop = true } = {}) {
-      const from = await t.row(id).boundingBox();
+      // The list to review can still appear above and push the row down, and the press would miss it.
+      let from = await t.row(id).boundingBox();
+      for (let still = 0; still < 4; ) {
+        await page.waitForTimeout(100);
+        const now = await t.row(id).boundingBox();
+        still = now.y === from.y ? still + 1 : 0;
+        from = now;
+      }
       await page.mouse.move(from.x + 60, from.y + 12);
       await page.mouse.down();
       await page.mouse.move(from.x + 60, from.y + 22, { steps: 3 });
