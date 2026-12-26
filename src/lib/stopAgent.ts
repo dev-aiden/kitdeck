@@ -72,14 +72,19 @@ export function onlyCommandRuns(screen: string): boolean {
 }
 const ASKS_AGAIN = /ctrl\+x ctrl\+k again to stop/;
 
-/** Its own keys for stopping them. It wants them twice, and says so. */
+/**
+ * Claude Code's own keys for stopping its subagents, whether or not it has any: without one it only says so.
+ * It wants the keys twice, and asks for it.
+ */
 async function stopHelpers(sessionId: string): Promise<void> {
-  await writeSession(sessionId, "\x18\x0b");
-  for (let i = 0; i < 12; i++) {
-    await wait(100);
-    if (!ASKS_AGAIN.test(terminalText(sessionId))) continue;
+  for (let i = 0; i < 2; i++) {
+    // They must not answer a question that has appeared meanwhile.
+    if (readQuestion(terminalText(sessionId), "claude")) return;
     await writeSession(sessionId, "\x18\x0b");
-    return;
+    for (let n = 0; i === 0 && !ASKS_AGAIN.test(terminalText(sessionId)); n++) {
+      if (n === 12) return;
+      await wait(100);
+    }
   }
 }
 
@@ -108,5 +113,7 @@ export async function stopAgent(sessionId: string, cli: ReplyCli, asked: string[
     await writeSession(sessionId, "\x03");
     return back;
   }
+  // Esc stops only Claude Code itself: subagents it has just started would go on.
+  if (cli === "claude") await stopHelpers(sessionId);
   return null;
 }

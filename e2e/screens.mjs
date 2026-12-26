@@ -345,6 +345,15 @@ await Promise.all([
     await t.page.evaluate(() => window.__demo.out("s3", "ctrl+x ctrl+k again to stop background agents\r\n"));
     t.ok("and says so again when asked", await until(async () => (await keys()) === 2), await t.calls("write_session"));
   }),
+  test("stop-both", { setup: `window.__demo.metas[2].status.status = "working"; window.__demo.screens.s3 = "❯ go\\r\\n⏺ 2 background agents launched\\r\\n✳ Thinking… (3s)\\r\\n${"─".repeat(40)}\\r\\n❯ \\r\\n${"─".repeat(40)}\\r\\n  ⏸ manual mode on\\r\\n";` }, async (t) => {
+    await t.row("s3").click();
+    await t.button(EN.chat).click();
+    await t.button("Stop").click();
+    const keys = async () => (await t.calls("write_session")).map((c) => c.data).filter((d) => d === "\x18\x0b" || d === "\x1b");
+    t.ok("stops Claude Code, then its agents", await until(async () => (await keys()).join() === "\x1b,\x18\x0b"), await keys());
+    await t.page.evaluate(() => window.__demo.out("s3", "ctrl+x ctrl+k again to stop background agents\r\n"));
+    t.ok("and says so again when asked", await until(async () => (await keys()).length === 3), await keys());
+  }),
   test("stop-command", { setup: `window.__demo.metas[2].status.status = "working"; window.__demo.screens.s3 = "❯ go\\r\\n⏺ Started\\r\\n✻ Churned for 1s · done 10:40 PM · 1 shell still running\\r\\n${"─".repeat(40)}\\r\\n❯ \\r\\n${"─".repeat(40)}\\r\\n  ⏸ manual mode on\\r\\n";` }, async (t) => {
     await t.row("s3").click();
     await t.button(EN.chat).click();

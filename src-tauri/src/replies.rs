@@ -620,7 +620,9 @@ fn read_helper(path: &Path, parse: fn(&Value) -> Vec<Entry>, helper: Helper) -> 
             .or_else(|| (line["type"] == "turn_context").then(|| text_at(&line["payload"], "model"))?);
         reader.add(line, parse);
     }
-    let at = lines.iter().find_map(|l| text_at(l, "timestamp"));
+    // Claude Code first copies notes of the main conversation, with their old times.
+    let begins = lines.iter().position(|l| l["type"] == "user").unwrap_or(0);
+    let at = lines[begins.min(lines.len())..].iter().find_map(|l| text_at(l, "timestamp"));
     // Stopped by the user, it ends without an answer.
     let stopped = lines
         .iter()
@@ -1317,8 +1319,10 @@ mod tests {
         let stop = claude_user(json!([{"type":"text","text":"[Request interrupted by user for tool use]"}]));
         write(&helper, &[at(3, claude_user(json!("look"))), at(5, call.clone()), at(6, stop.clone())]);
         assert!(read().helpers[0].done);
-        write(&helper, &[at(3, claude_user(json!("look"))), at(6, stop), at(7, call)]);
+        let note = at(1, json!({"type":"attachment"}));
+        write(&helper, &[note, at(3, claude_user(json!("look"))), at(6, stop), at(7, call)]);
         assert!(!read().helpers[0].done);
+        assert_eq!(read().helpers[0].at.as_deref(), Some("2026-12-22T00:00:03.000Z"));
         fs::remove_dir_all(root).unwrap();
     }
 
