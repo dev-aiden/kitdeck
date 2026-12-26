@@ -200,6 +200,11 @@ impl DaemonClient {
             *guard = Some(establish_connection(app.clone())?);
         }
 
+        // Whatever has come by now answers nothing that is still waited for.
+        if let Some(conn) = guard.as_ref() {
+            while conn.reply_rx.try_recv().is_ok() {}
+        }
+
         let payload = format!(
             "{}\n",
             serde_json::to_string(req).map_err(|e| e.to_string())?
@@ -229,11 +234,64 @@ impl DaemonClient {
         }
 
         let conn = guard.as_mut().ok_or("Daemon connection unavailable")?;
-        let resp = conn
-            .reply_rx
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "reynr:daemon-timeout".to_string())?;
-        Ok(Some(resp))
+        reply_to(req, &conn.reply_rx, Duration::from_secs(5)).map(Some)
+    }
+}
+
+/// The daemon answers in order, but not only what is waited for: one that came too late, or that a key
+/// was typed into a task that is gone. Taken for the answer, it would shift all that follow by one.
+fn reply_to(req: &DaemonRequest, replies: &Receiver<DaemonResponse>, patience: Duration) -> Result<DaemonResponse, String> {
+    let end = Instant::now() + patience;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        let reply = replies.recv_timeout(left).map_err(|_| "reynr:daemon-timeout".to_string())?;
+        if answers(req, &reply) {
+            return Ok(reply);
+        }
+    }
+}
+
+fn answers(req: &DaemonRequest, reply: &DaemonResponse) -> bool {
+    use DaemonRequest as Q;
+    use DaemonResponse as A;
+    match (req, reply) {
+        // Older daemons say this about a key for a task that was closed.
+        (Q::Attach { session_id } | Q::Submit { session_id, .. } | Q::Prompt { session_id, .. }, A::Error { error }) => {
+            error.strip_prefix("Session not found: ").is_none_or(|id| id == session_id)
+        }
+        (_, A::Error { error }) => !error.starts_with("Session not found: "),
+        (Q::ListSessions | Q::ListInterrupted | Q::TakeInterrupted { .. }, _) => matches!(reply, A::Sessions { .. }),
+        (Q::Attach { session_id: asked }, _) => matches!(reply, A::Replay { session_id, .. } if session_id == asked),
+        (Q::Collab { .. }, _) => matches!(reply, A::Collab { .. }),
+        (Q::Board { .. }, _) => matches!(reply, A::Board { .. }),
+        _ => matches!(reply, A::Ok { .. }),
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_nobody_waits_for_is_not_taken_for_the_next_one() {
+        let (tx, rx) = mpsc::channel();
+        let prompt = DaemonRequest::Prompt { session_id: "a".into(), text: "hi".into(), guide: false, after_draft: false };
+        let short = Duration::from_millis(50);
+        tx.send(DaemonResponse::Error { error: "Session not found: closed".into() }).unwrap();
+        tx.send(DaemonResponse::Sessions { sessions: vec![] }).unwrap();
+        tx.send(DaemonResponse::Ok { message: None }).unwrap();
+        assert!(matches!(reply_to(&prompt, &rx, short), Ok(DaemonResponse::Ok { .. })));
+
+        tx.send(DaemonResponse::Ok { message: None }).unwrap();
+        tx.send(DaemonResponse::Sessions { sessions: vec![] }).unwrap();
+        assert!(matches!(reply_to(&DaemonRequest::ListSessions, &rx, short), Ok(DaemonResponse::Sessions { .. })));
+
+        // Its own errors are still told.
+        tx.send(DaemonResponse::Error { error: "reynr:prompt-draft".into() }).unwrap();
+        assert!(matches!(reply_to(&prompt, &rx, short), Ok(DaemonResponse::Error { .. })));
+        tx.send(DaemonResponse::Error { error: "Session not found: a".into() }).unwrap();
+        assert!(matches!(reply_to(&prompt, &rx, short), Ok(DaemonResponse::Error { .. })));
+        assert_eq!(reply_to(&prompt, &rx, short).unwrap_err(), "reynr:daemon-timeout");
     }
 }
 
