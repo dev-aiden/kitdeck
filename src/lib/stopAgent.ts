@@ -59,6 +59,30 @@ export async function clearPutBack(sessionId: string, cli: ReplyCli, asked: stri
   return back;
 }
 
+/** Whether Claude Code has answered and only waits for its subagents, which its Esc does not stop. */
+export const waitsForHelpers = (screen: string): boolean =>
+  /^\s*\S\s+Waiting for \d+ background agents? to finish/m.test(screen.split("\n").slice(-30).join("\n"));
+/** Whether it has answered and only a command it started goes on, which neither its Esc nor those keys stop. */
+export function onlyCommandRuns(screen: string): boolean {
+  const lines = screen.split("\n");
+  const box = lines.flatMap((l, i) => (RULE.test(l) ? [i] : [])).at(-2);
+  // Below its last line there may be one more with a hint.
+  const above = lines.slice(0, box).filter((l) => l.trim()).slice(-2);
+  return box !== undefined && above.some((l) => /^\s*\S\s+\S+ for .* · \d+ shells? still running\s*$/.test(l));
+}
+const ASKS_AGAIN = /ctrl\+x ctrl\+k again to stop/;
+
+/** Its own keys for stopping them. It wants them twice, and says so. */
+async function stopHelpers(sessionId: string): Promise<void> {
+  await writeSession(sessionId, "\x18\x0b");
+  for (let i = 0; i < 12; i++) {
+    await wait(100);
+    if (!ASKS_AGAIN.test(terminalText(sessionId))) continue;
+    await writeSession(sessionId, "\x18\x0b");
+    return;
+  }
+}
+
 /**
  * Stops what the agent does, as its own key would. Returns the message Claude Code or omp puts back into
  * its box when it had not begun to answer: left there, the next message would be added to it.
@@ -67,6 +91,10 @@ export async function stopAgent(sessionId: string, cli: ReplyCli, asked: string[
   // Its key could answer a question that has just appeared.
   const screen = terminalText(sessionId);
   if (readQuestion(screen, cli)) return null;
+  if (cli === "claude" && waitsForHelpers(screen)) {
+    await stopHelpers(sessionId);
+    return null;
+  }
   const empty = boxIsEmpty(sessionId, cli);
   // Copilot goes on after Esc.
   await writeSession(sessionId, cli === "copilot" ? "\x03" : "\x1b");

@@ -322,6 +322,35 @@ await Promise.all([
     })
   ),
 
+  test("notices", {}, async (t) => {
+    const open = (button) => button.evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    });
+    const notice = t.page.getByText("Restored 3 background session(s)");
+    await notice.waitFor();
+    await t.row("s3").click();
+    for (const name of [EN.chat, "Terminal"]) t.ok(`leaves ${name} free`, await open(t.button(name)));
+    await t.page.getByRole("button", { name: /^shop: / }).click();
+    const dialog = t.page.locator(".reynr-overlay");
+    for (const name of ["Plan", "Edit roles", "Close"]) t.ok(`leaves ${name} in a dialog free`, await open(dialog.getByRole("button", { name, exact: true }).first()));
+    t.ok("is still there", await notice.isVisible());
+  }),
+  test("stop-helpers", { setup: `window.__demo.metas[2].status.status = "working"; window.__demo.screens.s3 = "❯ go\\r\\n⏺ Started\\r\\n✻ Waiting for 2 background agents to finish\\r\\n${"─".repeat(40)}\\r\\n❯ \\r\\n${"─".repeat(40)}\\r\\n  ⏸ manual mode on\\r\\n";` }, async (t) => {
+    await t.row("s3").click();
+    await t.button(EN.chat).click();
+    await t.button("Stop").click();
+    const keys = async () => (await t.calls("write_session")).map((c) => c.data).filter((d) => d === "\x18\x0b" || d === "\x1b").length;
+    t.ok("asks Claude Code to stop its agents", await until(async () => (await keys()) === 1), await t.calls("write_session"));
+    await t.page.evaluate(() => window.__demo.out("s3", "ctrl+x ctrl+k again to stop background agents\r\n"));
+    t.ok("and says so again when asked", await until(async () => (await keys()) === 2), await t.calls("write_session"));
+  }),
+  test("stop-command", { setup: `window.__demo.metas[2].status.status = "working"; window.__demo.screens.s3 = "❯ go\\r\\n⏺ Started\\r\\n✻ Churned for 1s · done 10:40 PM · 1 shell still running\\r\\n${"─".repeat(40)}\\r\\n❯ \\r\\n${"─".repeat(40)}\\r\\n  ⏸ manual mode on\\r\\n";` }, async (t) => {
+    await t.row("s3").click();
+    await t.button(EN.chat).click();
+    await t.page.getByLabel(EN.box).waitFor();
+    t.ok("has no button to stop what it cannot stop", await until(async () => !(await t.page.getByRole("button", { name: "Stop", exact: true }).filter({ visible: true }).count())));
+  }),
   test("chat-keys", { setup: `window.__demo.metas[2].status.status = "working";` }, async (t) => {
     const { page, ok } = t;
     await chat(t, EN, "working");

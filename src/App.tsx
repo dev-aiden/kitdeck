@@ -2630,10 +2630,10 @@ export default function App() {
         <ConfirmDialog lang={settings.language} ask={confirmation} onClose={() => setConfirmation(null)} />
       )}
 
-      {/* At the top, where they cover neither what is typed nor the commit buttons. */}
+      {/* At the top, where they cover neither buttons nor what is typed. Beside an open dialog, see index.css. */}
       <div
         role="status"
-        className="fixed top-2 inset-x-0 z-50 px-4 flex flex-col items-center gap-2 pointer-events-none"
+        className="reynr-notices fixed top-32 inset-x-0 z-50 px-4 flex flex-col items-center gap-2 pointer-events-none"
       >
         {toasts.map((toast) => {
           const opens = sessions.some((s) => s.id === toast.sessionId);

@@ -621,7 +621,12 @@ fn read_helper(path: &Path, parse: fn(&Value) -> Vec<Entry>, helper: Helper) -> 
         reader.add(line, parse);
     }
     let at = lines.iter().find_map(|l| text_at(l, "timestamp"));
-    reader.into_helper(Helper { model: model.or(helper.model.clone()), at, ..helper })
+    // Stopped by the user, it ends without an answer.
+    let stopped = lines
+        .iter()
+        .rfind(|l| l["type"] == "user" || l["type"] == "assistant")
+        .is_some_and(|l| l["message"]["content"][0]["text"].as_str().is_some_and(|t| t.starts_with("[Request interrupted")));
+    reader.into_helper(Helper { model: model.or(helper.model.clone()), at, done: helper.done || stopped, ..helper })
 }
 
 /// Claude Code: `<conversation>/subagents/agent-*.jsonl`, each with a `.meta.json` beside it.
@@ -1306,8 +1311,14 @@ mod tests {
 
         let mut end = claude_says(json!([{"type":"text","text":"끝"}]));
         end["message"]["stop_reason"] = json!("end_turn");
-        write(&helper, &[at(3, claude_user(json!("look"))), at(5, call), at(7, end)]);
+        write(&helper, &[at(3, claude_user(json!("look"))), at(5, call.clone()), at(7, end)]);
         assert!(read().helpers[0].done);
+
+        let stop = claude_user(json!([{"type":"text","text":"[Request interrupted by user for tool use]"}]));
+        write(&helper, &[at(3, claude_user(json!("look"))), at(5, call.clone()), at(6, stop.clone())]);
+        assert!(read().helpers[0].done);
+        write(&helper, &[at(3, claude_user(json!("look"))), at(6, stop), at(7, call)]);
+        assert!(!read().helpers[0].done);
         fs::remove_dir_all(root).unwrap();
     }
 

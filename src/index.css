@@ -214,6 +214,15 @@ button:disabled {
  * Popups. No blur behind and no transform: macOS then draws the text at a lower resolution,
  * which leaves it smeared.
  */
+/* The buttons of a dialog are where notices are otherwise. */
+body:has(.reynr-overlay) .reynr-notices {
+  top: auto;
+  bottom: 0.75rem;
+  right: auto;
+  width: 17rem;
+  padding-inline: 0.75rem;
+}
+
 .reynr-overlay {
   background: rgb(0 0 0 / 0.6);
   animation: reynr-fade 0.14s ease-out;

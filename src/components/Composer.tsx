@@ -5,10 +5,10 @@ import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
 import { renewLabel } from "./RenewDialog";
 import { backendMessage } from "../lib/backend";
-import { clearPutBack, stopAgent } from "../lib/stopAgent";
+import { clearPutBack, onlyCommandRuns, stopAgent } from "../lib/stopAgent";
 import { isMacOS, mayBeStarting, oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
 import { useSlashMenu } from "../lib/useSlashMenu";
-import { screenLines, suggestedMessage, type ReplyCli } from "../lib/terminalText";
+import { screenLines, suggestedMessage, terminalText, type ReplyCli } from "../lib/terminalText";
 import { closeList } from "../lib/commandNotes";
 import { SlashList } from "./SlashList";
 import { noteSent } from "../lib/undone";
@@ -265,7 +265,16 @@ export function Composer({
     boxRef.current?.focus();
   };
 
-  const canStop = status === "working" && text.trim() === "" && !sending;
+  const [nothingToStop, setNothingToStop] = useState(false);
+  const looks = cli === "claude" && inFront && status === "working";
+  useEffect(() => {
+    if (!looks) return setNothingToStop(false);
+    const look = () => setNothingToStop(onlyCommandRuns(terminalText(sessionId)));
+    look();
+    const timer = setInterval(look, 700);
+    return () => clearInterval(timer);
+  }, [looks, sessionId]);
+  const canStop = status === "working" && !nothingToStop && text.trim() === "" && !sending;
 
   // With a Korean input method WebKit can report Enter as a key of the input method (229), which
   // looks like finishing a syllable. If it then breaks the line, it was meant to send.

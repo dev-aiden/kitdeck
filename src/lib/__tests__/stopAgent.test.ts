@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { claudeBox, handedBack, ompBox, ompHandedBack } from "../stopAgent";
+import { claudeBox, handedBack, ompBox, ompHandedBack, onlyCommandRuns, waitsForHelpers } from "../stopAgent";
 
 const rule = "─".repeat(60);
 
@@ -28,4 +28,16 @@ it("knows a message omp put back, also when only its end is shown", () => {
   expect(ompHandedBack(box(long.split("\n").slice(14).join("\n")), [long])).toBe(long);
   // Text of the user.
   expect(ompHandedBack(box("30번째 줄"), [long])).toBeUndefined();
+});
+
+it("knows what is left running after Claude Code has answered", () => {
+  const screen = (last: string) => `❯ go\n⏺ Started\n${last}\n${rule}\n❯\n${rule}\n  ⏸ manual mode on · ↓ to manage`;
+  const helpers = screen("✻ Waiting for 2 background agents to finish");
+  const command = screen("✻ Churned for 1s · done 오후 10:40 · 1 shell still running");
+  expect([waitsForHelpers(helpers), onlyCommandRuns(helpers)]).toEqual([true, false]);
+  expect([waitsForHelpers(command), onlyCommandRuns(command)]).toEqual([false, true]);
+  // Already at the next instruction.
+  const next = screen("✻ Churned for 1s · done 오후 10:40 · 1 shell still running\n❯ next\n✳ Thinking… (3s)");
+  expect(onlyCommandRuns(next)).toBe(false);
+  expect(waitsForHelpers(screen("✳ Thinking… (3s)"))).toBe(false);
 });
