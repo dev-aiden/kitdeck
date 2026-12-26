@@ -545,7 +545,7 @@ const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`
 /**
  * Keeps the same words in view when text above them changes size or more is put in front: the end
  * if the end was in view, else what is at the top. The agent's question leaves little room, so then
- * the start of what was asked last stays in view, unless the answer so far is longer than the page. While `follow` is set the end
+ * the start of what was asked last stays in view, unless the answer so far would not fit in the page without the question. While `follow` is set the end
  * stays in view as the answer grows, until the reader scrolls up, and again once they are back there.
  *
  * The files an answer changed come in after the chat is shown. WebKit does not make up for text that
@@ -574,6 +574,8 @@ function useReadingPlace(
   const anchor = useRef<{ part: Element; y: number } | null>(null);
   const size = useRef("");
   const lastTop = useRef(0);
+  /** The most room the page had in a window of this height, so without the agent's question. */
+  const room = useRef({ of: 0, px: 0 });
   const note = useCallback(() => {
     const page = ref.current;
     if (!page || page.clientHeight === 0) return;
@@ -615,14 +617,16 @@ function useReadingPlace(
     const page = ref.current;
     if (!page?.firstElementChild) return;
     size.current = "";
-    /** Goes back up to what was asked last, if the whole answer so far fits below it. */
+    /** Goes back up to what was asked last, if it was in view together with the end before the question came. */
     const showAsked = () => {
       const start = [...page.querySelectorAll("article")].pop();
-      if (start && start.getBoundingClientRect().height - TURN_END_PX <= page.clientHeight) page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
+      if (start && start.getBoundingClientRect().height - TURN_END_PX <= room.current.px) page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
     };
     const watch = new ResizeObserver(() => {
       if (page.clientHeight === 0) return;
       const now = sizeOf(page);
+      if (room.current.of !== window.innerHeight) room.current = { of: window.innerHeight, px: 0 };
+      room.current.px = Math.max(room.current.px, page.clientHeight);
       // The reader may have scrolled without the page having been told yet.
       if (actedAt(inputAt.current) && Math.abs(page.scrollTop - lastTop.current) > 2) onScroll.current();
       if (opened.current && Date.now() < opened.current.until) {

@@ -479,6 +479,24 @@ await Promise.all([
     ok("is at the end of the answer to what was just sent", (await left()) < 3, await left());
   }),
 
+  // The question of the agent leaves little room: a turn that was in view as a whole keeps its start in view.
+  test("chat-question-room", { setup: `window.__demo.metas[2].status.status = "working"; const at = new Date().toISOString(); window.__demo.talk = [{ prompt: "Earlier", reply: "words\\n\\n".repeat(30), at: new Date(1767000000000).toISOString(), ended: at, from: 0, tools: 0, steps: [], helpers: [] }]; window.__ask = (n) => { window.__demo.talk = [window.__demo.talk[0], { prompt: "Sort them", reply: "", at, ended: null, from: 1, tools: n, steps: Array.from({ length: n }, (_, i) => ({ kind: "other", label: "Tool", detail: "step " + (i + 1), failed: false, at, ended: null })), helpers: [] }]; };` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN, "working");
+    const see = () => page.evaluate(() => { const b = document.querySelector(".reynr-chat"), a = [...b.querySelectorAll("article")].pop(); return { height: b.clientHeight, turn: Math.round(a.getBoundingClientRect().height), top: Math.round(a.getBoundingClientRect().top - b.getBoundingClientRect().top), left: Math.round(b.scrollHeight - b.scrollTop - b.clientHeight) }; });
+    await page.evaluate(() => window.__ask(8));
+    await page.getByText("8 tools").first().waitFor();
+    await page.waitForTimeout(500);
+    const before = await see();
+    ok("the turn fits before the question", before.turn < before.height && before.left < 3, before);
+    await page.evaluate(() => { window.__demo.status("s3", "blocked"); window.__demo.out("s3", "\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n Bash command\r\n\r\n   curl --version > a.txt\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. Yes, and always allow access to demo from this project\r\n   3. Yes, and switch to auto mode\r\n   4. No\r\n\r\n Esc to cancel · Tab to amend"); });
+    await page.getByRole("alert").filter({ visible: true }).first().waitFor();
+    await page.waitForTimeout(700);
+    const asks = await see();
+    ok("then there is less room than it needs", asks.height < asks.turn - 48, asks);
+    ok("what was asked stays in view", asks.top >= -3, asks);
+  }),
+
   // On a slow computer the page can grow after the reader scrolled up but before the app is told of it.
   test("chat-late-scroll", { setup: `window.__demo.metas[2].status.status = "working"; const at = new Date().toISOString(); window.__grow = (n) => { window.__demo.talk = [{ prompt: "Sort them", reply: "", at, ended: null, from: 1, tools: n, steps: Array.from({ length: n }, (_, i) => ({ kind: "other", label: "Tool", detail: "step " + (i + 1), failed: false, at, ended: null })), helpers: [] }]; }; __grow(60);
     window.addEventListener("scroll", (e) => { if (!window.__late || e.late) return; e.stopImmediatePropagation(); const to = e.target; setTimeout(() => to.dispatchEvent(Object.assign(new Event("scroll"), { late: true })), 300); }, true);` }, async (t) => {
