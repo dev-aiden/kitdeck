@@ -720,6 +720,53 @@ await Promise.all([
     await t.look?.("answer-tags");
   }),
 
+  // The browser only draws the numbers and marks of lists, so they are not in what it copies.
+  test("copy", { setup: `window.__demo.talk = [{ prompt: "List", reply: ${JSON.stringify("Intro **bold**\n\n3. first `code`\n4. second\n   - inner\n   - other\n5. third\n\n- dot\n- [x] done\n- [ ] open\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> quoted\n\n```js\nconst a = 1;\n  b();\n```\n\nEnd")}, at: "2026-09-23T10:00:00Z", steps: [], more_steps: 0 }];` }, async (t) => {
+    const { page, ok } = t;
+    await t.row("s3").click();
+    await t.button("Chat").click();
+    const prose = page.locator(".reynr-prose").filter({ visible: true }).first();
+    await prose.locator("pre").waitFor();
+    await page.waitForTimeout(300);
+    const copied = (pick) => page.evaluate((how) => {
+      const box = [...document.querySelectorAll(".reynr-prose")].find((e) => e.clientHeight);
+      const items = [...box.querySelectorAll("ol > li")];
+      const letters = (e) => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); const all = []; while (w.nextNode()) all.push(w.currentNode); return all; };
+      const range = document.createRange();
+      if (how === "all") range.selectNodeContents(box);
+      if (how === "items") { range.setStart(letters(items[0])[0], 0); range.setEnd(letters(items[1])[0], 6); }
+      if (how === "middle") { range.setStart(letters(items[0])[0], 2); range.setEnd(letters(items[2])[0], 5); }
+      if (how === "one") { range.setStart(letters(items[1])[0], 0); range.setEnd(letters(items[1])[0], 6); }
+      const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+      const data = new DataTransfer();
+      const event = new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true });
+      box.dispatchEvent(event);
+      return { text: data.getData("text/plain") || s.toString(), html: data.getData("text/html") };
+    }, pick);
+    const all = await copied("all");
+    ok("numbers, marks, boxes, columns and code", all.text === "Intro bold\n\n3. first code\n4. second\n   - inner\n   - other\n5. third\n\n- dot\n- [x] done\n- [ ] open\n\na\tb\n1\t2\n\n> quoted\n\nconst a = 1;\n  b();\n\nEnd", all.text);
+    const items = await copied("items");
+    ok("a part of a list", items.text === "3. first code\n4. second", items.text);
+    ok("formatted text keeps the list", /^<ol start="3"><li>/.test(items.html), items.html);
+    ok("from the middle of an item", (await copied("middle")).text === "rst code\n4. second\n   - inner\n   - other\n5. third", (await copied("middle")).text);
+    ok("inside one item", (await copied("one")).text === "second", (await copied("one")).text);
+    // Dragged and copied the way a user does it.
+    await page.locator(".reynr-chat").filter({ visible: true }).hover();
+    await page.mouse.wheel(0, -9999);
+    await page.waitForTimeout(400);
+    const first = await prose.locator("ol > li").first().boundingBox();
+    const last = await prose.locator("ol > li").last().boundingBox();
+    await page.evaluate(() => { getSelection().removeAllRanges(); window.addEventListener("copy", (e) => (window.__copied = e.clipboardData?.getData("text/plain")), { once: true }); });
+    await page.mouse.move(first.x + 1, first.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(last.x + 20, last.y + 10, { steps: 6 });
+    await page.mouse.move(last.x + last.width - 2, last.y + 10, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.press("ControlOrMeta+c");
+    await until(async () => page.evaluate(() => window.__copied));
+    ok("dragged with the mouse", (await page.evaluate(() => window.__copied)) === "3. first code\n4. second\n   - inner\n   - other\n5. third", await page.evaluate(() => window.__copied ?? null));
+  }),
+
   // A password is not shown, so nobody sees that the keyboard is set to Korean.
   test("password", { setup: `window.__demo.screens.s3 = "$ sudo true\\r\\nPassword:";` }, async (t) => {
     const { page, ok } = t;

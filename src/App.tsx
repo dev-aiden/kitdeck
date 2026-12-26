@@ -55,6 +55,7 @@ import { closeMenu, openMenu, openMenuBelow, type MenuEntry } from "./lib/contex
 import { clampRatio, loadRatio, saveRatio, type SplitSide } from "./lib/split";
 import { saveTaskName, taskName } from "./lib/taskNames";
 import { saveMovedConversation } from "./lib/knownConversations";
+import { copyAsShown, selectedText } from "./lib/copyText";
 import { insertPath } from "./lib/drop";
 import { ContextMenu } from "./components/ContextMenu";
 import { loadCustomPresets, saveCustomPresets, type CustomPreset } from "./lib/presets";
@@ -1033,9 +1034,11 @@ export default function App() {
     const keepCursor = (e: MouseEvent) => {
       if (e.button === 2 && !(e.target as HTMLElement).closest?.("input, textarea, [contenteditable=true]")) e.preventDefault();
     };
+    window.addEventListener("copy", copyAsShown);
     window.addEventListener("contextmenu", block);
     window.addEventListener("mousedown", keepCursor, true);
     return () => {
+      window.removeEventListener("copy", copyAsShown);
       window.removeEventListener("contextmenu", block);
       window.removeEventListener("mousedown", keepCursor, true);
     };
@@ -1793,7 +1796,7 @@ export default function App() {
                 style={split && isVisible ? { flex: `${isSecondary ? 1 - ratio : ratio} 1 0%` } : undefined}
                 onContextMenu={(e) => {
                   if ((e.target as HTMLElement).closest("input, textarea, select")) return;
-                  const picked = window.getSelection()?.toString() ?? "";
+                  const picked = selectedText();
                   openMenu(e, [
                     ...(picked
                       ? ([{ label: tr(settings.language, "복사", "Copy"), onSelect: () => void navigator.clipboard.writeText(picked) }, "line"] satisfies MenuEntry[])
