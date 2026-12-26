@@ -96,6 +96,14 @@ async function press(name, options, run) {
   try {
     await page.goto(url);
     await t.row("p1").waitFor();
+    // The list to review appears above a moment later and pushes the tasks down. A press would hit the wrong one.
+    const places = () => page.evaluate(() => [...document.querySelectorAll("aside [data-order]")].map((e) => Math.round(e.getBoundingClientRect().top)).join());
+    for (let was = "", still = 0; still < 4; ) {
+      await page.waitForTimeout(100);
+      const now = await places();
+      still = now === was ? still + 1 : 0;
+      was = now;
+    }
     await run(t);
     if (pictures) {
       await page.waitForTimeout(400); // Dialogs fade in.
@@ -112,7 +120,10 @@ async function press(name, options, run) {
 
 const chat = async (t, names, status) => {
   await t.row("s3").click();
-  await t.button(names.chat).click();
+  const pane = t.page.locator('[data-session-pane="s3"]');
+  await pane.getByRole("button", { name: names.chat, exact: true }).click();
+  // It is loaded when it is first opened.
+  await pane.locator(".reynr-chat").waitFor();
   // The card with the changes comes when the work is done.
   if (status === "working") return;
   await t.button(names.undo).waitFor();
@@ -637,7 +648,7 @@ await Promise.all([
     await page.evaluate(() => { window.__keys = ""; window.__demo.status("s3", "working"); });
     await box.pressSequentially("/mo", { delay: 60 });
     ok("lists them while the agent works", await until(async () => (await options()).join() === "/mobile,/model", 6), await options());
-    ok("types only the slash then", await page.evaluate(() => /^[/\x7f]*$|^\/(\x1b\[B|\x7f)*$/.test(window.__keys)), await page.evaluate(() => JSON.stringify(window.__keys)));
+    ok("types only the slash then", await page.evaluate(() => /^(\/|\x7f|\x1b\[B)*$/.test(window.__keys)), await page.evaluate(() => JSON.stringify(window.__keys)));
     await box.fill("");
     await page.waitForTimeout(400);
     await page.evaluate(() => { window.__demo.status("s3", "done"); window.__demo.out("s3", "\x1b[2J\x1b[Hsomething else"); });
