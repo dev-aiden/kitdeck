@@ -278,7 +278,9 @@ export default function ChatPane({
     keepPlace(sessionId, lastPrompt, page);
   };
 
-  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, working, openedAt, autoTop, inputAt);
+  const onScrollRef = useRef(onScroll);
+  onScrollRef.current = onScroll;
+  const { note, hold } = useReadingPlace(scrollRef, turns.length > 0 || pending.length > 0, status === "blocked", followRef, working, openedAt, autoTop, inputAt, onScrollRef);
   const firstFrom = turns[0]?.from;
   useLayoutEffect(hold, [hold, scale, firstFrom]);
 
@@ -557,7 +559,8 @@ function useReadingPlace(
   working: boolean,
   opened: RefObject<Opened | null>,
   autoTop: RefObject<number | null>,
-  inputAt: RefObject<number>
+  inputAt: RefObject<number>,
+  onScroll: RefObject<() => void>
 ) {
   // While it works, and until the last words came, whatever makes the page longer is followed. Later
   // too, since agents in the background go on after "done", but not when the reader opens something.
@@ -620,6 +623,8 @@ function useReadingPlace(
     const watch = new ResizeObserver(() => {
       if (page.clientHeight === 0) return;
       const now = sizeOf(page);
+      // The reader may have scrolled without the page having been told yet.
+      if (actedAt(inputAt.current) && Math.abs(page.scrollTop - lastTop.current) > 2) onScroll.current();
       if (opened.current && Date.now() < opened.current.until) {
         opened.current.put();
         opened.current.top = page.scrollTop;
@@ -654,7 +659,7 @@ function useReadingPlace(
     watch.observe(page);
     watch.observe(page.firstElementChild);
     return () => watch.disconnect();
-  }, [ref, shown, note, hold, follow, opened, autoTop, inputAt]);
+  }, [ref, shown, note, hold, follow, opened, autoTop, inputAt, onScroll]);
   return { note, hold };
 }
 

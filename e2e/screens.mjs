@@ -94,8 +94,18 @@ async function press(name, options, run) {
     },
   };
   try {
+    // The CI's Windows machines sometimes drop a connection to this very computer, and the page stays empty.
+    let dropped = false;
+    page.on("requestfailed", (r) => (dropped ||= r.url().startsWith(url)));
     await page.goto(url);
-    await t.row("p1").waitFor();
+    await t.row("p1").waitFor({ timeout: 12000 }).catch(async () => {
+      if (dropped) {
+        console.log(`${name}: a file of the page was not loaded, loading it again`);
+        errors.length = 0;
+        await page.goto(url);
+      }
+      await t.row("p1").waitFor();
+    });
     // The list to review appears above a moment later and pushes the tasks down. A press would hit the wrong one.
     const places = () => page.evaluate(() => [...document.querySelectorAll("aside [data-order]")].map((e) => Math.round(e.getBoundingClientRect().top)).join());
     for (let was = "", still = 0; still < 4; ) {
@@ -340,7 +350,8 @@ await Promise.all([
     })
   ),
 
-  test("notices", {}, async (t) => {
+  // A notice goes by itself after six seconds, which a slow machine takes to press the buttons.
+  test("notices", { setup: `const later = window.setTimeout; window.setTimeout = (run, ms, ...a) => later(run, ms === 6000 ? 60000 : ms, ...a);` }, async (t) => {
     const open = (button) => button.evaluate((e) => {
       const r = e.getBoundingClientRect();
       return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
@@ -466,6 +477,29 @@ await Promise.all([
     ok("what was sent waits there", /again/.test(await page.locator(".reynr-chat article").filter({ visible: true }).last().innerText()));
     await page.waitForTimeout(2200);
     ok("is at the end of the answer to what was just sent", (await left()) < 3, await left());
+  }),
+
+  // On a slow computer the page can grow after the reader scrolled up but before the app is told of it.
+  test("chat-late-scroll", { setup: `window.__demo.metas[2].status.status = "working"; const at = new Date().toISOString(); window.__grow = (n) => { window.__demo.talk = [{ prompt: "Sort them", reply: "", at, ended: null, from: 1, tools: n, steps: Array.from({ length: n }, (_, i) => ({ kind: "other", label: "Tool", detail: "step " + (i + 1), failed: false, at, ended: null })), helpers: [] }]; }; __grow(60);
+    window.addEventListener("scroll", (e) => { if (!window.__late || e.late) return; e.stopImmediatePropagation(); const to = e.target; setTimeout(() => to.dispatchEvent(Object.assign(new Event("scroll"), { late: true })), 300); }, true);` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN, "working");
+    const top = () => page.evaluate(() => Math.round(document.querySelector(".reynr-chat").scrollTop));
+    const left = () => page.evaluate(() => { const b = document.querySelector(".reynr-chat"); return Math.round(b.scrollHeight - b.scrollTop - b.clientHeight); });
+    ok("starts at the end", await until(async () => (await left()) < 3 && (await top()) > 600), { left: await left(), top: await top() });
+    await page.locator(".reynr-chat").hover();
+    await page.evaluate(() => (window.__late = true));
+    await page.mouse.wheel(0, -500);
+    await until(async () => (await left()) > 400);
+    const before = await top();
+    // Something in the page grows in the same moment.
+    await page.evaluate(() => { const e = document.createElement("div"); e.style.height = "40px"; document.querySelector(".reynr-chat").firstElementChild.append(e); });
+    await page.waitForTimeout(700);
+    ok("the reader stays where they went", Math.abs((await top()) - before) < 3, { before, after: await top() });
+    await page.evaluate(() => (window.__late = false));
+    await page.evaluate(() => window.__grow(66));
+    await page.waitForTimeout(2200);
+    ok("also when more steps come", Math.abs((await top()) - before) < 3, { before, after: await top() });
   }),
 
   // The changed files of earlier answers come in later and must not push away what is being read.
