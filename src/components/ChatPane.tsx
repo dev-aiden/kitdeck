@@ -230,12 +230,39 @@ export default function ChatPane({
   useEffect(() => {
     // Only what can scroll the page: a click on a task or the Enter that sends moves nothing by itself.
     const inPage = (e: Event) => Boolean(scrollRef.current?.contains(e.target as Node | null));
+    // The page may stand still before it moves, so the time counts from when it is drawn again.
+    let drawn = 0;
+    const acts = () => {
+      inputAt.current = Date.now();
+      cancelAnimationFrame(drawn);
+      const again = (frames: number) => {
+        drawn = requestAnimationFrame(() => {
+          if (inputAt.current === Infinity) return;
+          inputAt.current = Date.now();
+          if (frames > 1) again(frames - 1);
+        });
+      };
+      again(2);
+    };
     const now = (e: Event) => {
-      if (inputAt.current !== Infinity && inPage(e)) inputAt.current = Date.now();
+      if (inputAt.current !== Infinity && inPage(e)) acts();
+      const page = scrollRef.current;
+      if (!page || !followRef.current || !inPage(e) || !(e instanceof WheelEvent) || e.deltaY >= 0 || e.ctrlKey) return;
+      // The page moves later than it is told, and must not be sent to its end before that.
+      // WebKit may also have moved it already, so it is compared with the end, where it was.
+      const end = page.scrollHeight - page.clientHeight;
+      followRef.current = false;
+      const look = () => {
+        if (followRef.current || page.scrollTop < end - 2) return;
+        // It was for something else, such as a list inside the page.
+        followRef.current = true;
+        page.scrollTop = page.scrollHeight;
+      };
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(look, 300)));
     };
     const key = (e: KeyboardEvent) => {
       const writes = (e.target as Element | null)?.closest?.("textarea, input");
-      if (!writes && SCROLL_KEYS.has(e.key) && inputAt.current !== Infinity) inputAt.current = Date.now();
+      if (!writes && SCROLL_KEYS.has(e.key) && inputAt.current !== Infinity) acts();
     };
     const down = (e: Event) => {
       if (inPage(e)) inputAt.current = Infinity;
@@ -252,6 +279,7 @@ export default function ChatPane({
     events.forEach(([name, act]) => window.addEventListener(name, act, on));
     window.addEventListener("keydown", key, on);
     return () => {
+      cancelAnimationFrame(drawn);
       events.forEach(([name, act]) => window.removeEventListener(name, act, on));
       window.removeEventListener("keydown", key, on);
     };

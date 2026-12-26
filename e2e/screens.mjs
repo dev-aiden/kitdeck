@@ -439,9 +439,9 @@ await Promise.all([
     // At the end, and the answer comes while another task is shown.
     await page.locator(".reynr-chat").hover();
     await page.mouse.wheel(0, 99999);
-    await page.waitForTimeout(500);
     const left = () => page.evaluate(() => { const b = document.querySelector(".reynr-chat"); return b.scrollHeight - b.scrollTop - b.clientHeight; });
-    ok("was at the end", (await left()) < 3, await left());
+    ok("was at the end", await until(async () => (await left()) < 3), await left());
+    await page.waitForTimeout(500);
     for (const what of ["more of the answer", "a question with its answer"]) {
       await t.row("d1").click();
       await page.waitForTimeout(400);
@@ -535,6 +535,22 @@ await Promise.all([
     await page.evaluate(() => window.__grow(66));
     await page.waitForTimeout(2200);
     ok("also when more steps come", Math.abs((await top()) - before) < 3, { before, after: await top() });
+    // The page stands still for longer than a scroll takes, and then grows at once.
+    await page.evaluate(() => { const b = document.querySelector(".reynr-chat"); b.scrollTop = b.scrollHeight; });
+    await page.mouse.wheel(0, 9999);
+    ok("goes to the end again", await until(async () => (await left()) < 3), await left());
+    await page.evaluate(() => {
+      window.addEventListener("wheel", () => {
+        const until = Date.now() + 900;
+        while (Date.now() < until);
+        const e = document.createElement("div");
+        e.style.height = "40px";
+        document.querySelector(".reynr-chat").firstElementChild.append(e);
+      }, { once: true });
+    });
+    await page.mouse.wheel(0, -500);
+    await page.waitForTimeout(2200);
+    ok("a scroll counts also after the page stood still", (await left()) > 400, await left());
   }),
 
   // The changed files of earlier answers come in later and must not push away what is being read.
