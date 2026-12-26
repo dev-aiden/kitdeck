@@ -2,7 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
 import type { CliId } from "../clis";
 import { addBelow, matching, readSlashMenu } from "../slashMenu";
-import { boxIsEmpty, registerTerminal } from "../terminalText";
+import { boxIsEmpty, registerTerminal, suggestionOf } from "../terminalText";
 // Screens of Claude Code 2.1.358, Codex 0.180, Copilot 1.0 and omp, with the look of the text in braces.
 import fullScreen from "./screens/fullScreen.json";
 import boxes from "./screens/boxes.json";
@@ -38,6 +38,7 @@ function draw(lines: string[]) {
             getChars: () => text,
             isDim: () => look.includes("dim"),
             isInverse: () => look.includes("inv"),
+            getWidth: () => 1,
             isFgPalette: () => false,
             isFgRGB: () => color !== undefined,
             getFgColor: () => parseInt(color ?? "0", 16),
@@ -122,4 +123,27 @@ it("searches a list that was read before", () => {
   const items = ["add-dir", "memory", "cave:more", "mobile", "remove"].map((name) => ({ name, about: "" }));
   expect(matching(items, "/mo").map((i) => i.name)).toEqual(["cave:more", "mobile", "memory", "remove"].filter((n) => n.includes("mo")));
   expect(matching(items, "/").length).toBe(5);
+});
+
+// omp 19.8.14: its prediction is grey, text of the user is white or black. Measured in four themes.
+describe("a prediction of omp", () => {
+  const see = (text: string, color: string, cursorX = 3, cols = 40) => {
+    const term = draw(["{#00b4ff} π > main", `{#00b4ff}╰─ {${color}}${text}`]);
+    Object.assign(term, { cols });
+    Object.assign(term.buffer.active, { cursorX, cursorY: 1 });
+    const done = registerTerminal("s", term);
+    const seen = [boxIsEmpty("s", "omp"), suggestionOf("s", "omp")];
+    done();
+    return seen;
+  };
+  it("is offered, and leaves the box empty", () => {
+    for (const grey of ["#8d94a3", "#8f97a5", "#6d6d6d"]) expect(see("Add a test too", grey)).toEqual([true, "Add a test too"]);
+  });
+  it("is not taken for text of the user, also with the cursor before that", () => {
+    for (const own of ["#e5e5e7", "#000000", "#00ff88"]) expect(see("Add a test too", own)).toEqual([false, null]);
+    expect(see("Add a test too", "#8d94a3", 9)).toEqual([false, null]);
+  });
+  it("is not offered when its end is cut off", () => {
+    expect(see("Add a test too", "#8d94a3", 3, 17)).toEqual([true, null]);
+  });
 });

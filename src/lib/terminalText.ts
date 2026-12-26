@@ -53,6 +53,38 @@ function isFaint(cell: IBufferCell): boolean {
 }
 
 /**
+ * What omp predicts as the next message, or null. It stands in the empty box in a grey of its own with
+ * the cursor before it; text of the user is black or white. The colour of the frame says nothing, it
+ * goes with how much omp thinks. `whole` is false when the end was cut off at the edge.
+ */
+export function ompPrediction(sessionId: string): { text: string; whole: boolean } | null {
+  const term = terminals.get(sessionId);
+  const buffer = term?.buffer.active;
+  const box = boxText(screenLines(sessionId), "omp");
+  if (!term || !buffer || !box?.text || buffer.cursorX !== 3 || buffer.cursorY !== box.row) return null;
+  const line = buffer.getLine(buffer.baseY + box.row);
+  let end = 0;
+  for (let x = 3; line && x < line.length; x++) {
+    const cell = line.getCell(x);
+    if (!cell?.getChars().trim()) continue;
+    const color = cell.getFgColor();
+    const parts = [color >> 16, (color >> 8) & 255, color & 255];
+    const grey = cell.isFgRGB() && Math.min(...parts) >= 0x50 && Math.max(...parts) <= 0xc0 && Math.max(...parts) - Math.min(...parts) <= 40;
+    if (!grey) return null;
+    end = x + Math.max(1, cell.getWidth());
+  }
+  // A wide letter leaves the last column free.
+  return end > 0 ? { text: box.text, whole: end < term.cols - 1 } : null;
+}
+
+/** The next message a CLI suggests in its empty box. Codex and Copilot suggest none. */
+export function suggestionOf(sessionId: string, cli: CliId): string | null {
+  if (cli === "claude") return suggestedMessage(sessionId);
+  const prediction = cli === "omp" ? ompPrediction(sessionId) : null;
+  return prediction?.whole ? prediction.text : null;
+}
+
+/**
  * The next message Claude Code suggests in its empty box, or null. It is drawn faint there, with the
  * cursor on its first letter; text the user typed has the usual colour of the terminal.
  */
@@ -117,6 +149,7 @@ export function boxIsEmpty(sessionId: string, cli: CliId): boolean {
   if (!box) return false;
   const start = cli === "omp" ? 3 : 2;
   // omp writes the earlier lines of a long message above, and a hint at the right of an empty box.
+  if (cli === "omp" && ompPrediction(sessionId)) return true;
   if (cli === "omp") return !/^\s*[│├]/.test(lines[box.row - 1] ?? "") && /^(?:\s*|\s{12,}\S.*|\s{2,}⇧⇥.*)$/.test(lines[box.row].slice(start));
   for (let row = box.row; row < lines.length; row++) {
     const text = lines[row].slice(row === box.row ? 1 : 0);

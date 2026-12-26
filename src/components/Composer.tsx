@@ -8,7 +8,7 @@ import { backendMessage } from "../lib/backend";
 import { clearPutBack, onlyCommandRuns, stopAgent } from "../lib/stopAgent";
 import { isMacOS, mayBeStarting, oldDaemonMessage, promptSession, type AgentStatus } from "../lib/tauri";
 import { useSlashMenu } from "../lib/useSlashMenu";
-import { screenLines, suggestedMessage, terminalText, type ReplyCli } from "../lib/terminalText";
+import { screenLines, suggestionOf, terminalText, type ReplyCli } from "../lib/terminalText";
 import { closeList } from "../lib/commandNotes";
 import { SlashList } from "./SlashList";
 import { noteSent } from "../lib/undone";
@@ -251,14 +251,14 @@ export function Composer({
   // Not left to the status: with a command in the background Claude Code says it works on, although it
   // has answered and waits for the next message.
   const [suggestion, setSuggestion] = useState<string | null>(null);
-  const suggests = cli === "claude" && inFront && text === "" && status !== "blocked";
+  const suggests = (cli === "claude" || cli === "omp") && inFront && text === "" && status !== "blocked";
   useEffect(() => {
     if (!suggests) return setSuggestion(null);
-    const look = () => setSuggestion(suggestedMessage(sessionId));
+    const look = () => setSuggestion(suggestionOf(sessionId, cli));
     look();
     const timer = setInterval(look, 700);
     return () => clearInterval(timer);
-  }, [suggests, sessionId]);
+  }, [suggests, sessionId, cli]);
   const takeSuggestion = () => {
     if (!suggestion) return;
     change(suggestion);
@@ -357,7 +357,7 @@ export function Composer({
               breaksRef.current = e.shiftKey || e.altKey;
               // This Enter may only complete a syllable; see onBeforeInput for when it does more.
               const composing = e.nativeEvent.isComposing || e.keyCode === 229;
-              // Claude Code takes its suggestion with either key.
+              // Claude Code and omp take their suggestion with either key.
               const takes = e.key === "Tab" || (e.key === "ArrowRight" && !e.metaKey && !e.ctrlKey && !e.altKey);
               if (takes && suggestion && e.currentTarget.value === "" && !e.shiftKey && !composing) {
                 e.preventDefault();
@@ -391,7 +391,7 @@ export function Composer({
             <button
               type="button"
               onClick={takeSuggestion}
-              title={tr(lang, "Claude가 제안한 다음 말입니다. 누르면 입력칸에 채웁니다", "Claude's suggestion for your next message. Press to fill it in")}
+              title={tr(lang, "AI가 제안한 다음 말입니다. 누르면 입력칸에 채웁니다", "The agent's suggestion for your next message. Press to fill it in")}
               className="reynr-btn-soft reynr-btn-small shrink-0 self-center"
             >
               {tr(lang, "Tab으로 채우기", "Tab to use")}
