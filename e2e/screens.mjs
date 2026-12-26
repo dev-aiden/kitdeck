@@ -720,13 +720,13 @@ await Promise.all([
     await t.look?.("answer-tags");
   }),
 
-  // The browser only draws the numbers and marks of lists, so they are not in what it copies.
-  test("copy", { setup: `window.__demo.talk = [{ prompt: "List", reply: ${JSON.stringify("Intro **bold**\n\n3. first `code`\n4. second\n   - inner\n   - other\n5. third\n\n- dot\n- [x] done\n- [ ] open\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> quoted\n\n```js\nconst a = 1;\n  b();\n```\n\nEnd")}, at: "2026-09-23T10:00:00Z", steps: [], more_steps: 0 }];` }, async (t) => {
+  // The browser leaves out what it only draws: bold, code, numbers and marks of lists, addresses of links.
+  test("copy", { setup: `window.__demo.talk = [{ prompt: "List", reply: ${JSON.stringify("## A title with `code`\n\nIntro **bold** and *slanted* and ~~gone~~ text, `code` too.\n\n3. first `code`\n4. **second**\n   - inner\n   - other\n5. third\n\n- dot\n- [x] done\n- [ ] open\n\n| a | b |\n| --- | ---: |\n| 1 | **2**<br>3 |\n\n> quoted **bold**\n\n> [!NOTE]\n> Take care\n\n```js\nconst a = 1;\n  b(\"**\");\n```\n\n```\nplain\n```\n\nSee [the site](https://reynr.dev) or https://example.com and [a file](docs/a.md) and ![a picture](https://example.com/x.png).\n\n---\n\nEnd")}, at: "2026-09-23T10:00:00Z", steps: [], more_steps: 0 }];` }, async (t) => {
     const { page, ok } = t;
     await t.row("s3").click();
     await t.button("Chat").click();
     const prose = page.locator(".reynr-prose").filter({ visible: true }).first();
-    await prose.locator("pre").waitFor();
+    await prose.locator("pre").first().waitFor();
     await page.waitForTimeout(300);
     const copied = (pick) => page.evaluate((how) => {
       const box = [...document.querySelectorAll(".reynr-prose")].find((e) => e.clientHeight);
@@ -744,11 +744,12 @@ await Promise.all([
       return { text: data.getData("text/plain") || s.toString(), html: data.getData("text/html") };
     }, pick);
     const all = await copied("all");
-    ok("numbers, marks, boxes, columns and code", all.text === "Intro bold\n\n3. first code\n4. second\n   - inner\n   - other\n5. third\n\n- dot\n- [x] done\n- [ ] open\n\na\tb\n1\t2\n\n> quoted\n\nconst a = 1;\n  b();\n\nEnd", all.text);
+    const source = await page.evaluate(() => window.__demo.talk[0].reply);
+    ok("everything as the agent wrote it", all.text === source, all.text);
     const items = await copied("items");
-    ok("a part of a list", items.text === "3. first code\n4. second", items.text);
+    ok("a part of a list", items.text === "3. first `code`\n4. **second**", items.text);
     ok("formatted text keeps the list", /^<ol start="3"><li>/.test(items.html), items.html);
-    ok("from the middle of an item", (await copied("middle")).text === "rst code\n4. second\n   - inner\n   - other\n5. third", (await copied("middle")).text);
+    ok("from the middle of an item", (await copied("middle")).text === "rst `code`\n4. **second**\n   - inner\n   - other\n5. third", (await copied("middle")).text);
     ok("inside one item", (await copied("one")).text === "second", (await copied("one")).text);
     // Dragged and copied the way a user does it.
     await page.locator(".reynr-chat").filter({ visible: true }).hover();
@@ -764,7 +765,7 @@ await Promise.all([
     await page.mouse.up();
     await page.keyboard.press("ControlOrMeta+c");
     await until(async () => page.evaluate(() => window.__copied));
-    ok("dragged with the mouse", (await page.evaluate(() => window.__copied)) === "3. first code\n4. second\n   - inner\n   - other\n5. third", await page.evaluate(() => window.__copied ?? null));
+    ok("dragged with the mouse", (await page.evaluate(() => window.__copied)) === "3. first `code`\n4. **second**\n   - inner\n   - other\n5. third", await page.evaluate(() => window.__copied ?? null));
   }),
 
   // A password is not shown, so nobody sees that the keyboard is set to Korean.

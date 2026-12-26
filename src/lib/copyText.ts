@@ -15,9 +15,27 @@ function fromStart(item: Element, range: Range): boolean {
   return !before.toString().trim();
 }
 
+const AROUND: Record<string, string> = { STRONG: "**", EM: "*", DEL: "~~" };
+/** Tags that an answer may hold as they are. */
+const TAGS = /^(KBD|SUB|SUP|B|I|U|S|MARK|SMALL|INS)$/;
+
+/** Marks go next to the letters, not next to a space. */
+const wrap = (text: string, before: string, after = before) => {
+  const inside = text.trim();
+  return inside ? text.replace(inside, () => before + inside + after) : text;
+};
+
+function codeText(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((m) => m.length));
+  const mark = "`".repeat(longest + 1);
+  return longest ? `${mark} ${text} ${mark}` : mark + text + mark;
+}
+
 /**
- * What is selected in an answer, as it looks: with the numbers and marks of lists, which the browser
- * only draws, the boxes of tasks, and the columns of tables apart.
+ * What is selected in an answer, in Markdown as the agent wrote it and as the copy button gives it.
+ * The browser itself leaves out all that it only draws: bold, code, the numbers and marks of lists,
+ * the boxes of tasks, addresses of links and the columns of tables. Within one word or one block of
+ * code nothing is added.
  */
 export function rangeText(range: Range): string {
   const root = range.commonAncestorContainer;
@@ -32,15 +50,36 @@ export function rangeText(range: Range): string {
       return /^(pre|break)/.test(getComputedStyle(node.parentElement!).whiteSpace) ? part : part.replace(/[ \t\n]+/g, " ");
     }
     if (!(node instanceof HTMLElement)) return "";
-    if (node.tagName === "BR") return "\n";
+    if (node.tagName === "BR") return node.closest("td, th") ? "<br>" : "\n";
     if (node.tagName === "HR") return "---";
     if (node instanceof HTMLInputElement) return node.type === "checkbox" ? (node.checked ? "[x] " : "[ ] ") : "";
     const style = getComputedStyle(node);
     // Buttons and labels of the app cannot be selected either.
     if (style.display === "none" || style.visibility === "hidden" || /^(BUTTON|FIGCAPTION)$/.test(node.tagName) || (style.webkitUserSelect || style.userSelect) === "none") return "";
-    if (node.tagName === "TR") return [...node.children].filter((c) => range.intersectsNode(c)).map((c) => read(c).trim()).join("\t");
+    if (node.tagName === "TR") {
+      const cells = [...node.children] as HTMLElement[];
+      const row = `| ${cells.map((c) => read(c).trim().replace(/\|/g, "\\|")).join(" | ")} |`;
+      if (cells[0]?.tagName !== "TH") return row;
+      const line = cells.map((c) => (c.style.textAlign === "center" ? ":---:" : c.style.textAlign === "right" ? "---:" : "---"));
+      return `${row}\n| ${line.join(" | ")} |`;
+    }
     const inside = join(node);
-    if (node.tagName === "BLOCKQUOTE") return inside.replace(/^/gm, "> ");
+    if (!node.closest(".reynr-prose")) return inside;
+    if (node.tagName === "FIGURE") {
+      const code = inside.replace(/\n$/, "");
+      const fence = "`".repeat(Math.max(3, ...(code.match(/`{3,}/g) ?? []).map((m) => m.length + 1)));
+      return `${fence}${node.dataset.info ?? ""}\n${code}\n${fence}`;
+    }
+    if (node.tagName === "CODE") return node.closest("pre") || !inside ? inside : codeText(inside);
+    if (node.classList.contains("reynr-alert-title")) return `[!${node.parentElement?.dataset.kind}]`;
+    if (node.tagName === "BLOCKQUOTE" || node.tagName === "ASIDE") {
+      return inside.replace(/^(\[!\w+\])\n+/, "$1\n").replace(/^/gm, "> ").replace(/^> $/gm, ">");
+    }
+    if (/^H[1-6]$/.test(node.tagName)) return inside && `${"#".repeat(Number(node.tagName[1]))} ${inside}`;
+    if (AROUND[node.tagName]) return wrap(inside, AROUND[node.tagName]);
+    if (TAGS.test(node.tagName)) return wrap(inside, `<${node.tagName.toLowerCase()}>`, `</${node.tagName.toLowerCase()}>`);
+    const href = node.tagName === "A" ? node.getAttribute("href") : node.tagName === "SPAN" ? node.title : null;
+    if (href && href !== "#") return inside === href && !node.dataset.image ? inside : wrap(inside, node.dataset.image ? "![" : "[", `](${href})`);
     if (node.tagName !== "LI") return inside;
     const mark = !fromStart(node, range) ? "" : node.parentElement?.tagName === "OL" ? `${numberOf(node)}. ` : "- ";
     return mark + inside.replace(/\n(?=.)/g, `\n${" ".repeat(mark.length || 2)}`);

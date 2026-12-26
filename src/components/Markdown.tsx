@@ -63,7 +63,7 @@ function CodeBlock({ code, info, lang }: { code: string; info: string; lang: UiL
     };
   }, [code, info]);
   return (
-    <figure className="reynr-code">
+    <figure className="reynr-code" data-info={info}>
       <figcaption>
         <span>{info || tr(lang, "텍스트", "text")}</span>
         <CopyButton text={code} lang={lang} />
@@ -179,12 +179,13 @@ function LinkOrImage({ image, href, children }: { image: boolean; href: string; 
   // Remote pictures are not loaded: opening an answer must not contact other servers.
   const go = remote ? (e: MouseEvent<HTMLElement>) => openPlaceMenu(pressed(e), href, urlMenu(lang, href)) : image ? null : files?.open(href);
   const place = !go && !image && places ? readPlace(decoded(href)) : null;
-  if (place) return <Place {...place}>{children}</Place>;
-  if (!go) return <span title={href}>{children}</span>;
+  if (place) return <span title={href}><Place {...place}>{children}</Place></span>;
+  if (!go) return <span title={href} data-image={image || undefined}>{children}</span>;
   return (
     <a
       href={href}
       title={href}
+      data-image={image || undefined}
       onClick={(e) => {
         e.preventDefault();
         go(e);
@@ -311,7 +312,7 @@ function Blocks({ tokens, lang }: { tokens: Token[]; lang: UiLanguage }) {
           );
         }
         return (
-          <aside key={i} className="reynr-alert" data-tone={kind.tone}>
+          <aside key={i} className="reynr-alert" data-tone={kind.tone} data-kind={ALERT_RE.exec(quote.text)?.[1].toUpperCase()}>
             <p className="reynr-alert-title">
               <LineIcon name={kind.icon} />
               {tr(lang, kind.ko, kind.en)}
