@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { partsOf } from "./turns";
 import { saveJson } from "./storage";
 import { readEarlierReplies, type Replies, type ReplyTurn } from "./tauri";
 
@@ -9,6 +10,8 @@ export interface Pin {
   at: string | null;
   /** Where the turn after it begins, to find it again without reading everything after it. */
   next: number | null;
+  /** Which answer of the turn, where the agent worked on after one. */
+  part?: number;
 }
 
 const KEY = "reynr.pinnedAnswers.v1";
@@ -24,7 +27,8 @@ function isPin(v: unknown): v is Pin {
     typeof p.conversation === "string" &&
     typeof p.from === "number" &&
     (p.at === null || typeof p.at === "string") &&
-    (p.next === null || typeof p.next === "number")
+    (p.next === null || typeof p.next === "number") &&
+    (p.part === undefined || typeof p.part === "number")
   );
 }
 
@@ -48,9 +52,15 @@ export function savePin(sessionId: string, pin: Pin | null): void {
 export const isPinned = (pin: Pin | null, turn: ReplyTurn): boolean =>
   pin !== null && turn.prompt !== "" && (pin.at ? turn.at === pin.at : turn.from === pin.from);
 
-export function pinOf(replies: Replies, turn: ReplyTurn): Pin {
+/** The words of the pinned answer. */
+export function pinnedText(pin: Pin, turn: ReplyTurn): string {
+  const parts = partsOf(turn);
+  return parts[Math.min(pin.part ?? parts.length - 1, parts.length - 1)].reply;
+}
+
+export function pinOf(replies: Replies, turn: ReplyTurn, part?: number): Pin {
   const next = replies.turns[replies.turns.indexOf(turn) + 1];
-  return { conversation: replies.id, from: turn.from, at: turn.at, next: next?.from ?? null };
+  return { conversation: replies.id, from: turn.from, at: turn.at, next: next?.from ?? null, ...(part === undefined ? {} : { part }) };
 }
 
 /** Reads the pinned answer from the part of the conversation that is not shown. */
@@ -108,11 +118,15 @@ export function usePinnedAnswer(sessionId: string, cli: string, cwd: string, rep
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missing, pin]);
 
+  const turn = shown ?? (here && kept?.pin === pin ? kept.turn : null);
+  const isThis = (t: ReplyTurn, part: number) => here && isPinned(pin, t) && (pin.part ?? partsOf(t).length - 1) === part;
   return {
-    turn: shown ?? (here && kept?.pin === pin ? kept.turn : null),
-    isPinned: (turn: ReplyTurn) => here && isPinned(pin, turn),
-    toggle: (turn: ReplyTurn) => {
-      if (replies) change(here && isPinned(pin, turn) ? null : pinOf(replies, turn));
+    turn,
+    text: turn && pin ? pinnedText(pin, turn) : "",
+    part: pin?.part,
+    isPinned: isThis,
+    toggle: (t: ReplyTurn, part: number) => {
+      if (replies) change(isThis(t, part) ? null : pinOf(replies, t, part));
     },
     unpin: () => change(null),
   };

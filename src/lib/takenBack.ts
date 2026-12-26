@@ -33,11 +33,11 @@ export function noteTakenBack(session: string, text: string): void {
 }
 
 /** The turns without those that were taken back. The CLI forgets them, but its record still has them. */
-export function withoutTakenBack<T extends Pick<ReplyTurn, "prompt" | "reply" | "steps" | "at">>(session: string, turns: T[]): T[] {
+export function withoutTakenBack<T extends Pick<ReplyTurn, "prompt" | "reply" | "steps" | "at" | "earlier">>(session: string, turns: T[]): T[] {
   const gone = new Set<T>();
   for (const { text, at } of read().filter((t) => t.session === session)) {
     const same = turns.filter(
-      (t) => !t.reply && t.steps.length === 0 && t.at !== null && Date.parse(t.at) <= at + LATE_MS && plain(t.prompt).slice(0, 200) === text
+      (t) => !t.reply && !t.earlier?.length && t.steps.length === 0 && t.at !== null && Date.parse(t.at) <= at + LATE_MS && plain(t.prompt).slice(0, 200) === text
     );
     if (same.length > 0) gone.add(same[same.length - 1]);
   }

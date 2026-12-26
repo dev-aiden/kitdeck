@@ -3,7 +3,7 @@ import { ChevronIcon, LineIcon, StatusMark, type LineIconName } from "./Icons";
 import { between, currentStep, duration, helperAlive, isCurrent, stepVerb } from "../lib/activity";
 import { tr } from "../lib/i18n";
 import type { UiLanguage } from "../lib/settings";
-import type { AgentStatus, Helper, ReplyTurn, Step, StepKind } from "../lib/tauri";
+import type { AgentStatus, Answered, Helper, ReplyTurn, Step, StepKind } from "../lib/tauri";
 import type { ReplyCli } from "../lib/terminalText";
 import { useConversation } from "../lib/useConversation";
 import { useTurnDiff } from "../lib/useTurnDiff";
@@ -87,7 +87,7 @@ export function WorkSummary({
   working,
 }: {
   lang: UiLanguage;
-  turn: ReplyTurn;
+  turn: Answered;
   working: boolean;
 }) {
   const [chosen, setChosen] = useState<boolean | null>(null);

@@ -498,6 +498,23 @@ await Promise.all([
   }),
 
   // On a slow computer the page can grow after the reader scrolled up but before the app is told of it.
+  test("chat-works-on", { setup: `window.__demo.metas[2].status.status = "working"; const T = (s) => new Date(1767000000000 + s * 1000).toISOString(); const step = (l, s) => ({ kind: "run", label: l, detail: null, at: T(s), ended: T(s + 1), failed: false }); const whole = { prompt: "Why do they differ?", reply: "The **first answer** in full.", at: T(0), ended: T(20), from: 1, tools: 1, steps: [step("looked", 1)], helpers: [], earlier: [] }; const { prompt, helpers, from, earlier, ...first } = whole; window.__demo.talk = [whole]; window.__on = (reply, n) => { window.__demo.talk = [{ ...whole, reply, tools: n, ended: T(30 + n), since: T(30), steps: Array.from({ length: n }, (_, i) => step("later " + i, 30 + i)), earlier: [first] }]; };` }, async (t) => {
+    const { page, ok } = t;
+    await chat(t, EN, "working");
+    const talk = page.locator(".reynr-chat").filter({ visible: true });
+    const answer = talk.locator(".reynr-prose", { hasText: "first answer" });
+    ok("the answer is there", await until(() => answer.isVisible()));
+    await page.evaluate(() => { window.__on("", 3); window.__demo.metas[2].status.status = "working"; });
+    ok("it stays when the agent works on", (await until(() => talk.getByText("later 2").isVisible())) && (await answer.isVisible()));
+    ok("whole, with its own steps closed above it", (await answer.locator("strong").count()) === 1 && (await talk.getByText("looked", { exact: true }).count()) === 0);
+    const [y, z] = [await answer.boundingBox(), await talk.getByText("later 0").boundingBox()];
+    ok("and what it does now is below it", y.y < z.y);
+    await page.evaluate(() => { window.__on("The second answer.", 3); window.__demo.metas[2].status.status = "done"; });
+    ok("both answers are there at the end", (await until(() => talk.getByText("The second answer.").isVisible())) && (await answer.isVisible()));
+    await talk.locator("[data-part]").first().hover();
+    await talk.locator("[data-part]").first().getByRole("button", { name: "Pin to the top" }).click();
+    ok("the first one can be pinned by itself", await until(async () => (await talk.locator('[data-part] button[aria-pressed="true"]').count()) === 1));
+  }),
   test("chat-late-scroll", { setup: `window.__demo.metas[2].status.status = "working"; const at = new Date().toISOString(); window.__grow = (n) => { window.__demo.talk = [{ prompt: "Sort them", reply: "", at, ended: null, from: 1, tools: n, steps: Array.from({ length: n }, (_, i) => ({ kind: "other", label: "Tool", detail: "step " + (i + 1), failed: false, at, ended: null })), helpers: [] }]; }; __grow(60);
     window.addEventListener("scroll", (e) => { if (!window.__late || e.late) return; e.stopImmediatePropagation(); const to = e.target; setTimeout(() => to.dispatchEvent(Object.assign(new Event("scroll"), { late: true })), 300); }, true);` }, async (t) => {
     const { page, ok } = t;

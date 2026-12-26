@@ -57,6 +57,17 @@ pub struct Helper {
     pub steps: Vec<Step>,
 }
 
+/// A finished answer after which the agent worked on by itself, such as when a command it had left in
+/// the background came to its end.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Answered {
+    pub reply: String,
+    pub at: Option<String>,
+    pub ended: Option<String>,
+    pub tools: usize,
+    pub steps: Vec<Step>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ReplyTurn {
     pub prompt: String,
@@ -73,6 +84,20 @@ pub struct ReplyTurn {
     pub from: u64,
     /// The next message came before the agent had finished its answer.
     pub cut: bool,
+    /// Answers before `reply`. `tools` and `steps` are those after them.
+    pub earlier: Vec<Answered>,
+    /// When it went on after them.
+    pub since: Option<String>,
+}
+
+impl ReplyTurn {
+    /// The last answer that is there, also while it works on.
+    pub fn answer(&self) -> &str {
+        match self.earlier.last() {
+            Some(before) if self.reply.is_empty() => &before.reply,
+            _ => &self.reply,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -469,6 +494,35 @@ struct Reader {
     turns: Vec<ReplyTurn>,
     tool_since_text: bool,
     done: bool,
+    /// Where the last finished answer ended: steps, letters of the reply, tools and time.
+    answered: Option<(usize, usize, usize, Option<String>)>,
+}
+
+/// What it said after its last tool is the answer itself, not a step towards it.
+fn only_steps(steps: &mut Vec<Step>) {
+    let last_tool = steps.iter().rposition(|s| s.kind != "say" && s.kind != "think");
+    let mut i = 0;
+    steps.retain(|s| {
+        i += 1;
+        s.kind != "say" || last_tool.is_some_and(|last| i <= last)
+    });
+    steps.drain(..steps.len().saturating_sub(MAX_STEPS));
+}
+
+/// It works on after a finished answer. That one stays as it was.
+fn keep_answer(turn: &mut ReplyTurn, (steps, letters, tools, ended): (usize, usize, usize, Option<String>), now: &Option<String>) {
+    let later = turn.steps.split_off(steps.min(turn.steps.len()));
+    let since = later.iter().find_map(|s| s.at.clone()).or(now.clone());
+    turn.earlier.push(Answered {
+        reply: turn.reply[..letters].to_string(),
+        at: turn.since.take().or(turn.at.clone()),
+        ended,
+        tools,
+        steps: std::mem::replace(&mut turn.steps, later),
+    });
+    turn.reply.clear();
+    turn.tools -= tools;
+    turn.since = since;
 }
 
 impl Reader {
@@ -478,6 +532,7 @@ impl Reader {
             let finished = std::mem::replace(&mut self.done, matches!(entry, Entry::Done));
             if let Entry::Prompt(prompt) = entry {
                 self.tool_since_text = false;
+                self.answered = None;
                 if let Some(turn) = self.turns.last_mut() {
                     turn.cut = !finished;
                 }
@@ -491,7 +546,15 @@ impl Reader {
             }
             let Some(turn) = self.turns.last_mut() else { continue };
             turn.ended = at.clone().or(turn.ended.take());
+            if matches!(entry, Entry::Tool(_) | Entry::Asked) {
+                if let Some(answered) = self.answered.take() {
+                    keep_answer(turn, answered, &at);
+                }
+            }
             match entry {
+                Entry::Done if !self.tool_since_text && !turn.reply.is_empty() => {
+                    self.answered = Some((turn.steps.len(), turn.reply.len(), turn.tools, at.clone()));
+                }
                 Entry::Asked => self.tool_since_text = true,
                 Entry::Tool(step) => {
                     self.tool_since_text = true;
@@ -535,14 +598,8 @@ impl Reader {
     fn finish(mut self) -> Vec<ReplyTurn> {
         self.turns.drain(..self.turns.len().saturating_sub(MAX_TURNS));
         for turn in &mut self.turns {
-            // What it said after its last tool is the answer itself, not a step towards it.
-            let last_tool = turn.steps.iter().rposition(|s| s.kind != "say" && s.kind != "think");
-            let mut i = 0;
-            turn.steps.retain(|s| {
-                i += 1;
-                s.kind != "say" || last_tool.is_some_and(|last| i <= last)
-            });
-            turn.steps.drain(..turn.steps.len().saturating_sub(MAX_STEPS));
+            turn.earlier.iter_mut().for_each(|a| only_steps(&mut a.steps));
+            only_steps(&mut turn.steps);
         }
         self.turns
     }
@@ -553,14 +610,14 @@ impl Reader {
         let turns = self.finish();
         let mut steps: Vec<Step> = Vec::new();
         for turn in &turns {
-            steps.extend(turn.steps.iter().cloned());
+            steps.extend(turn.earlier.iter().flat_map(|a| &a.steps).chain(&turn.steps).cloned());
         }
         steps.drain(..steps.len().saturating_sub(MAX_STEPS));
         Helper {
             at: helper.at.or(turns.first().and_then(|t| t.at.clone())),
             ended: turns.last().and_then(|t| t.ended.clone()),
             done: helper.done || done,
-            tools: turns.iter().map(|t| t.tools).sum(),
+            tools: turns.iter().map(|t| t.tools + t.earlier.iter().map(|a| a.tools).sum::<usize>()).sum(),
             steps,
             ..helper
         }
@@ -730,6 +787,7 @@ fn on_screen(turns: &[ReplyTurn], screen: &str) -> f32 {
         let words: Vec<String> = turn
             .prompt
             .split_whitespace()
+            .chain(turn.earlier.iter().flat_map(|a| a.reply.split_whitespace()))
             .chain(turn.reply.split_whitespace())
             .map(letters)
             .filter(|w| !w.is_empty())
@@ -1231,6 +1289,34 @@ mod tests {
         assert_eq!(found.turns[0].reply, "테스트를 추가했습니다.");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_finished_answer_stays_when_the_agent_works_on() {
+        let say = |at: &str, stop: &str, kind: &str, text: &str| {
+            let block = if kind == "text" { json!({"type":"text","text":text}) } else { json!({"type":"tool_use","id":text,"name":"Bash","input":{"command":text}}) };
+            json!({"type":"assistant","timestamp":at,"message":{"stop_reason":stop,"content":[block]}})
+        };
+        let mut reader = Reader::default();
+        for line in [
+            json!({"type":"user","timestamp":"t0","message":{"content":"왜 달라?"}}),
+            say("t1", "tool_use", "tool", "ls"),
+            say("t2", "end_turn", "text", "읽은 시각이 다릅니다."),
+            json!({"type":"user","timestamp":"t3","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>done</task-notification>"}}),
+            say("t4", "tool_use", "text", "결과를 봅니다."),
+            say("t5", "tool_use", "tool", "cat out"),
+        ] {
+            reader.add(&line, claude_entries);
+        }
+        let turn = reader.finish().remove(0);
+        assert_eq!(turn.answer(), "읽은 시각이 다릅니다.");
+        assert_eq!((turn.reply.as_str(), turn.tools, turn.since.as_deref()), ("", 1, Some("t4")));
+        assert_eq!(turn.steps.iter().map(|s| s.kind).collect::<Vec<_>>(), ["say", "read"]);
+        assert_eq!(turn.earlier.len(), 1);
+        assert_eq!((turn.earlier[0].tools, turn.earlier[0].at.as_deref(), turn.earlier[0].ended.as_deref()), (1, Some("t0"), Some("t2")));
+        assert_eq!(turn.earlier[0].steps.len(), 1);
+        // The screen shows both.
+        assert_eq!(on_screen(&[turn], &letters("왜 달라? 읽은 시각이 다릅니다.")), 1.0);
     }
 
     #[test]

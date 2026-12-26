@@ -633,6 +633,9 @@ export interface Helper {
   steps: Step[];
 }
 
+/** A finished answer after which the agent worked on by itself. */
+export type Answered = Pick<ReplyTurn, "reply" | "at" | "ended" | "tools" | "steps">;
+
 export interface ReplyTurn {
   prompt: string;
   reply: string;
@@ -646,6 +649,10 @@ export interface ReplyTurn {
   from: number;
   /** The next message came before the agent had finished its answer. */
   cut?: boolean;
+  /** Answers before `reply`. `tools` and `steps` are those after them. An older daemon does not tell them apart. */
+  earlier?: Answered[];
+  /** When it went on after them. */
+  since?: string | null;
 }
 
 export interface Replies {

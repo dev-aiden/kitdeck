@@ -16,7 +16,7 @@ import { sendNow } from "../lib/sendNow";
 import { resultText, useCommandNotes, watchCommand, type CommandNote } from "../lib/commandNotes";
 import { isEmpty } from "../lib/renew";
 import { noteTakenBack, withoutTakenBack } from "../lib/takenBack";
-import { wentOnWith } from "../lib/turns";
+import { answerOf, partsOf, wentOnWith } from "../lib/turns";
 import { beginsWithin, keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
 import { usePinnedAnswer } from "../lib/pinnedAnswer";
 import { readEarlier, readEarlierUntil, useConversation } from "../lib/useConversation";
@@ -180,7 +180,7 @@ export default function ChatPane({
   useLayoutEffect(() => {
     if (goingTo === null) return;
     setGoingTo(null);
-    scrollRef.current?.querySelector(`article[data-from="${goingTo}"] .reynr-prose`)?.scrollIntoView({ block: "start" });
+    scrollRef.current?.querySelector(`article[data-from="${goingTo}"] ${pin.part === undefined ? "" : `[data-part="${pin.part}"] `}.reynr-prose`)?.scrollIntoView({ block: "start" });
   }, [goingTo]);
 
   // Shown until the CLI has written the question to its record.
@@ -324,8 +324,8 @@ export default function ChatPane({
       tabIndex={-1}
       aria-label={tr(lang, "채팅", "Chat")}
     >
-      {pin.turn?.reply && (
-        <PinnedAnswer lang={lang} text={pin.turn.reply} places={places} onUnpin={pin.unpin} onGo={() => void goToPinned()} />
+      {pin.text && (
+        <PinnedAnswer lang={lang} text={pin.text} places={places} onUnpin={pin.unpin} onGo={() => void goToPinned()} />
       )}
       {turns.length > 0 || pending.length > 0 ? (
         <div className="relative flex-1 min-h-0 flex flex-col">
@@ -382,43 +382,53 @@ export default function ChatPane({
                   className={`group/turn pt-9 ${last ? "min-h-full pb-12" : "pb-3"}`}
                 >
                   <Asked lang={lang} text={turn.prompt} />
-                  <WorkSummary
-                    lang={lang}
-                    turn={turn}
-                    working={last && !starting && (status === "working" || status === "blocked")}
-                  />
-                  {turn.reply ? (
-                    <>
-                      <Markdown text={turn.reply} lang={lang} places={places} />
-                      <div className={`mt-1.5 -ml-2 flex transition-opacity ${last || pin.isPinned(turn) ? "" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100"}`}>
-                        <CopyButton text={turn.reply} lang={lang} label={tr(lang, "답변 복사", "Copy answer")} />
-                        {turn.prompt && (
-                          <button
-                            type="button"
-                            aria-pressed={pin.isPinned(turn)}
-                            onClick={() => pin.toggle(turn)}
-                            data-on={pin.isPinned(turn)}
-                            className="reynr-icon-btn"
-                            aria-label={tr(lang, "위에 고정", "Pin to the top")}
-                            title={pin.isPinned(turn) ? tr(lang, "고정 풀기", "Unpin") : tr(lang, "위에 고정", "Pin to the top")}
-                          >
-                            <LineIcon name="pin" className={`w-3.5 h-3.5 ${pin.isPinned(turn) ? "fill-current" : ""}`} />
-                          </button>
+                  {partsOf(turn).map((part, n, parts) => {
+                    // Answers after which it worked on stay as they are, with what it does now below them.
+                    const newest = n === parts.length - 1;
+                    return (
+                      <div key={n} data-part={n} className={n > 0 && (part.reply || part.steps.length > 0) ? "mt-5" : undefined}>
+                        <WorkSummary
+                          lang={lang}
+                          turn={part}
+                          working={newest && last && !starting && (status === "working" || status === "blocked")}
+                        />
+                        {part.reply && (
+                          <>
+                            <Markdown text={part.reply} lang={lang} places={places} />
+                            <div className={`mt-1.5 -ml-2 flex transition-opacity ${(last && newest) || pin.isPinned(turn, n) ? "" : "opacity-0 group-hover/turn:opacity-100 focus-within:opacity-100"}`}>
+                              <CopyButton text={part.reply} lang={lang} label={tr(lang, "답변 복사", "Copy answer")} />
+                              {turn.prompt && (
+                                <button
+                                  type="button"
+                                  aria-pressed={pin.isPinned(turn, n)}
+                                  onClick={() => pin.toggle(turn, n)}
+                                  data-on={pin.isPinned(turn, n)}
+                                  className="reynr-icon-btn"
+                                  aria-label={tr(lang, "위에 고정", "Pin to the top")}
+                                  title={pin.isPinned(turn, n) ? tr(lang, "고정 풀기", "Unpin") : tr(lang, "위에 고정", "Pin to the top")}
+                                >
+                                  <LineIcon name="pin" className={`w-3.5 h-3.5 ${pin.isPinned(turn, n) ? "fill-current" : ""}`} />
+                                </button>
+                              )}
+                            </div>
+                          </>
                         )}
                       </div>
-                      {turn.cut && wentOnWith(turn, turns[i + 1]) && (
+                    );
+                  })}
+                  {turn.reply
+                    ? turn.cut &&
+                      wentOnWith(turn, turns[i + 1]) && (
                         <p className="text-xs text-zinc-500">{tr(lang, "답변을 멈추고 아래 지시로 이어졌습니다", "Stopped here to go on with the message below")}</p>
+                      )
+                    : !last &&
+                      !answerOf(turn) && (
+                        <p className="text-xs text-zinc-500">
+                          {wentOnWith(turn, turns[i + 1])
+                            ? tr(lang, "아래 지시로 이어졌습니다", "Went on with the message below")
+                            : tr(lang, "답변 없이 끝났습니다", "Ended without an answer")}
+                        </p>
                       )}
-                    </>
-                  ) : (
-                    !last && (
-                      <p className="text-xs text-zinc-500">
-                        {wentOnWith(turn, turns[i + 1])
-                          ? tr(lang, "아래 지시로 이어졌습니다", "Went on with the message below")
-                          : tr(lang, "답변 없이 끝났습니다", "Ended without an answer")}
-                      </p>
-                    )
-                  )}
                   <TurnChanges
                     lang={lang}
                     sessionId={sessionId}
@@ -585,7 +595,7 @@ function useReadingPlace(
     if (page.scrollTop < lastTop.current - 2 && actedAt(inputAt.current)) follow.current = false;
     lastTop.current = page.scrollTop;
     const top = page.getBoundingClientRect().top;
-    const part = [...page.querySelectorAll("article > *, article .reynr-prose > *")].find(
+    const part = [...page.querySelectorAll("article > *, article > [data-part] > *, article .reynr-prose > *")].find(
       (e) => !e.querySelector(".reynr-prose") && !e.matches(".reynr-prose") && e.getBoundingClientRect().bottom > top
     );
     const box = part?.getBoundingClientRect();

@@ -478,8 +478,8 @@ fn last_answers(meta: &SessionMeta, screen: &str, count: usize) -> Option<String
     let from = turns.len().saturating_sub(count.clamp(1, 10));
     let text: Vec<String> = turns[from..]
         .iter()
-        .filter(|t| !t.reply.is_empty())
-        .map(|t| if count > 1 { format!("> {}\n\n{}", clip(&t.prompt, 300), t.reply) } else { t.reply.clone() })
+        .filter(|t| !t.answer().is_empty())
+        .map(|t| if count > 1 { format!("> {}\n\n{}", clip(&t.prompt, 300), t.answer()) } else { t.answer().to_string() })
         .collect();
     (!text.is_empty()).then(|| clip(&text.join("\n\n---\n\n"), MAX_REPLY_CHARS))
 }
