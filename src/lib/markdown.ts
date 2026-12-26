@@ -87,3 +87,31 @@ export function withoutGroups(html: string): Token[] | null {
     .replace(/<\/?(?:details|p|div|center)(?:\s[^<>]*)?>|<br\s*\/?>/gi, "\n\n");
   return text === html ? null : readMarkdown(text.replace(/^[ \t]+/gm, "").trim());
 }
+
+/** A part of the source, and how many elements the page draws for it (`Blocks` in Markdown.tsx). */
+export interface SourcePart {
+  raw: string;
+  drawn: number;
+  /** The items of a list, together the whole part. */
+  items: string[] | null;
+}
+
+function drawnBy(token: Token): number {
+  if (token.type === "space" || token.type === "def") return 0;
+  const inside = token.type === "html" ? withoutGroups(token.raw) : null;
+  return inside ? inside.reduce((n, t) => n + drawnBy(t), 0) : 1;
+}
+
+/** The source cut where the page starts a new block, or null when the parts are not exactly it. */
+export function sourceParts(text: string): SourcePart[] | null {
+  const parts = readMarkdown(text).map((token): SourcePart => {
+    let items: string[] | null = null;
+    if (token.type === "list") {
+      const starts: number[] = [];
+      for (const item of (token as Tokens.List).items) starts.push(token.raw.indexOf(item.raw, (starts.at(-1) ?? -1) + 1));
+      if (starts[0] === 0 && starts.every((at, i) => i === 0 || at > starts[i - 1])) items = starts.map((at, i) => token.raw.slice(at, starts[i + 1]));
+    }
+    return { raw: token.raw, drawn: drawnBy(token), items };
+  });
+  return parts.map((p) => p.raw).join("") === text.replace(/\r\n|\r/g, "\n") ? parts : null;
+}

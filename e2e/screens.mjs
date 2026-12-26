@@ -111,6 +111,21 @@ const chat = async (t, names, status) => {
   await t.button(names.undo).waitFor();
 };
 // Their times stay the same each time they are read, as in a real record.
+/** Answers in the many ways models write Markdown, for `copy-same`. */
+const WRITTEN = [
+  "## Heading\nText right below, no empty line.\n### Next\n- one\n- two",
+  "## Heading\n\nText after an empty line.\n\n\nTwo empty lines above.",
+  "* star\n* list with __bold__ and _slanted_\n\n+ plus\n+ list",
+  "1. one\n1. also one\n1. three",
+  "1) first\n2) second\n   continues here\n\n   and a paragraph",
+  "- a\n\n- b with a gap\n    - four spaces in\n    - more\n- c",
+  "Line one\nline two\n***\nAfter a line\n- [ ] open\n- [X] done",
+  "|a|b|\n|-|:-:|\n|1|2 **b**|\nText after\n\n```\ncode\n\n  more\n```\nEnd `x`",
+  "~~~py\nprint(1)\n~~~\nAfter",
+  "Title\n=====\nBody **설정 > +**에서 5~10 <kbd>Esc</kbd><br>next\n> quote\n> goes on\nlazy",
+  "> [!WARNING]\n> Careful\n> - item\n\nSee https://a.dev/x_y and <https://b.dev>, \\*not slanted\\*",
+  "**결론:** 됩니다.\n\n2. two\n3. three\n\n[link]: https://a.dev\n\nA [link] here"
+];
 const LONG = `[0, 1, 2, 3].map((i) => ({ prompt: "Question " + (i + 1), reply: "Answer " + (i + 1), at: new Date(Date.UTC(2026, 0, 1, 9, i)).toISOString(), ended: null, from: i * 100, tools: 0, steps: [], helpers: [] }))`;
 const EN = { chat: "Chat", undo: "Undo only this", tell: "Tell the agent", box: "Your message" };
 const KO = { chat: "채팅", undo: "이 작업만 되돌리기", tell: "에이전트에게 알리기", box: "지시 입력" };
@@ -766,6 +781,61 @@ await Promise.all([
     await page.keyboard.press("ControlOrMeta+c");
     await until(async () => page.evaluate(() => window.__copied));
     ok("dragged with the mouse", (await page.evaluate(() => window.__copied)) === "3. first `code`\n4. **second**\n   - inner\n   - other\n5. third", await page.evaluate(() => window.__copied ?? null));
+  }),
+
+  // The copy button gives the source. Dragging over the whole answer must give the very same text.
+  test("copy-same", { setup: `window.__demo.talk = ${JSON.stringify(WRITTEN.map((reply, i) => ({ prompt: `Q${i}`, reply, at: `2026-09-23T10:${10 + i}:00Z`, from: i * 10, steps: [], more_steps: 0 })))}; const write = (text) => (window.__clip = text, Promise.resolve()); Object.defineProperty(navigator, "clipboard", { value: { writeText: write, readText: async () => window.__clip } });` }, async (t) => {
+    const { page, ok } = t;
+    await t.row("s3").click();
+    await t.button("Chat").click();
+    await page.locator(".reynr-prose").filter({ visible: true }).first().waitFor();
+    await page.waitForTimeout(500);
+    // After the app's own listener.
+    await page.evaluate(() => window.addEventListener("copy", (e) => (window.__dragged = e.clipboardData?.getData("text/plain"))));
+    for (let i = 0; i < WRITTEN.length; i++) {
+      const answer = page.locator(".reynr-chat article").filter({ visible: true }).nth(i);
+      await answer.getByRole("button", { name: "Copy answer" }).click();
+      const byButton = await page.evaluate(() => window.__clip);
+      const ends = await answer.locator(".reynr-prose").evaluate((prose) => {
+        const box = prose.closest(".reynr-chat");
+        box.scrollTop += prose.getBoundingClientRect().top - box.getBoundingClientRect().top - 60;
+        const walk = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest("button, figcaption") || !n.nodeValue.trim() ? 2 : 1));
+        const all = [];
+        while (walk.nextNode()) all.push(walk.currentNode);
+        const at = (n, k) => { const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 1); const b = r.getBoundingClientRect(); return [b.left, b.right, (b.top + b.bottom) / 2]; };
+        const first = all[0], last = all.at(-1);
+        const [l, , y1] = at(first, first.nodeValue.search(/\S/)), [, r, y2] = at(last, last.nodeValue.trimEnd().length - 1);
+        getSelection().removeAllRanges();
+        window.__dragged = null;
+        return { from: [l + 0.5, y1], to: [r + 1, y2] };
+      });
+      await page.waitForTimeout(80);
+      await page.mouse.move(...ends.from);
+      await page.mouse.down();
+      await page.mouse.move((ends.from[0] + ends.to[0]) / 2, (ends.from[1] + ends.to[1]) / 2, { steps: 4 });
+      await page.mouse.move(...ends.to, { steps: 4 });
+      await page.mouse.up();
+      await page.keyboard.press("ControlOrMeta+c");
+      await until(async () => page.evaluate(() => window.__dragged !== null), 2);
+      const byDrag = await page.evaluate(() => window.__dragged);
+      ok(`answer ${i}: dragged and by button`, byButton === WRITTEN[i] && byDrag === byButton, { byButton, byDrag });
+      // Any blocks of it are a piece of the source too.
+      const pieces = await answer.locator(".reynr-prose").evaluate((prose) => {
+        const out = [];
+        for (let a = 0; a < prose.children.length; a++) for (let b = a; b < prose.children.length; b++) {
+          const range = document.createRange();
+          range.setStartBefore(prose.children[a]);
+          range.setEndAfter(prose.children[b]);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          const e = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+          prose.dispatchEvent(e);
+          out.push(e.clipboardData.getData("text/plain"));
+        }
+        return out;
+      });
+      ok(`answer ${i}: parts of it`, pieces.every((x) => x && WRITTEN[i].includes(x)), pieces.filter((x) => !x || !WRITTEN[i].includes(x)));
+    }
   }),
 
   // A password is not shown, so nobody sees that the keyboard is set to Korean.

@@ -1,4 +1,4 @@
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { classHighlighter, highlightCode } from "@lezer/highlight";
@@ -6,6 +6,7 @@ import type { Token, Tokens } from "marked";
 import { LineIcon, type LineIconName } from "./Icons";
 import { tr } from "../lib/i18n";
 import { readMarkdown, withLooks, withoutGroups } from "../lib/markdown";
+import { drawnFrom } from "../lib/copyText";
 import type { UiLanguage } from "../lib/settings";
 import { lookUp, namedIn, openPlaceMenu, placeMenu, readPlace, urlMenu, type OpenFile } from "../lib/places";
 import type { FoundPlace } from "../lib/tauri";
@@ -372,10 +373,13 @@ export const Markdown = memo(function Markdown({
   places?: NamedPlaces | null;
 }) {
   const around = useMemo(() => ({ lang, places }), [lang, places]);
+  const source = useCallback((page: HTMLDivElement | null) => {
+    if (page) drawnFrom(page, text);
+  }, [text]);
   return (
     <Files.Provider value={files}>
       <Around.Provider value={around}>
-        <div className="reynr-prose">
+        <div ref={source} className="reynr-prose">
           <Blocks tokens={readMarkdown(text)} lang={lang} />
         </div>
       </Around.Provider>
