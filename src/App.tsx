@@ -975,7 +975,9 @@ export default function App() {
   const inspectedPath = inspectedProject?.path ?? null;
   const inspectedPathRef = useRef(inspectedPath);
   inspectedPathRef.current = inspectedPath;
-  const fileTabs = useFileTabs(inspectedPath);
+  // A quick question has no project; its files are those of the folder it was started in.
+  const filesRoot = inspectedPath ?? activeSession?.cwd ?? null;
+  const fileTabs = useFileTabs(filesRoot);
   const { showTerminal: hideFiles } = fileTabs;
   // Each request puts the keyboard in the active terminal, even if it was already on screen.
   const [focusTick, setFocusTick] = useState(0);
@@ -1127,7 +1129,7 @@ export default function App() {
           onReview: (on: boolean) => void reviewFile(tab.path, on),
         }
       : null;
-  const visibleTabs = fileTabs.tabs.filter((t) => t.root === inspectedPath);
+  const visibleTabs = fileTabs.tabs.filter((t) => t.root === filesRoot);
 
   // 다른 작업을 고르면 파일 대신 그 작업의 터미널을 보여 준다.
   useEffect(() => showTerminal(), [activeSessionId, showTerminal]);

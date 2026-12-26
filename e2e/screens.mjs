@@ -505,6 +505,19 @@ await Promise.all([
     ok("opens in a tab", await until(async () => (await t.calls("read_project_file")).some((a) => a.relPath === "src/cart.ts")), await t.calls("read_project_file"));
   }),
 
+  // A quick question belongs to no project, and its files open all the same.
+  test("places-quick", { setup: `const q = structuredClone(window.__demo.metas[2]); q.session_id = "q1"; q.project_id = "__kitdeck_quick_chat__"; q.title = "Quick one"; q.status.status = "done"; window.__demo.metas.push(q); window.__demo.found = { "src/cart.ts": { path: "/Users/me/projects/shop/src/cart.ts", inside: "src/cart.ts", is_dir: false }, "/Users/me/shots": { path: "/Users/me/shots", inside: null, is_dir: true } }; window.__demo.talk = [{ prompt: "Fix it", reply: "See \`src/cart.ts\`.", at: "2026-09-23T10:10:00Z", from: 0, steps: [], more_steps: 0 }];` }, async (t) => {
+    const { page, ok } = t;
+    await t.row("q1").click();
+    await t.button("Chat").click();
+    await page.locator(".reynr-place").filter({ visible: true }).first().click();
+    await page.getByRole("menuitem", { name: "Open in Reynr" }).click();
+    ok("opens the file", await until(async () => (await t.calls("read_project_file")).some((a) => a.relPath === "src/cart.ts")), await t.calls("read_project_file"));
+    ok("in a tab that is shown", await until(async () => (await page.locator(".cm-content").filter({ visible: true }).count()) === 1));
+    ok("with a way back", await page.getByRole("tab", { name: /cart\.ts/ }).or(page.getByText("cart.ts")).filter({ visible: true }).first().isVisible());
+    if (pictures) await page.screenshot({ path: join(pictures, "places-quick.png") });
+  }),
+
   // After a slash the chat shows the list the CLI itself draws, here by a stand-in for Claude Code.
   test("slash", { setup: `const line = "─".repeat(60), all = Array.from({ length: 30 }, (_, i) => "cmd-" + (i + 1)).concat("model", "compact"); let text = "", at = 0;
     const draw = () => { const q = text.slice(1), list = text.startsWith("/") ? all.filter((c) => c.startsWith(q)) : []; at = Math.min(at, Math.max(0, list.length - 1)); const from = Math.max(0, Math.min(at - 4, list.length - 8)); const left = list.length - from - 8;
