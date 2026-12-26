@@ -54,7 +54,7 @@ export interface ComposerProps {
   /** The command whose list is open in the terminal. */
   openList: string | null;
   /** It was stopped before it began to answer, and the message is in the box again. */
-  onTakenBack: () => void;
+  onTakenBack: (text: string) => void;
   /** Has a waiting message taken up at once. Null when the CLI can't or does not work. */
   onSendNow: (() => void) | null;
   onShowTerminal: () => void;
@@ -206,7 +206,7 @@ export function Composer({
       if (back !== null) {
         const written = boxRef.current?.value ?? "";
         change(written.trim() ? `${back}\n${written}` : back);
-        onTakenBack();
+        onTakenBack(back);
       }
     } catch (err) {
       setError(String(err));

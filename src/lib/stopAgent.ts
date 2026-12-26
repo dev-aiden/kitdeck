@@ -1,6 +1,6 @@
 import { readQuestion } from "./cliQuestion";
 import { writeSession } from "./tauri";
-import { terminalText, type ReplyCli } from "./terminalText";
+import { boxIsEmpty, terminalText, type ReplyCli } from "./terminalText";
 
 const RULE = /^\s*─{20,}/;
 /** Hangul from a dropped file name is in parts, and whole on the screen. */
@@ -14,6 +14,21 @@ export function claudeBox(screen: string): string {
   return end !== undefined && /^\s*❯/.test(box[0] ?? "") ? plain(box.join("\n").replace("❯", "")) : "";
 }
 
+/** What is in omp's box, which is at the very end. Of a long message only the last lines are shown. */
+export function ompBox(screen: string): string {
+  const parts = screen.split(/^╰─(?=\s|$)/m);
+  return parts.length < 2 ? "" : plain(parts[parts.length - 1]);
+}
+
+/** Enough of the end of a message to know it by. */
+const END = 20;
+/** Whether omp put this message back. It may suggest how the last word goes on. */
+export const ompHandedBack = (box: string, asked: string[]): string | undefined =>
+  asked.find((text) => {
+    const whole = plain(text);
+    return whole !== "" && (box.startsWith(whole) || (box.length >= END && whole.endsWith(box)));
+  });
+
 /** Which message is in the box. Claude Code shows a long one only as "[Pasted text #1 +13 lines]". */
 export function handedBack(box: string, asked: string[]): string | undefined {
   const folded = /^\[Pastedtext#\d+\+(\d+)lines\]$/.exec(box);
@@ -25,20 +40,22 @@ export function handedBack(box: string, asked: string[]): string | undefined {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Stops what the agent does, as its own key would. Returns the message Claude Code puts back into
+ * Stops what the agent does, as its own key would. Returns the message Claude Code or omp puts back into
  * its box when it had not begun to answer: left there, the next message would be added to it.
  */
 export async function stopAgent(sessionId: string, cli: ReplyCli, asked: string[]): Promise<string | null> {
   // Its key could answer a question that has just appeared.
   const screen = terminalText(sessionId);
   if (readQuestion(screen, cli)) return null;
+  const empty = boxIsEmpty(sessionId, cli);
   // Copilot goes on after Esc.
   await writeSession(sessionId, cli === "copilot" ? "\x03" : "\x1b");
   // Text that was there before is the user's own.
-  const mayReturn = cli === "claude" && claudeBox(screen) === "";
+  const mayReturn = cli === "claude" ? claudeBox(screen) === "" : cli === "omp" && empty;
   for (let i = 0; mayReturn && i < 10; i++) {
     await wait(150);
-    const back = handedBack(claudeBox(terminalText(sessionId)), asked);
+    const now = terminalText(sessionId);
+    const back = cli === "omp" ? ompHandedBack(ompBox(now), asked) : handedBack(claudeBox(now), asked);
     if (back === undefined) continue;
     // With text in the box this only empties it.
     await writeSession(sessionId, "\x03");

@@ -299,10 +299,14 @@ await Promise.all([
     test(`quick-to-project-${status}`, { lang: "ko", setup: `const q = structuredClone(window.__demo.metas[2]); q.session_id = "q1"; q.project_id = "__kitdeck_quick_chat__"; q.title = "환불 규칙 질문"; q.status.status = "${status}"; window.__demo.metas.push(q);` }, async (t) => {
       const { page, ok } = t;
       await t.drag("q1", "p2", { drop: false });
-      const box = await t.row("p2").boundingBox();
-      await page.mouse.move(box.x + 60, box.y + 14, { steps: 3 });
       const can = status === "done";
-      ok("says what will happen", await until(async () => (await page.getByText(can ? "여기로 옮기기" : "작업이 끝난 뒤 옮길 수 있습니다").count()) === 1));
+      // A hand follows the project when the list moves under it.
+      const says = await until(async () => {
+        const box = await t.row("p2").boundingBox();
+        await page.mouse.move(box.x + 60, box.y + 14, { steps: 3 });
+        return (await page.getByText(can ? "여기로 옮기기" : "작업이 끝난 뒤 옮길 수 있습니다").count()) === 1;
+      });
+      ok("says what will happen", says, says ? "" : await page.locator("aside").first().innerText());
       ok("no text is selected", (await page.evaluate(() => String(getSelection()))) === "");
       if (pictures) await page.screenshot({ path: join(pictures, `quick-drag-${status}.png`) });
       await page.mouse.up();

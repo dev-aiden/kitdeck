@@ -15,6 +15,7 @@ import { forgetPlace, keepPlace, wayBack } from "../lib/chatPlace";
 import { sendNow } from "../lib/sendNow";
 import { resultText, useCommandNotes, watchCommand, type CommandNote } from "../lib/commandNotes";
 import { isEmpty } from "../lib/renew";
+import { noteTakenBack, withoutTakenBack } from "../lib/takenBack";
 import { wentOnWith } from "../lib/turns";
 import { beginsWithin, keepSent, sentTo, stillPending, type SentMessage } from "../lib/sentMessages";
 import { usePinnedAnswer } from "../lib/pinnedAnswer";
@@ -90,10 +91,12 @@ export default function ChatPane({
   openFileRef.current = onOpenFile;
   const places = useMemo(() => ({ dir: cwd, open: (path: string, line?: number) => openFileRef.current(path, line) }), [cwd]);
   const replies = useConversation({ sessionId, cli, cwd, status }, true, REFRESH_MS);
-  const turns = replies?.turns ?? [];
+  const recorded = replies?.turns ?? [];
+  const turns = withoutTakenBack(sessionId, recorded);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastRef = useRef<HTMLElement | null>(null);
-  const lastPrompt = turns.length > 0 ? `${replies?.id}:${turns[turns.length - 1].at}` : null;
+  // One that is taken back is no reason to move the page.
+  const lastPrompt = recorded.length > 0 ? `${replies?.id}:${recorded[recorded.length - 1].at}` : null;
   const isNew = fresh || (!!replies && isEmpty(replies));
   const working = status === "working" || status === "blocked";
   // Opened during work, it shows what is being written now, as the terminal did.
@@ -500,7 +503,10 @@ export default function ChatPane({
         cli={cli}
         status={status}
         asked={[...pending.map((m) => m.text), ...turns.slice(-1).map((t) => t.prompt)]}
-        onTakenBack={() => setSent([])}
+        onTakenBack={(text) => {
+          noteTakenBack(sessionId, text);
+          setSent([]);
+        }}
         onSendNow={canSendNow ? takeUpNow : null}
         focusRequest={focusRequest}
         scale={scale}
