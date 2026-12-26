@@ -1014,7 +1014,19 @@ await Promise.all([
     await page.evaluate(() => window.__demo.status("s3", "blocked"));
     await page.waitForTimeout(400);
     const asks = await grow(62);
-    ok("what was asked stays in view beside a question", asks.question >= -3, asks);
+    ok("a question leaves a long turn at its end", asks.left < 3, asks);
+    // The web view is not told when the mouse is let go outside the window.
+    await page.evaluate(() => document.querySelector(".reynr-chat article").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    await page.evaluate(() => window.__demo.status("s3", "working"));
+    await page.waitForTimeout(400);
+    const lost = await grow(63);
+    ok("nor does a lost mouse button stop it from being followed", lost.left < 3, lost);
+    // Moving it again tells that no button is down.
+    await page.mouse.move(700, 300);
+    await page.evaluate(() => window.__demo.status("s3", "blocked"));
+    await page.waitForTimeout(400);
+    const short = await grow(3);
+    ok("what was asked stays in view beside a question", short.question >= -3, short);
     await page.evaluate(() => window.__demo.status("s3", "working"));
     await page.waitForTimeout(400);
     const goesOn = await grow(64);

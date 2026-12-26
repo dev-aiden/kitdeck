@@ -243,8 +243,12 @@ export default function ChatPane({
     const up = () => {
       if (inputAt.current === Infinity) inputAt.current = Date.now();
     };
+    // A button that was let go outside the window is not told.
+    const moved = (e: Event) => {
+      if ((e as PointerEvent).buttons === 0) up();
+    };
     const on = { capture: true, passive: true };
-    const events = [["wheel", now], ["touchmove", now], ["pointerdown", down], ["pointerup", up], ["pointercancel", up]] as const;
+    const events = [["wheel", now], ["touchmove", now], ["pointerdown", down], ["pointerup", up], ["pointercancel", up], ["pointermove", moved], ["blur", up]] as const;
     events.forEach(([name, act]) => window.addEventListener(name, act, on));
     window.addEventListener("keydown", key, on);
     return () => {
@@ -528,6 +532,9 @@ export default function ChatPane({
   );
 }
 
+/** The empty space below the last turn (`pb-12`). */
+const TURN_END_PX = 48;
+
 /** Whether the reader did something that scrolls or opens a part a moment ago. */
 const actedAt = (at: number) => Date.now() - at < 500;
 
@@ -536,7 +543,7 @@ const sizeOf = (page: HTMLElement) => `${page.clientWidth}x${page.clientHeight}`
 /**
  * Keeps the same words in view when text above them changes size or more is put in front: the end
  * if the end was in view, else what is at the top. The agent's question leaves little room, so then
- * the start of what was asked last stays in view rather than the end. While `follow` is set the end
+ * the start of what was asked last stays in view, unless the answer so far is longer than the page. While `follow` is set the end
  * stays in view as the answer grows, until the reader scrolls up, and again once they are back there.
  *
  * The files an answer changed come in after the chat is shown. WebKit does not make up for text that
@@ -605,10 +612,10 @@ function useReadingPlace(
     const page = ref.current;
     if (!page?.firstElementChild) return;
     size.current = "";
-    /** Goes back up to what was asked last, if it is above. */
+    /** Goes back up to what was asked last, if the whole answer so far fits below it. */
     const showAsked = () => {
       const start = [...page.querySelectorAll("article")].pop();
-      if (start) page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
+      if (start && start.getBoundingClientRect().height - TURN_END_PX <= page.clientHeight) page.scrollTop += Math.min(0, start.getBoundingClientRect().top - page.getBoundingClientRect().top);
     };
     const watch = new ResizeObserver(() => {
       if (page.clientHeight === 0) return;
@@ -640,6 +647,8 @@ function useReadingPlace(
       }
       if (autoTop.current !== null) autoTop.current = page.scrollTop;
       size.current = now;
+      // Moved by the app, which is no sign that the reader went up.
+      lastTop.current = page.scrollTop;
       note();
     });
     watch.observe(page);
